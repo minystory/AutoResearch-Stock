@@ -1,0 +1,64 @@
+[project]
+name = "orchestra-fi-stock"
+version = "0.1.0"
+description = "AI-driven quantitative stock trading system for Korean markets"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "sqlalchemy>=2.0.36",
+    "asyncpg>=0.30.0",
+    "alembic>=1.14.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.6.0",
+    "structlog>=24.4.0",
+    "httpx>=0.28.0",
+    "prometheus-client>=0.21.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.2.0",
+  "pytest-cov>=5.0.0",
+  "pytest-asyncio>=0.24.0",
+  "mypy>=1.10.0",
+  "ruff>=0.4.1",
+  "httpx>=0.28.0",
+  "pytest-httpx>=0.35.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+pythonpath = [".", "src", "libs"]
+testpaths = ["tests"]
+addopts = "-v --tb=short --no-header -q --cov=src --cov-report=term --cov-fail-under=50 --durations=5"
+markers = [
+    "unit: Unit tests (fast, no network)",
+    "integration: Integration tests (may use DB/network)",
+    "slow: Slow running tests",
+    "e2e: End-to-end tests",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP", "ANN", "B", "SIM", "ARG", "C4", "DTZ", "T20", "RET", "SLF", "SLOT", "PTH", "PL", "RUF"]
+ignore = ["ANN101", "ANN102", "ANN401", "D"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+ignore_missing_imports = true
+explicit_any_base = false
+allow_untyped_defs = false
+disallow_any_unimported = false
+disallow_any_expr = false
+disallow_any_decorated = false
+disallow_any_explicit = false
+warn_unused_ignores = true
