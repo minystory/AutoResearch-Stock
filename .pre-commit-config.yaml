@@ -1,0 +1,43 @@
+# AutoResearchStock — Pre-commit hooks
+# Install: pip install pre-commit && pre-commit install
+# Run manually: pre-commit run --all-files
+
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.15.12
+    hooks:
+      - id: ruff
+        args: [--fix, --exit-non-zero-on-fix]
+        files: ^(src|tests)/.*\.py$
+      - id: ruff-format
+        files: ^(src|tests)/.*\.py$
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+        files: ^(src|tests|scripts)/.*\.(py|md|yml|yaml|json|toml)$
+      - id: end-of-file-fixer
+        files: ^(src|tests|scripts)/.*\.(py|md|yml|yaml|json|toml)$
+      - id: check-yaml
+        files: ^\.(github|monitoring)/.*\.(yml|yaml)$
+      - id: check-json
+        files: ^monitoring/.*\.json$
+      - id: check-toml
+        files: ^pyproject\.toml$
+      - id: detect-private-key
+        # Prevent accidental .env or token commits
+        exclude: |
+          (?x)^(
+            \.env(\.example)?$
+            |.*\.example$
+          )$
+
+  - repo: local
+    hooks:
+      - id: check-env-not-committed
+        name: Check .env is not staged for commit
+        entry: bash -c 'if git diff --cached --name-only | grep -q "^.env$"; then echo ".env must not be committed to git"; exit 1; fi'
+        language: system
+        pass_filenames: false
+        always_run: true
