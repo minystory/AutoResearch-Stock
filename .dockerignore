@@ -1,0 +1,86 @@
+# ──────────────────────────────────────────────
+# .dockerignore — Files NOT copied into Docker image
+# ──────────────────────────────────────────────
+
+# Git
+.git/
+.gitignore
+.gitattributes
+
+# GitHub
+.github/
+
+# CI/CD
+.gitlab-ci.yml
+.travis.yml
+.circleci/
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Python (already installed via pyproject.toml)
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+*.egg
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.tox/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Secrets (CRITICAL)
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+secrets/
+credentials/
+
+# Docker (avoid recursion)
+Dockerfile
+.dockerignore
+docker-compose*.yml
+
+# Documentation that doesn't need to be in image
+*.md
+!README.md
+docs/
+QUICKSTART.md
+SECURITY.md
+HOWTO_USE.md
+
+# Runtime data
+data/
+backups/
+logs/
+*.log
+
+# Tests (image only runs app, not tests)
+tests/
+
+# Tool caches
+.codegraph/
+.gitnexus/
+.omo/
+.opencode/
+
+# Temporary
+tmp/
+temp/

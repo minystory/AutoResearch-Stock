@@ -10,11 +10,25 @@ import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import asyncpg
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from pydantic import BaseModel
+from starlette.responses import Response
 
 from src.core.settings import get_settings
+
+HTTP_REQUESTS_TOTAL = Counter(
+    "http_requests_total",
+    "Total HTTP requests",
+    ["method", "endpoint", "status"],
+)
+HTTP_REQUEST_DURATION = Histogram(
+    "http_request_duration_seconds",
+    "HTTP request duration in seconds",
+    ["method", "endpoint"],
+)
 
 # ── Logging setup ──
 logging.basicConfig(
@@ -110,17 +124,37 @@ async def ready() -> ReadinessResponse:
     settings = get_settings()
     checks: dict[str, str] = {}
 
-    # Check DB URL is set
     checks["db_url_set"] = "ok" if settings.db_url else "missing"
 
-    # Check critical API keys (warn if missing, but don't fail readiness)
+    db_status = await _check_database(settings.db_url)
+    checks["db_reachable"] = db_status
+
     checks["github_token"] = "ok" if settings.github_token else "missing"
     checks["telegram_bot"] = "ok" if settings.telegram_bot_token else "missing"
     checks["llm_ops"] = "ok" if settings.llm_api_key_ops else "missing"
 
-    # Overall: ready if DB is configured
-    overall = "ready" if checks["db_url_set"] == "ok" else "not_ready"
+    db_ok = checks.get("db_url_set") == "ok" and checks.get("db_reachable") == "ok"
+    overall = "ready" if db_ok else "not_ready"
     return ReadinessResponse(status=overall, checks=checks)
+
+
+async def _check_database(db_url: str) -> str:
+    """Ping the database to verify it's reachable. Returns 'ok' or error string."""
+    if not db_url:
+        return "missing"
+    try:
+        conn = await asyncpg.connect(db_url, timeout=3.0)
+        await conn.execute("SELECT 1")
+        await conn.close()
+        return "ok"
+    except Exception as e:
+        return f"error: {type(e).__name__}"
+
+
+@app.get("/metrics", include_in_schema=False)
+async def metrics() -> Response:
+    """Prometheus metrics endpoint for Grafana scraping."""
+    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.get("/config", response_model=ConfigResponse)
