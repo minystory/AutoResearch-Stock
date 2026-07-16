@@ -189,33 +189,33 @@ def main() -> int:
 
     # ── Report ──
     print("=" * 60)
-    print(f"  🔍  AutoResearchStock — .env 검증 결과")
+    print("  [CHECK] AutoResearchStock - .env validation result")
     print("=" * 60)
-    print(f"  📄 검증 대상: {ENV_FILE}")
-    print(f"  📋 발견된 변수: {len(env)} 개")
+    print(f"  [FILE] Target: {ENV_FILE}")
+    print(f"  [INFO] Variables found: {len(env)}")
     print()
 
     if not errors and not warnings:
-        print("  ✅ 모든 검증 통과! .env 파일이 올바르게 설정되었습니다.")
+        print("  [OK] All checks passed! .env is properly configured.")
         return 0
 
     if errors:
-        print(f"  ❌ 오류 ({len(errors)}개):")
+        print(f"  [ERROR] Errors ({len(errors)}):")
         for e in errors:
-            print(f"     • {e}")
+            print(f"     - {e}")
         print()
 
     if warnings:
-        print(f"  ⚠️  경고 ({len(warnings)}개):")
+        print(f"  [WARN] Warnings ({len(warnings)}):")
         for w in warnings:
-            print(f"     • {w}")
+            print(f"     - {w}")
         print()
 
     if errors:
-        print("  💡 해결 방법:")
-        print("     1. .env 파일을 텍스트 에디터로 열기")
-        print("     2. 위의 오류/경고 항목을 실제 값으로 교체")
-        print("     3. python scripts/check_env.py 재실행")
+        print("  [TIP] How to fix:")
+        print("     1. Open .env in a text editor")
+        print("     2. Replace the above error items with actual values")
+        print("     3. Run python scripts/check_env.py again")
         return 1
 
     if strict and warnings:
