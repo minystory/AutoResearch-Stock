@@ -1,7 +1,7 @@
 # WIKI INDEX (LLM Knowledge Base)
 
 ## 1. Purpose
-이 문서는 Orchestra-FI-Stock 프로젝트에 참여하는 모든 AI 에이전트(Claude, OpenCode 등)가 가장 먼저 읽어야 하는 **지식 라우팅 맵(Routing Map)**입니다.
+이 문서는 AutoResearchStock 프로젝트에 참여하는 모든 AI 에이전트(Claude, OpenCode 등)가 가장 먼저 읽어야 하는 **지식 라우팅 맵(Routing Map)**입니다.
 불필요한 컨텍스트 로딩을 방지하기 위해, 현재 수행 중인 태스크와 관련된 문서만 선택적으로 읽으세요 (Lazy Loading).
 
 ## 2. Directory Map

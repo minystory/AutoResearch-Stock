@@ -1,6 +1,6 @@
 # MCP (Model Context Protocol) Reference
 
-> 이 문서는 Orchestra-FI-Stock 프로젝트에서 사용 가능한 모든 MCP 서버와 도구를 정리합니다.
+> 이 문서는 AutoResearchStock 프로젝트에서 사용 가능한 모든 MCP 서버와 도구를 정리합니다.
 > AI 에이전트는 작업 시작 전 이 문서를 참고하여 사용 가능한 도구를 파악하십시오.
 
 ---
@@ -58,7 +58,7 @@ OpenCode, Claude Code 등 MCP 클라이언트에서 실행됩니다.
 
 - **상태**: ⚠️ 자동 등록됨 (세부 내용 확인 필요)
 - **설정**: project (`.opencode/opencode.json`)
-- **명령어**: `npx -y @modelcontextprotocol/server-filesystem D:\Agent Project\Orchestra-FI-Stock`
+- **명령어**: `npx -y @modelcontextprotocol/server-filesystem D:\Agent Project\AutoResearchStock`
 - **기능**: ⚠️ 자동 등록됨 — 내용 입력 필요
 
 #### 제공 도구

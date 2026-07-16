@@ -38,7 +38,7 @@ error=ConfigInvalidError cause=ConfigInvalidError: ConfigInvalidError
 ```diff
  {
    "$schema": "https://opencode.ai/config.json",
--  "name": "Orchestra-FI-Stock"
+-  "name": "AutoResearchStock"
  }
 ```
 
