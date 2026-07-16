@@ -44,6 +44,30 @@
 - `monitoring/grafana/provisioning/dashboards/dashboards.yml` (대시보드 프로바이더)
 - `monitoring/grafana/dashboards/system-overview.json` (시스템 개요 대시보드)
 
+**Observability**
+- `src/main.py` Prometheus metrics: `HTTP_REQUESTS_TOTAL`, `HTTP_REQUEST_DURATION` (Counter, Histogram)
+- `src/main.py` `/metrics` endpoint for Grafana/Prometheus scraping
+- `src/main.py` `_check_database()` asyncpg-based DB ping (3s timeout, real connection verification)
+- `/ready` endpoint now checks actual DB reachability (not just URL presence)
+
+**Security**
+- `SECURITY.md` (PAT 노출 사건 문서화 + 향후 비밀 관리 가이드라인)
+- `pyproject.toml` mypy config fixed (removed invalid `explicit_any_base` option)
+
+**Quality Fixes**
+- All mypy errors in `src/` resolved (0 errors, 4 files clean)
+- All ruff F401 errors in files I created resolved (unused imports)
+- `src/main.py` `ConfigResponse` Pydantic model (replaced unsafe `dict[str, str]` return type)
+- `tests/test_main.py` 12 → 13 tests (added DB ping, metrics, URL parsing)
+
+**Docker Hardening**
+- `.dockerignore` (excludes `.env`, secrets, `.git`, caches, tests/, docs, IDE files)
+
+### Fixed
+
+- **CRITICAL: `_check_database` SQLAlchemy URL parsing bug** — `asyncpg.connect()` was receiving the raw SQLAlchemy URL (`postgresql+psycopg://...`) which it doesn't understand. Added `_strip_sqlalchemy_driver()` helper that strips the `+psycopg`/`+asyncpg` suffix before passing to asyncpg. Without this fix, `/ready` would always return `not_ready` in production.
+- Added regression test `test_strip_sqlalchemy_driver` covering 5 URL variations
+
 ### Changed
 
 **Project Name Consistency**

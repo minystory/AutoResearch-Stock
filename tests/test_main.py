@@ -90,3 +90,16 @@ def test_config_endpoint(client: TestClient) -> None:
     body_text = str(data).lower()
     assert "github_token" not in body_text
     assert "password" not in body_text
+
+
+def test_strip_sqlalchemy_driver() -> None:
+    """_strip_sqlalchemy_driver correctly handles SQLAlchemy-style URLs."""
+    from src.main import _strip_sqlalchemy_driver
+    assert _strip_sqlalchemy_driver("postgresql+psycopg://u:p@host:5432/db") == \
+        "postgresql://u:p@host:5432/db"
+    assert _strip_sqlalchemy_driver("postgresql+asyncpg://u:p@host:5432/db") == \
+        "postgresql://u:p@host:5432/db"
+    assert _strip_sqlalchemy_driver("postgresql://u:p@host:5432/db") == \
+        "postgresql://u:p@host:5432/db"
+    assert _strip_sqlalchemy_driver("not-a-url") == "not-a-url"
+    assert _strip_sqlalchemy_driver("") == ""

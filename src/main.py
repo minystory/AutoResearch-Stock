@@ -143,12 +143,26 @@ async def _check_database(db_url: str) -> str:
     if not db_url:
         return "missing"
     try:
-        conn = await asyncpg.connect(db_url, timeout=3.0)
+        pg_url = _strip_sqlalchemy_driver(db_url)
+        conn = await asyncpg.connect(pg_url, timeout=3.0)
         await conn.execute("SELECT 1")
         await conn.close()
         return "ok"
     except Exception as e:
         return f"error: {type(e).__name__}"
+
+
+def _strip_sqlalchemy_driver(db_url: str) -> str:
+    """Strip SQLAlchemy driver suffix (e.g. postgresql+psycopg -> postgresql).
+
+    asyncpg and other PEP-249 drivers expect a plain postgresql:// URL.
+    """
+    if "://" not in db_url:
+        return db_url
+    scheme, rest = db_url.split("://", 1)
+    if "+" in scheme:
+        scheme = scheme.split("+", 1)[0]
+    return f"{scheme}://{rest}"
 
 
 @app.get("/metrics", include_in_schema=False)
