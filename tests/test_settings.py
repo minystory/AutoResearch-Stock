@@ -3,10 +3,6 @@ test_settings.py — Tests for src.core.settings
 """
 from __future__ import annotations
 
-import os
-from pathlib import Path
-from unittest.mock import patch
-
 import pytest
 
 
@@ -21,8 +17,9 @@ def test_settings_loads_from_env_file():
 
 def test_settings_validates_db_url():
     """Settings rejects invalid DB_URL."""
-    from src.core.settings import Settings
     from pydantic import ValidationError
+
+    from src.core.settings import Settings
     with pytest.raises(ValidationError) as exc_info:
         Settings(_env_file=None, DB_URL="not-a-postgres-url")  # type: ignore[call-arg]
     assert "postgresql" in str(exc_info.value).lower()

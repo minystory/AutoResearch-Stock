@@ -55,7 +55,6 @@ quote-style = "double"
 python_version = "3.13"
 strict = true
 ignore_missing_imports = true
-explicit_any_base = false
 allow_untyped_defs = false
 disallow_any_unimported = false
 disallow_any_expr = false

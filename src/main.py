@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import logging
 import sys
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -36,6 +36,16 @@ class HealthResponse(BaseModel):
 class ReadinessResponse(BaseModel):
     status: str
     checks: dict[str, str]
+
+
+class ConfigResponse(BaseModel):
+    app_env: str
+    tz: str
+    log_level: str
+    db_host: str
+    grafana_port: int
+    nas_configured: bool
+    portainer_configured: bool
 
 
 # ── Lifespan context ──
@@ -72,8 +82,8 @@ app.add_middleware(
 
 
 # ── Endpoints ──
-@app.get("/", response_model=dict)
-async def root() -> dict:
+@app.get("/", response_model=dict[str, str])
+async def root() -> dict[str, str]:
     """Root endpoint - service info."""
     return {
         "service": "AutoResearchStock",
@@ -113,16 +123,16 @@ async def ready() -> ReadinessResponse:
     return ReadinessResponse(status=overall, checks=checks)
 
 
-@app.get("/config", response_model=dict)
-async def config_summary() -> dict:
+@app.get("/config", response_model=ConfigResponse)
+async def config_summary() -> ConfigResponse:
     """Configuration summary (non-sensitive values only)."""
     settings = get_settings()
-    return {
-        "app_env": settings.app_env,
-        "tz": settings.tz,
-        "log_level": settings.log_level,
-        "db_host": settings.db_url.split("@")[-1] if "@" in settings.db_url else "unknown",
-        "grafana_port": settings.grafana_host_port,
-        "nas_configured": bool(settings.nas_ssh_host),
-        "portainer_configured": bool(settings.portainer_domain),
-    }
+    return ConfigResponse(
+        app_env=settings.app_env,
+        tz=settings.tz,
+        log_level=settings.log_level,
+        db_host=settings.db_url.split("@")[-1] if "@" in settings.db_url else "unknown",
+        grafana_port=settings.grafana_host_port,
+        nas_configured=bool(settings.nas_ssh_host),
+        portainer_configured=bool(settings.portainer_domain),
+    )

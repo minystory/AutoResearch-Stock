@@ -4,13 +4,11 @@ Loads from .env via pydantic-settings. Validates at startup.
 """
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
 
 # Project root (parent of src/core/)
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
