@@ -1,4 +1,4 @@
-# Orchestra-FI-Stock
+# AutoResearchStock
 
 > **프로젝트 설명**: AI-driven quantitative stock trading system for Korean markets
 >

@@ -112,9 +112,11 @@ yarn-error.log*
 .pnpm-store/
 
 # ──────────────────────────────────────────────
-# Tool-specific caches (Orchestra-FI-Stock)
+# Tool-specific caches (AutoResearchStock)
 # ──────────────────────────────────────────────
 .codegraph/
 .gitnexus/
 .omo/
 .opencode/cache/
+.claude/
+CLAUDE.md

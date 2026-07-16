@@ -1,14 +1,14 @@
-# Orchestra-FI-Stock — AI 에이전트 개발 지침서
+# AutoResearchStock — AI 에이전트 개발 지침서
 
 > **대상 독자**: 이 프로젝트를 수정하는 모든 코딩 AI / 자율 에이전트
-> **작성 기준일**: 2026-06-16
+> **작성 기준일**: 2026-07-17
 > **최우선 원칙**: 이 문서에 명시된 설계 원칙과 경계를 지키지 않으면 **운영 중인 시스템에 직접 장애/손실이 발생할 수 있습니다.**
 
 ---
 
 ## 0. 읽기 전 필수 사항
 
-이 시스템은 **{PROJECT_DESCRIPTION}** 입니다.
+이 시스템은 **AI-driven quantitative stock trading system for Korean markets (AutoResearchStock)** 입니다.
 아래 지침은 전체 코드베이스 전반에 적용됩니다.
 
 ```
@@ -104,9 +104,15 @@ DB 모델을 수정하면 반드시 마이그레이션을 생성하고 함께 �
 
 ## 4. 도메인 지식 (수정 시 필독)
 
-> **최종 업데이트**: 2026-06-06
+> **최종 업데이트**: 2026-07-17
 
-이 시스템은 ... 합니다.
+이 시스템은 한국 시장(KOSPI/KOSDAQ + 한국 암호화폐 거래소)을 대상으로 AI 기반 정량 트레이딩 전략을 자동 실행하는 시스템입니다. 핵심 구성:
+
+- **데이터 소스**: 한국투자증권(KIS) OPEN API, Upbit/Bithumb API, DART 전자공시
+- **전략 라이브러리**: `agent_knowledge/shared/skills/` 내 30+ 트레이딩 스킬 (추세추종, 평균회귀, 듀얼모멘텀, 켈리 기준, 변동성 돌파 등)
+- **리스크 관리**: 포지션 사이징, 손절, 일일 손실 한도, KILL_SWITCH
+- **모니터링**: Prometheus 메트릭 + Telegram/Slack 알림
+- **실행 모드**: `KIS_IS_PAPER_TRADING=True`로 모의투자, `False`로 실전투자
 
 ---
 
@@ -116,23 +122,70 @@ DB 모델을 수정하면 반드시 마이그레이션을 생성하고 함께 �
 
 | 변수명 | 기본값 | 설명 |
 |--------|--------|------|
-| `APP_ENV` | `development` | 실행 환경 |
+| `APP_ENV` | `development` | 실행 환경 (development/staging/production) |
+| `DEBUG` | `False` | 디버그 모드 (production에서는 반드시 False) |
+| `LOG_LEVEL` | `INFO` | 로그 레벨 (DEBUG/INFO/WARNING/ERROR) |
+| `DATABASE_URL` | `postgresql+asyncpg://...` | PostgreSQL 연결 URL (asyncpg 비동기 드라이버) |
+| `DB_POOL_SIZE` | `10` | DB 연결 풀 크기 |
+| `KIS_APP_KEY` | (필수) | 한국투자증권 OPEN API AppKey |
+| `KIS_APP_SECRET` | (필수) | 한국투자증권 OPEN API AppSecret |
+| `KIS_IS_PAPER_TRADING` | `True` | 모의투자 모드 (True=모의, False=실전) |
+| `MAX_ORDER_AMOUNT` | `1000000` | 1회 주문 최대 금액 (KRW) |
+| `MAX_DAILY_LOSS` | `2000000` | 일일 최대 손실 (KRW), 초과 시 자동 SAFE_MODE 전환 |
+| `SAFE_MODE` | `False` | 안전 모드 (True=신규매수 금지, 청산만 허용) |
+| `KILL_SWITCH` | `False` | 긴급 중단 (True=모든 주문 즉시 중단) |
 
 > **규칙**: 설정 파라미터는 **소스 코드가 아닌 `.env` 파일로만** 조정합니다.
 > `settings.py`의 기본값은 "코드 안전망"이며 운영은 항상 `.env`가 우선합니다.
 
 ### 5-2. 파라미터 수정 시 사이드 이펙트 체크리스트
 
-- `APP_ENV` 변경 시: 로깅 레벨, DB 연결 pool 영향
+- `APP_ENV` 변경 시: 로깅 레벨(DEBUG/INFO), DB 연결 풀 크기, 에러 핸들링 verbosity 변경
+- `DATABASE_URL` 변경 시: 모든 DB 작업 대상 변경. 기존 DB의 스키마가 호환되지 않으면 alembic 마이그레이션 필요
+- `KIS_IS_PAPER_TRADING` 변경 시: 모의↔실전 전환. **False로 변경 시 실제 자금 거래 발생 — 신중히 결정**
+- `SAFE_MODE=True` 시: 신규 매수 주문 전부 거부, 청산 주문만 허용
+- `KILL_SWITCH=True` 시: 모든 주문(매수/매도 포함) 즉시 중단. 운영팀 승인 없이 해제 금지
+- `MAX_DAILY_LOSS` 초과 시: 자동으로 `SAFE_MODE=True`로 전환되며 Telegram/Slack 알림 발송
+- `DB_POOL_SIZE` 증가 시: PostgreSQL `max_connections` 한도 확인 필요 (기본 100)
 
 ---
 
 ## 6. 서브시스템 이해
 
-## 서브시스템 A
+## 서브시스템 A: Data Ingestion (시세/데이터 수집)
 
 ### 역할
-...
+- 한국투자증권(KIS) OPEN API를 통한 실시간 시세 수집 (KOSPI/KOSDAQ/ETFs)
+- Upbit/Bithumb API를 통한 암호화폐 시세 수집
+- DART 전자공시 시스템에서 공시 정보 수집
+- 수집 데이터는 PostgreSQL의 `market_data` 테이블에 저장
+- 데이터 정합성 검증 및 누락 보정
+
+## 서브시스템 B: Strategy Engine (전략 엔진)
+
+### 역할
+- `agent_knowledge/shared/skills/`의 트레이딩 전략 구현 (추세추종, 평균회귀, 듀얼모멘텀, 켈리 기준, 변동성 돌파 등 30+ 스킬)
+- 시세/지표 데이터를 기반으로 매수/매도 시그널 생성
+- 시그널은 주문 관리 서브시스템으로 전달
+- 각 전략은 feature flag로 개별 활성화/비활성화
+
+## 서브시스템 C: Order Management (주문 관리)
+
+### 역할
+- KIS API를 통한 주문 접수/수정/취소
+- 모의투자/실전투자 모드 전환 처리
+- 주문 체결 결과 추적 및 DB 저장
+- `SAFE_MODE`/`KILL_SWITCH` 안전장치 연동
+- 슬리피지 추적 및 리포팅
+
+## 서브시스템 D: Risk Management (리스크 관리)
+
+### 역할
+- 포지션 사이징 계산 (켈리 기준, 고정 리스크, 유동성 조정 등)
+- 일일 손실 한도 모니터링 (`MAX_DAILY_LOSS`)
+- 손절/익절 자동 실행
+- 이상 거래 탐지 및 알림
+- 일일 거래 횟수 제한 (`MAX_DAILY_TRADES`)
 
 ---
 
@@ -249,9 +302,12 @@ ADR 서식은 `docs/decisions/ADR-000-template.md` 참조.
 
 | 증상 | 원인 | 확인 위치 |
 |------|------|-----------|
-| {SYMPTOM_1} | {CAUSE_1} | {CHECK_1} |
-| {SYMPTOM_2} | {CAUSE_2} | {CHECK_2} |
-| {SYMPTOM_3} | {CAUSE_3} | {CHECK_3} |
+| KIS API 401 Unauthorized 응답 | AppKey/Secret 오류 또는 토큰 만료 | `.env`의 `KIS_APP_KEY`, `KIS_APP_SECRET` 재확인. `KIS_IS_PAPER_TRADING`과 `KIS_BASE_URL`이 일치하는지 확인 |
+| 주문이 "한도 초과"로 거부됨 | `MAX_ORDER_AMOUNT` 또는 계좌 잔고 부족 | `.env`의 `MAX_ORDER_AMOUNT` 값, 계좌 잔고, 포지션 크기 확인 |
+| DB 연결 오류 (`asyncpg.exceptions.TooManyConnectionsError`) | DB 연결 풀 고갈 | `.env`의 `DB_POOL_SIZE` 감소, 장기 실행 쿼리 최적화, PostgreSQL `max_connections` 확인 |
+| `MAX_DAILY_LOSS` 자동 발동 | 일일 손실 한도 초과 | `DEVLOG.md`에서 발동 시각 확인, 손실 원인 분석 후 `SAFE_MODE` 해제 여부 결정 |
+| Telegram/Slack 알림 미수신 | 봇 토큰 오류 또는 Chat ID 미설정 | `.env`의 `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `SLACK_WEBHOOK_URL` 재확인. `*_ENABLED=True`인지 확인 |
+| `git push` 시 401 Unauthorized | GitHub PAT 만료 또는 scope 부족 | GitHub Settings → Tokens에서 PAT 재발급, `repo` scope 포함 확인 |
 
 ---
 
@@ -311,5 +367,5 @@ This single command performs:
 5. git commit + git push
 
 ---
-*이 문서는 Orchestra-FI-Stock 프로젝트의 살아있는 지침서입니다.*
+*이 문서는 AutoResearchStock 프로젝트의 살아있는 지침서입니다.*
 *시스템 구조가 변경되면 이 파일도 함께 업데이트해야 합니다.*

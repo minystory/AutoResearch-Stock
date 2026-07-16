@@ -1,9 +1,9 @@
-# Orchestra-FI-Stock
+# AutoResearchStock
 
 > **규칙 파일 (.opencode/rules.md)**: 이 프로젝트의 모든 AI 에이전트 행동 규칙은 `.opencode/rules.md`에 통합되어 있습니다.
 >
 > 신규 프로젝트 생성 시 이 템플릿에서 복사하여 사용하십시오.
-> `Orchestra-FI-Stock`과 같은 플레이스홀더를 실제 프로젝트 정보로 교체하세요.
+> `AutoResearchStock`과 같은 플레이스홀더를 실제 프로젝트 정보로 교체하세요.
 
 ---
 
@@ -11,7 +11,7 @@
 
 이 프로젝트가 **템플릿에서 막 복사된 상태**라면, 아래 조건이 감지됩니다:
 
-**감지 조건**: `README.md` 파일에 `Orchestra-FI-Stock` 문자열이 존재하는가?
+**감지 조건**: `README.md` 파일에 `AutoResearchStock` 문자열이 존재하지 않는가?
 - ✅ 예 → **미초기화 상태**. 즉시 초기화 절차를 진행하십시오.
 - ❌ 아니오 → **이미 초기화됨**. 정상 작업 진행.
 
@@ -69,7 +69,7 @@
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **Orchestra-FI-Stock** (967 symbols, 1128 relationships, 9 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
+This project is indexed by GitNexus as **AutoResearch-Stock** (965 symbols, 1121 relationships, 9 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
 
 > Index stale? Run `node .gitnexus/run.cjs analyze` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? `npx gitnexus analyze` (npm 11 crash → `npm i -g gitnexus`; #1939).
 
@@ -93,20 +93,20 @@ This project is indexed by GitNexus as **Orchestra-FI-Stock** (967 symbols, 1128
 
 | Resource | Use for |
 |----------|---------|
-| `gitnexus://repo/Orchestra-FI-Stock/context` | Codebase overview, check index freshness |
-| `gitnexus://repo/Orchestra-FI-Stock/clusters` | All functional areas |
-| `gitnexus://repo/Orchestra-FI-Stock/processes` | All execution flows |
-| `gitnexus://repo/Orchestra-FI-Stock/process/{name}` | Step-by-step execution trace |
+| `gitnexus://repo/AutoResearch-Stock/context` | Codebase overview, check index freshness |
+| `gitnexus://repo/AutoResearch-Stock/clusters` | All functional areas |
+| `gitnexus://repo/AutoResearch-Stock/processes` | All execution flows |
+| `gitnexus://repo/AutoResearch-Stock/process/{name}` | Step-by-step execution trace |
 
 ## CLI
 
 | Task | Read this skill file |
 |------|---------------------|
-| Understand architecture / "How does X work?" | `agent_knowledge/shared/skills/gitnexus/gitnexus-exploring/SKILL.md` |
-| Blast radius / "What breaks if I change X?" | `agent_knowledge/shared/skills/gitnexus/gitnexus-impact-analysis/SKILL.md` |
-| Trace bugs / "Why is X failing?" | `agent_knowledge/shared/skills/gitnexus/gitnexus-debugging/SKILL.md` |
-| Rename / extract / split / refactor | `agent_knowledge/shared/skills/gitnexus/gitnexus-refactoring/SKILL.md` |
-| Tools, resources, schema reference | `agent_knowledge/shared/skills/gitnexus/gitnexus-guide/SKILL.md` |
-| Index, status, clean, wiki CLI commands | `agent_knowledge/shared/skills/gitnexus/gitnexus-cli/SKILL.md` |
+| Understand architecture / "How does X work?" | `.claude/skills/gitnexus/gitnexus-exploring/SKILL.md` |
+| Blast radius / "What breaks if I change X?" | `.claude/skills/gitnexus/gitnexus-impact-analysis/SKILL.md` |
+| Trace bugs / "Why is X failing?" | `.claude/skills/gitnexus/gitnexus-debugging/SKILL.md` |
+| Rename / extract / split / refactor | `.claude/skills/gitnexus/gitnexus-refactoring/SKILL.md` |
+| Tools, resources, schema reference | `.claude/skills/gitnexus/gitnexus-guide/SKILL.md` |
+| Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus/gitnexus-cli/SKILL.md` |
 
 <!-- gitnexus:end -->
