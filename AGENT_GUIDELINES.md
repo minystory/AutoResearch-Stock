@@ -106,13 +106,17 @@ DB 모델을 수정하면 반드시 마이그레이션을 생성하고 함께 �
 
 > **최종 업데이트**: 2026-07-17
 
-이 시스템은 한국 시장(KOSPI/KOSDAQ + 한국 암호화폐 거래소)을 대상으로 AI 기반 정량 트레이딩 전략을 자동 실행하는 시스템입니다. 핵심 구성:
+이 시스템은 AI 기반 정량 트레이딩 애플리케이션을 위한 **인프라/오케스트레이션 시스템**입니다. 핵심 구성:
 
-- **데이터 소스**: 한국투자증권(KIS) OPEN API, Upbit/Bithumb API, DART 전자공시
-- **전략 라이브러리**: `agent_knowledge/shared/skills/` 내 30+ 트레이딩 스킬 (추세추종, 평균회귀, 듀얼모멘텀, 켈리 기준, 변동성 돌파 등)
-- **리스크 관리**: 포지션 사이징, 손절, 일일 손실 한도, KILL_SWITCH
-- **모니터링**: Prometheus 메트릭 + Telegram/Slack 알림
-- **실행 모드**: `KIS_IS_PAPER_TRADING=True`로 모의투자, `False`로 실전투자
+- **컨테이너 오케스트레이션**: Docker Compose — PostgreSQL, Grafana, Portainer 컨테이너 통합 관리
+- **데이터 저장소**: PostgreSQL (docker-compose 네트워크, `psycopg` 동기 드라이버 — `DB_URL` 참조)
+- **모니터링 대시보드**: Grafana + Prometheus (Service Account Token 기반 인증 — `GRAFANA_SERVICE_ACCOUNT_TOKEN`)
+- **컨테이너 관리 UI**: Portainer 웹 인터페이스 (`PORTAINER_DOMAIN`)
+- **알림 시스템**: Telegram Bot (메인 알림 + 헬스체커 전용 분리 — `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_CHAT_ID_CHECKER`)
+- **AI/LLM 통합**: 운영/개발 환경 분리 (`LLM_API_KEY_OPS`, `LLM_API_KEY_DEV`)
+- **NAS 연동**: 개인 서버 SSH 접속 + Wiki MCP 연동 (`NAS_SSH_*`, `NAS_DOMAIN`, `NAS_MCP_URL`)
+- **GitHub 연동**: PAT 기반 (`GITHUB_TOKEN`)
+- **시간대**: `Asia/Seoul` 기본
 
 ---
 
@@ -122,70 +126,102 @@ DB 모델을 수정하면 반드시 마이그레이션을 생성하고 함께 �
 
 | 변수명 | 기본값 | 설명 |
 |--------|--------|------|
-| `APP_ENV` | `development` | 실행 환경 (development/staging/production) |
-| `DEBUG` | `False` | 디버그 모드 (production에서는 반드시 False) |
-| `LOG_LEVEL` | `INFO` | 로그 레벨 (DEBUG/INFO/WARNING/ERROR) |
-| `DATABASE_URL` | `postgresql+asyncpg://...` | PostgreSQL 연결 URL (asyncpg 비동기 드라이버) |
-| `DB_POOL_SIZE` | `10` | DB 연결 풀 크기 |
-| `KIS_APP_KEY` | (필수) | 한국투자증권 OPEN API AppKey |
-| `KIS_APP_SECRET` | (필수) | 한국투자증권 OPEN API AppSecret |
-| `KIS_IS_PAPER_TRADING` | `True` | 모의투자 모드 (True=모의, False=실전) |
-| `MAX_ORDER_AMOUNT` | `1000000` | 1회 주문 최대 금액 (KRW) |
-| `MAX_DAILY_LOSS` | `2000000` | 일일 최대 손실 (KRW), 초과 시 자동 SAFE_MODE 전환 |
-| `SAFE_MODE` | `False` | 안전 모드 (True=신규매수 금지, 청산만 허용) |
-| `KILL_SWITCH` | `False` | 긴급 중단 (True=모든 주문 즉시 중단) |
+| `TZ` | `Asia/Seoul` | 시스템 시간대 |
+| `POSTGRES_PASSWORD` | (필수) | PostgreSQL 비밀번호 (docker-compose 컨테이너 시작 시 사용) |
+| `DB_URL` | `postgresql+psycopg://...` | DB 접속 주소 (docker-compose 네트워크 기준) |
+| `DB_HOST_PORT` | `5432` | 호스트에서 접근할 DB 포트 |
+| `GRAFANA_HOST_PORT` | `3000` | Grafana 웹 UI 포트 |
+| `GRAFANA_SERVICE_ACCOUNT_TOKEN` | (필수) | Grafana Service Account Token (Prometheus 데이터소스 인증) |
+| `GITHUB_TOKEN` | (필수) | GitHub Personal Access Token (repo, workflow scope) |
+| `TELEGRAM_BOT_TOKEN` | (필수) | Telegram Bot Token (@BotFather 발급) |
+| `TELEGRAM_CHAT_ID` | (필수) | 메인 알림 수신 Chat ID |
+| `TELEGRAM_CHAT_ID_CHECKER` | (선택) | 헬스체커 전용 Chat ID |
+| `LLM_API_KEY_OPS` | (필수) | 운영 환경용 LLM API Key |
+| `LLM_API_KEY_DEV` | (필수) | 개발 환경용 LLM API Key |
+| `NAS_SSH_HOST` | (필수) | NAS SSH 호스트 |
+| `NAS_SSH_PORT` | `22` | NAS SSH 포트 |
+| `NAS_SSH_USER` | (필수) | NAS SSH 사용자 |
+| `NAS_SSH_PASSWORD` | (필수) | NAS SSH 비밀번호 |
+| `NAS_DOMAIN` | (필수) | NAS 외부 접근 도메인 |
+| `NAS_MCP_URL` | (필수) | NAS MCP 서버 URL (Wiki 연동) |
+| `PORTAINER_DOMAIN` | (필수) | Portainer 웹 UI 도메인 |
+| `PORTAINER_USER` | (필수) | Portainer 관리자 계정 |
+| `PORTAINER_PASSWORD` | (필수) | Portainer 관리자 비밀번호 |
 
 > **규칙**: 설정 파라미터는 **소스 코드가 아닌 `.env` 파일로만** 조정합니다.
 > `settings.py`의 기본값은 "코드 안전망"이며 운영은 항상 `.env`가 우선합니다.
 
 ### 5-2. 파라미터 수정 시 사이드 이펙트 체크리스트
 
-- `APP_ENV` 변경 시: 로깅 레벨(DEBUG/INFO), DB 연결 풀 크기, 에러 핸들링 verbosity 변경
-- `DATABASE_URL` 변경 시: 모든 DB 작업 대상 변경. 기존 DB의 스키마가 호환되지 않으면 alembic 마이그레이션 필요
-- `KIS_IS_PAPER_TRADING` 변경 시: 모의↔실전 전환. **False로 변경 시 실제 자금 거래 발생 — 신중히 결정**
-- `SAFE_MODE=True` 시: 신규 매수 주문 전부 거부, 청산 주문만 허용
-- `KILL_SWITCH=True` 시: 모든 주문(매수/매도 포함) 즉시 중단. 운영팀 승인 없이 해제 금지
-- `MAX_DAILY_LOSS` 초과 시: 자동으로 `SAFE_MODE=True`로 전환되며 Telegram/Slack 알림 발송
-- `DB_POOL_SIZE` 증가 시: PostgreSQL `max_connections` 한도 확인 필요 (기본 100)
+- `TZ` 변경 시: 모든 timestamp/log/Cron 작업의 시간대 기준이 변경. Asia/Seoul 외 시간대 사용 시 일광절약시간 처리 확인
+- `POSTGRES_PASSWORD` / `DB_URL` 변경 시: docker-compose down & up 필요. 기존 DB 데이터가 호환되지 않으면 마이그레이션 필요
+- `DB_HOST_PORT` 변경 시: 호스트의 다른 서비스가 해당 포트를 사용 중인지 확인. 충돌 시 컨테이너 시작 실패
+- `GRAFANA_HOST_PORT` 변경 시: 브라우저 접속 URL이 변경됨. 방화벽/리버스 프록시 설정 확인
+- `GRAFANA_SERVICE_ACCOUNT_TOKEN` 변경 시: Grafana 컨테이너 재시작 필요. Prometheus 데이터소스 재인증 필요
+- `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` 변경 시: 알림 수신 대상 즉시 변경. 헬스체크 테스트로 확인 권장
+- `LLM_API_KEY_OPS` / `LLM_API_KEY_DEV` 변경 시: AI 모델 호출이 새 키로 전환. 사용량 한도/quota 즉시 적용
+- `NAS_SSH_PASSWORD` 변경 시: NAS 백업/동기화 작업 실패 가능. SSH 키 방식으로 전환 권장
+- `NAS_MCP_URL` 변경 시: Wiki/지식 베이스 연동 즉시 중단/복구. MCP 클라이언트 재시작 필요
+- `PORTAINER_PASSWORD` 변경 시: Portainer 웹 UI 재로그인 필요. 2FA 활성화 여부 확인
 
 ---
 
 ## 6. 서브시스템 이해
 
-## 서브시스템 A: Data Ingestion (시세/데이터 수집)
+## 서브시스템 A: Database (PostgreSQL via Docker Compose)
 
 ### 역할
-- 한국투자증권(KIS) OPEN API를 통한 실시간 시세 수집 (KOSPI/KOSDAQ/ETFs)
-- Upbit/Bithumb API를 통한 암호화폐 시세 수집
-- DART 전자공시 시스템에서 공시 정보 수집
-- 수집 데이터는 PostgreSQL의 `market_data` 테이블에 저장
-- 데이터 정합성 검증 및 누락 보정
+- Docker Compose로 PostgreSQL 컨테이너 실행
+- `DB_URL` (psycopg 동기 드라이버) 기반 DB 접속
+- 트레이딩 데이터, 설정, 로그 저장
+- `POSTGRES_PASSWORD`로 컨테이너 초기화 시 비밀번호 설정
+- `DB_HOST_PORT`로 호스트 포트 매핑 (기본 5432)
+- 스키마 마이그레이션 (alembic 등) 관리
 
-## 서브시스템 B: Strategy Engine (전략 엔진)
-
-### 역할
-- `agent_knowledge/shared/skills/`의 트레이딩 전략 구현 (추세추종, 평균회귀, 듀얼모멘텀, 켈리 기준, 변동성 돌파 등 30+ 스킬)
-- 시세/지표 데이터를 기반으로 매수/매도 시그널 생성
-- 시그널은 주문 관리 서브시스템으로 전달
-- 각 전략은 feature flag로 개별 활성화/비활성화
-
-## 서브시스템 C: Order Management (주문 관리)
+## 서브시스템 B: Monitoring (Grafana + Prometheus)
 
 ### 역할
-- KIS API를 통한 주문 접수/수정/취소
-- 모의투자/실전투자 모드 전환 처리
-- 주문 체결 결과 추적 및 DB 저장
-- `SAFE_MODE`/`KILL_SWITCH` 안전장치 연동
-- 슬리피지 추적 및 리포팅
+- Grafana 웹 UI를 통한 메트릭 대시보드 제공 (`GRAFANA_HOST_PORT=3000`)
+- Prometheus 데이터소스에서 시계열 메트릭 수집
+- `GRAFANA_SERVICE_ACCOUNT_TOKEN` 기반 API 인증
+- 시스템 헬스, 트레이딩 성능, DB 메트릭 시각화
+- 알림 규칙(Alert Rules) 설정 가능
 
-## 서브시스템 D: Risk Management (리스크 관리)
+## 서브시스템 C: Container Management (Portainer)
 
 ### 역할
-- 포지션 사이징 계산 (켈리 기준, 고정 리스크, 유동성 조정 등)
-- 일일 손실 한도 모니터링 (`MAX_DAILY_LOSS`)
-- 손절/익절 자동 실행
-- 이상 거래 탐지 및 알림
-- 일일 거래 횟수 제한 (`MAX_DAILY_TRADES`)
+- Portainer 웹 UI를 통한 Docker 컨테이너/이미지/볼륨 관리
+- `PORTAINER_DOMAIN`으로 외부 접근
+- 컨테이너 시작/중지/재시작/로그 확인
+- docker-compose 스택 배포/업데이트
+- 사용자/팀 권한 관리
+
+## 서브시스템 D: Notifications (Telegram Bot)
+
+### 역할
+- `TELEGRAM_BOT_TOKEN` 기반 Bot API 호출
+- `TELEGRAM_CHAT_ID`로 메인 알림 채널
+- `TELEGRAM_CHAT_ID_CHECKER`로 헬스체크 전용 채널 (선택)
+- 트레이딩 시그널, 시스템 알림, 장애 알림 발송
+- 명령어 핸들러를 통한 원격 시스템 제어 (선택)
+
+## 서브시스템 E: AI/LLM Integration
+
+### 역할
+- `LLM_API_KEY_OPS` (운영) / `LLM_API_KEY_DEV` (개발) 환경 분리
+- OpenAI, Anthropic 등 LLM API 호출
+- 시장 분석, 감성 분석, 전략 신호 생성
+- 토큰 사용량 모니터링 및 quota 관리
+- API 장애 시 fallback 전략
+
+## 서브시스템 F: NAS Integration (개인 서버)
+
+### 역할
+- `NAS_SSH_*` 자격증명으로 NAS 백업/동기화
+- `NAS_DOMAIN` (https://minystory.com) 외부 접근
+- `NAS_MCP_URL` (https://wikimcp.minystory.com/mcp) Wiki/지식 베이스 연동
+- agent_knowledge/, DEVLOG.md, 설정 파일 백업
+- SSH 키 방식 인증 전환 권장 (비밀번호 보안 강화)
 
 ---
 
@@ -302,11 +338,15 @@ ADR 서식은 `docs/decisions/ADR-000-template.md` 참조.
 
 | 증상 | 원인 | 확인 위치 |
 |------|------|-----------|
-| KIS API 401 Unauthorized 응답 | AppKey/Secret 오류 또는 토큰 만료 | `.env`의 `KIS_APP_KEY`, `KIS_APP_SECRET` 재확인. `KIS_IS_PAPER_TRADING`과 `KIS_BASE_URL`이 일치하는지 확인 |
-| 주문이 "한도 초과"로 거부됨 | `MAX_ORDER_AMOUNT` 또는 계좌 잔고 부족 | `.env`의 `MAX_ORDER_AMOUNT` 값, 계좌 잔고, 포지션 크기 확인 |
-| DB 연결 오류 (`asyncpg.exceptions.TooManyConnectionsError`) | DB 연결 풀 고갈 | `.env`의 `DB_POOL_SIZE` 감소, 장기 실행 쿼리 최적화, PostgreSQL `max_connections` 확인 |
-| `MAX_DAILY_LOSS` 자동 발동 | 일일 손실 한도 초과 | `DEVLOG.md`에서 발동 시각 확인, 손실 원인 분석 후 `SAFE_MODE` 해제 여부 결정 |
-| Telegram/Slack 알림 미수신 | 봇 토큰 오류 또는 Chat ID 미설정 | `.env`의 `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `SLACK_WEBHOOK_URL` 재확인. `*_ENABLED=True`인지 확인 |
+| Docker 컨테이너 시작 실패 (`port is already allocated`) | `DB_HOST_PORT` 또는 `GRAFANA_HOST_PORT` 충돌 | `docker ps` 로 점유 중인 포트 확인. `netstat -ano` 로 프로세스 추적 |
+| PostgreSQL 컨테이너 반복 재시작 | `POSTGRES_PASSWORD` 미설정 또는 볼륨 권한 문제 | `docker logs <pg-container>` 확인. `POSTGRES_PASSWORD` 환경변수 주입 여부 검증 |
+| `DB_URL` 연결 실패 (`connection refused` / `password authentication failed`) | `DB_URL` 형식 오류, 비밀번호 불일치, 컨테이너 미실행 | `docker ps` 로 postgres 컨테이너 상태 확인. `DB_URL`의 user/pass/host/port 일치 여부 검증 |
+| Grafana 데이터소스 "Unauthorized" | `GRAFANA_SERVICE_ACCOUNT_TOKEN` 만료 또는 scope 부족 | Grafana UI → Administration → Service Accounts 에서 토큰 재발급. Prometheus 데이터소스 재연결 |
+| Telegram Bot "chat not found" / "bot was blocked" | `TELEGRAM_CHAT_ID` 오류 또는 Bot 차단 | `curl https://api.telegram.org/bot<TOKEN>/getUpdates` 로 확인. Bot에게 메시지 보내 활성화 |
+| NAS SSH 연결 실패 (`Permission denied` / `Connection timed out`) | `NAS_SSH_PASSWORD` 오류, 방화벽, SSH 서비스 중단 | `ssh -p <NAS_SSH_PORT> <NAS_SSH_USER>@<NAS_SSH_HOST>` 로 수동 접속 테스트. SSH 키 방식 전환 권장 |
+| `NAS_MCP_URL` 404 / 인증 실패 | MCP 서버 중단 또는 URL 변경 | 브라우저로 `NAS_MCP_URL` 직접 접속. NAS 관리자에게 MCP 서버 상태 확인 |
+| Portainer "Invalid credentials" | `PORTAINER_USER` / `PORTAINER_PASSWORD` 오류 | Portainer 초기화 후 5분 내 비밀번호 설정 필요. 잊어버린 경우 컨테이너 재초기화 |
+| LLM API 401 / 429 (rate limit) | `LLM_API_KEY_*` 오류, 만료, quota 초과 | OpenAI/Anthropic 대시보드에서 API 키 상태 및 사용량 확인. 키 rotation |
 | `git push` 시 401 Unauthorized | GitHub PAT 만료 또는 scope 부족 | GitHub Settings → Tokens에서 PAT 재발급, `repo` scope 포함 확인 |
 
 ---
