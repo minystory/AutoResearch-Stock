@@ -63,6 +63,12 @@ services:
       NAS_MCP_URL: ${NAS_MCP_URL}
     ports:
       - "${APP_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
     networks:
       - autoresearchstock-net
 
