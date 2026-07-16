@@ -156,7 +156,7 @@ docker compose config          # validate docker-compose.yml
 
 For database connection issues:
 ```bash
-docker compose exec db psql -U orchestra -d orchestra_fi
+docker compose exec db psql -U autoresearchstock -d autoresearchstock
 ```
 
 ## Next Steps

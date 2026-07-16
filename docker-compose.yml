@@ -17,16 +17,16 @@ services:
     container_name: autoresearchstock-db
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${DB_URL_USER:-orchestra}
+      POSTGRES_USER: ${DB_URL_USER:-autoresearchstock}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${DB_URL_DB:-orchestra_fi}
+      POSTGRES_DB: ${DB_URL_DB:-autoresearchstock}
       TZ: ${TZ}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
       - "${DB_HOST_PORT:-5432}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_URL_USER:-orchestra} -d ${DB_URL_DB:-orchestra_fi}"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_URL_USER:-autoresearchstock} -d ${DB_URL_DB:-autoresearchstock}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -48,7 +48,7 @@ services:
         condition: service_healthy
     environment:
       TZ: ${TZ}
-      DB_URL: postgresql+psycopg://${DB_URL_USER:-orchestra}:${POSTGRES_PASSWORD}@db:5432/${DB_URL_DB:-orchestra_fi}
+      DB_URL: postgresql+psycopg://${DB_URL_USER:-autoresearchstock}:${POSTGRES_PASSWORD}@db:5432/${DB_URL_DB:-autoresearchstock}
       GITHUB_TOKEN: ${GITHUB_TOKEN}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID}

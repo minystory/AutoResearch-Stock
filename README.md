@@ -32,7 +32,7 @@ Phase 8: 문서화 및 마무리 (DEVLOG.md → ADR → Wiki)
 ## 프로젝트 구조
 
 ```
-orchestra-fi-stock/
+autoresearchstock/
 ├── src/                    ← 🔴 핵심 애플리케이션 코드
 ├── tests/                  ← 단위 + 통합 테스트
 │   ├── unit/

@@ -1,5 +1,5 @@
 [project]
-name = "orchestra-fi-stock"
+name = "autoresearchstock"
 version = "0.1.0"
 description = "AI-driven quantitative stock trading system for Korean markets"
 readme = "README.md"

@@ -24,7 +24,7 @@
 
 ### B. 트레이딩 루프 멈춤 / DB 연결 풀 고갈
 
-1. 서비스 프로세스 상태 확인 (`ps aux | grep orchestra` 또는 Docker 컨테이너 상태)
+1. 서비스 프로세스 상태 확인 (`ps aux | grep autoresearchstock` 또는 Docker 컨테이너 상태)
 2. PostgreSQL `pg_stat_activity` 조회 → 활성 쿼리 중 30초 이상 실행 중인 것 식별 → 필요시 `pg_terminate_backend`
 3. `.env`의 `DB_POOL_SIZE`가 PostgreSQL `max_connections`를 초과하지 않는지 확인. 필요시 풀 크기 감소
 4. `SAFE_MODE=True`로 전환하여 신규 주문 차단 → DB 부하 안정화 대기
