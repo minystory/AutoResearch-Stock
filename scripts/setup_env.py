@@ -15,6 +15,7 @@ import argparse
 import getpass
 import pathlib
 import re
+import secrets
 import sys
 import urllib.parse
 
@@ -24,6 +25,16 @@ if sys.stdout.encoding != "utf-8":
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 ENV_FILE = PROJECT_ROOT / ".env"
 ENV_EXAMPLE = PROJECT_ROOT / ".env.example"
+
+
+def generate_secret_key() -> str:
+    """Generate a cryptographically secure SECRET_KEY.
+
+    Uses secrets.token_urlsafe(32) which produces a 43-character URL-safe
+    base64 string (~256 bits of entropy). Meets the 32+ char minimum for
+    SECRET_KEY validation in check_env.py.
+    """
+    return secrets.token_urlsafe(32)
 
 # All required + optional variables grouped by section
 SECTIONS: list[tuple[str, list[tuple[str, str, bool, str]]]] = [
@@ -218,8 +229,7 @@ def interactive_setup() -> None:
                 new_values[key] = value
 
     if "SECRET_KEY" not in new_values and not existing.get("SECRET_KEY"):
-        import secrets
-        generated = secrets.token_urlsafe(32)
+        generated = generate_secret_key()
         new_values["SECRET_KEY"] = generated
         print(f"\n  [AUTO] SECRET_KEY 자동 생성됨 (길이: {len(generated)})")
     elif "SECRET_KEY" not in new_values and existing.get("SECRET_KEY"):
