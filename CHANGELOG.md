@@ -97,9 +97,32 @@
 
 ### Fixed
 
+- **CRITICAL: `_check_database` SQLAlchemy URL parsing bug** — `asyncpg.connect()` was receiving the raw SQLAlchemy URL (`postgresql+psycopg://...`) which it doesn't understand. Added `_strip_sqlalchemy_driver()` helper that strips the `+psycopg`/`+asyncpg` suffix before passing to asyncpg. Without this fix, `/ready` would always return `not_ready` in production.
+- Added regression test `test_strip_sqlalchemy_driver` covering 5 URL variations
+- `scripts/check_env.py:23` and `scripts/setup_env.py:22` mypy errors (added `type: ignore[union-attr]` for `sys.stdout.reconfigure`)
 - `.env` 첫 줄 `# -- .env -- {PROJECT_NAME}` 플레이스홀더를 `# -- .env -- AutoResearchStock`으로 교체
 - 노출된 GitHub PAT 즉시 폐기 필요 알림 (사용자 액션: StatusCode 200으로 유효 확인됨)
 - 이전 부트스트랩 출력의 `{PROJECT_NAME}` 등 미치환 플레이스홀더는 의도적으로 보존 (unknown_keys 처리 로직)
+
+### Added (commits 14-17)
+
+**Observability (commit 5127e39)**
+- `src/main.py` Prometheus metrics: `HTTP_REQUESTS_TOTAL` (Counter), `HTTP_REQUEST_DURATION` (Histogram)
+- `src/main.py` `/metrics` endpoint for Grafana/Prometheus scraping
+- `src/main.py` `_check_database()` asyncpg-based DB ping (3s timeout, real connection verification)
+- `/ready` endpoint now checks actual DB reachability (not just URL presence)
+- `.dockerignore` (excludes `.env`, secrets, `.git`, caches, tests/, docs, IDE files)
+
+**Security (commit 4876e9f)**
+- `Dockerfile` non-root user (UID 1000, appuser) in runtime stage
+- `Dockerfile` `COPY --chown` for proper file ownership
+- `Dockerfile` `USER appuser` before CMD (was running as root)
+- `docker-compose.yml` healthcheck on app service (curl /health, 30s interval)
+
+**Setup automation (commit 43998b6)**
+- `scripts/setup_env.py` auto-generates `SECRET_KEY` using `secrets.token_urlsafe(32)` (43-char key, 32+ char requirement)
+- `scripts/setup_env.py` preserves existing `SECRET_KEY` if user chooses to keep it
+- `scripts/check_env.py` `SECRET_KEY` added to REQUIRED list (now validated)
 
 ### Removed
 
