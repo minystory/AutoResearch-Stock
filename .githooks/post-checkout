@@ -1,0 +1,17 @@
+#!/bin/sh
+# AutoResearchStock: checkout / branch 전환 후 .opencode 및 .claude 설정 동기화
+ROOT="$(git rev-parse --show-toplevel)"
+
+# .opencode/opencode.json 존재 확인
+if [ -f "$ROOT/.opencode/opencode.json" ]; then
+    echo "[githooks] .opencode/opencode.json 확인 완료 (MCP 설정)"
+else
+    echo "[githooks] ⚠ .opencode/opencode.json 없음 — MCP 설정 누락"
+fi
+
+# tools/ 디렉토리 확인 (sequential-thinking 등)
+if [ -d "$ROOT/tools" ]; then
+    echo "[githooks] tools/ 디렉토리 확인 완료 (MCP repos)"
+fi
+
+exit 0

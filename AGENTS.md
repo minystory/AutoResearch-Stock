@@ -42,6 +42,41 @@
 
 ---
 
+## ⚡ 세션 시작 절차 (MANDATORY — 첫 응답 전 실행)
+
+사용자의 첫 메시지에 응답하기 전에 아래 절차를 **반드시 순서대로** 실행하십시오.
+
+```
+[1] READ sessions/session_latest.json
+    → 이전 세션 작업 내용·핵심 결정·실패·현재 상태 파악
+    → 이 파일 하나로 전체 컨텍스트 복원 가능
+
+[2] READ DEVLOG.md 상단 (최근 1~2개 항목)
+    → 최근 작업 이력과 변경 파일 목록 확인
+
+[3] READ agent_knowledge/WIKI_INDEX.md
+    → 현재 태스크와 관련된 Wiki 문서 검색·로딩
+
+[4] READ AGENT_GUIDELINES.md §P0 (P0 규칙)
+    → 절대 위반 불가 규칙 확인
+
+[5] READ agent_knowledge/shared/rules/ROUTING.md
+    → 현재 태스크가 어떤 규칙 카테고리에 해당하는지 결정
+
+[6] READ ROUTING.md 결정 트리가 가리키는 규칙 파일
+    (common-ai-rules.md / coding-standards.md / documentation.md 중 1+)
+
+[7] 사용자에게 "컨텍스트 복원 완료" 보고 후 작업 시작
+    → 예: "이전 세션: AGENT_GUIDELINES.md 개선, CI 워크플로우 추가 상태.
+            현재 21개 커밋 origin/main 푸시 완료, 작업 시작합니다."
+```
+
+> **읽은 파일 목록을 작업 시작 전 사용자에게 보고하십시오.**
+> 예: "규칙 로딩 완료: ROUTING.md → Session Termination 확인"
+> `P0 규칙`은 `AGENT_GUIDELINES.md §P0`에 정의되어 있습니다.
+
+---
+
 ## Tech Stack
 
 - Python 3.13+, FastAPI, SQLAlchemy 2.0, PostgreSQL 16

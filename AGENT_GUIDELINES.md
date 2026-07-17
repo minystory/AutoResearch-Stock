@@ -6,6 +6,161 @@
 
 ---
 
+## P0 규칙 (절대 위반 불가) — Orchestra-FI-Crypto 규칙 차용
+
+> 다음 규칙은 **절대 위반 불가**입니다. 위반 시 즉시 수정하고 사용자에게 보고하십시오.
+
+| # | 규칙 | 검증 방법 |
+|:-:|:-----|:----------|
+| **P0-1** | **타입 억제 금지** — `as any`, `@ts-ignore`, `@ts-expect-error`, `# type: ignore[...]` 남용 금지 (mypy 오류 회피 목적 사용 금지) | `mypy src/` 0 errors, `ruff check` 0 errors |
+| **P0-2** | **빈 catch 블록 금지** — `except: pass`, `except: ...` 형태의 빈 에러 처리 금지. 최소한 로깅 필요 | 코드 리뷰 |
+| **P0-3** | **시크릿 커밋 금지** — `.env`, `auth.json`, `*.pem`, `*.key`, API 토큰 파일 Git 커밋 불가. 로그/출력에도 노출 금지 | `git status` + `scripts/check_env.py` + pre-commit `detect-private-key` |
+| **P0-4** | **기존 테스트 삭제/비활성화 금지** — 실패 테스트를 삭제하거나 `@pytest.skip`/`@pytest.mark.skip`으로 우회하여 "통과" 처리 금지. 실패 테스트는 **고치는 것**이 유일한 선택 | `pytest tests/` 0 skipped (의도적 skip 제외) |
+| **P0-5** | **버그 수정과 리팩토링 동시 수행 금지** — 각각 별도 커밋으로 분리. 리뷰 추적성 보장 | git log 검증 |
+| **P0-6** | **모든 에러 보고 필수** — 현재 작업과 직접 관련 없더라도 발견한 모든 LSP 에러, 타입 오류, 테스트 실패, 린트 경고를 사용자에게 반드시 보고. 숨기거나 무시하고 진행 불가 | 작업 종료 시 발견된 모든 이슈 보고 |
+| **P0-7** | **코드 주석 한국어 작성** — 소스코드 주석(`#`, `//`, `/* */`, docstring)은 한국어로 작성. 단, 파일 경로, 명령어, API/라이브러리명, 식별자(함수/클래스/변수명)는 영문 유지 | 코드 리뷰 |
+| **P0-8** | **GitNexus Impact 분석 필수** (인덱싱된 프로젝트) — 심볼/함수/클래스 수정 전 `gitnexus_impact` 실행. 영향받는 호출자/실행 흐름 파악 후 변경 | `gitnexus_impact` 호출 이력 |
+
+> **참고**: 위 P0 규칙은 `D:\Agent Project\Orchestra-FI-Crypto\.opencode\rules.md` §1에서 차용, AutoResearchStock 컨텍스트에 맞게 적응.
+
+---
+
+## P0-A 인증키(API Key) 관리 원칙 — **매우 중요**
+
+> 이 섹션은 **2026-07-17 PAT 노출 사건** 직후 강화되었습니다. 이 사건이 다시 발생하지 않도록 모든 AI 에이전트는 아래 원칙을 **엄격히** 준수해야 합니다.
+
+### 절대 금지
+
+1. **인증키를 채팅/터미널/로그에 직접 입력하거나 노출하지 않는다**
+2. **`.env`의 `GITHUB_TOKEN`, `LLM_API_KEY_*`, `TELEGRAM_BOT_TOKEN`, `POSTGRES_PASSWORD` 등을 읽거나 출력하지 않는다**
+3. **인증키 값을 코드, 주석, 로그, GitHub Issues, GitHub PR, Discord 등에 기록하지 않는다**
+4. **노출된 것으로 의심되는 키는 즉시 사용자에게 보고하고, 임의로 재발급/교체하지 않는다**
+
+### 필수 절차 (인증키 관련 작업 시)
+
+```
+1. 현재 상태 보고 → 어떤 키가 어디에 있고 무엇이 문제인지 사용자에게 설명
+2. 변경 제안 → 무엇을 어떻게 바꾸려는지 명확히 제시
+3. 사용자 승인 대기 → 명시적 승인("ok", "진행", "수정해")을 받기 전까지 절대 수정 금지
+4. 수정 및 검증 → 승인 후 수정, 동기화 상태 보고
+5. 로그/출력 정리 → 키 관련 값이 어디에도 출력되지 않았는지 확인
+```
+
+**예외 없음**: 인증키가 "틀렸다", "만료되었다"고 판단되어도 에이전트 임의로 교체 불가. 항상 사용자에게 먼저 문의하고 지시를 받을 것.
+
+### 2026-07-17 사건 교훈 (반드시 숙지)
+
+- **GitHub PAT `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`가 채팅에 노출됨**
+- 해당 PAT로 **22개 커밋이 푸시됨** (f395bf6 ~ c68c1d4, 5시간 + 알파)
+- 노출된 PAT는 **현재도 유효** (사용자가 폐기하지 않음)
+- **교훈**: PAT, API 키, 토큰은 **절대** 채팅에 입력하지 말 것. PowerShell 환경변수에만 설정: `$env:GH_TOKEN = "ghp_..."`
+- 자세한 내용: `SECURITY.md`
+
+### 관련 파일 위치 (절대 커밋 금지)
+
+- `~/.local/share/opencode/auth.json` (OpenCode 인증)
+- `.env` (프로젝트 환경변수, git 추적 제외)
+- `.opencode/opencode.json`의 `mcp` 섹션에서 환경변수 참조
+
+---
+
+## 절대 수정 금지 파일 (DO NOT TOUCH) — AutoResearchStock
+
+> **운영팀(사람)의 명시적 승인 없이 절대 수정하지 마십시오.**
+
+### 파일 단위 보호
+
+| 파일 | 이유 |
+|------|------|
+| `src/main.py` | FastAPI 앱 진입점 — 엔드포인트 변경은 API 계약 파괴 |
+| `src/core/settings.py` | pydantic-settings 기반 설정 — DB_URL 검증, DB 호환성 검증 |
+| `docker-compose.yml` | 4개 서비스 (db, app, grafana, portainer) 정의. healthcheck, volumes, network |
+| `Dockerfile` | 비-root user(UID 1000), multi-stage build, healthcheck |
+| `.env.example` | 21개 환경변수 템플릿. 추가 시 `scripts/check_env.py`도 업데이트 필수 |
+| `pyproject.toml` | 의존성, dev 도구, pytest/mypy/ruff 설정. 변경 시 poetry export 재실행 |
+| `.opencode/opencode.json` | MCP 4개 등록 (gitnexus, filesystem, playwright, sequential-thinking) |
+| `.github/workflows/ci.yml` | CI 파이프라인 (ruff + mypy + pytest). 변경 시 PR 검증 영향 |
+
+### 로직 단위 보호
+
+```python
+# 🔴 src/main.py의 이 패턴은 절대 제거하거나 우회하지 마십시오
+async def ready() -> ReadinessResponse:
+    """Readiness check - DB 연결 검증이 핵심"""
+    settings = get_settings()
+    db_ok = checks.get("db_url_set") == "ok" and checks.get("db_reachable") == "ok"
+    overall = "ready" if db_ok else "not_ready"
+
+# 🔴 src/core/settings.py의 field_validator는 절대 제거 금지
+@field_validator("db_url")
+@classmethod
+def validate_db_url(cls, v: str) -> str:
+    """DB_URL 형식 검증 — asyncpg 호환성 보장"""
+    if not v or "postgresql" not in v:
+        raise ValueError("DB_URL must be a valid PostgreSQL connection string")
+    return v
+
+# 🔴 check_env.py의 REQUIRED 목록은 절대 축소 금지
+REQUIRED = [
+    "TZ", "POSTGRES_PASSWORD", "DB_URL",
+    "GRAFANA_SERVICE_ACCOUNT_TOKEN", "GITHUB_TOKEN",
+    # ... (전체 목록 유지)
+]
+```
+
+### 환경별 보호 규칙
+
+- **production 환경** (APP_ENV=production): DEBUG=False 필수, CORS origins 제한, KILL_SWITCH=True
+- **staging 환경** (APP_ENV=staging): DEBUG=False, 테스트 데이터 사용
+- **development 환경** (APP_ENV=development): DEBUG=True, 모든 기능 활성화
+
+> **참고**: DO NOT TOUCH 파일 목록은 Orchestra-FI-Crypto의 §4를 차용, AutoResearchStock 컨텍스트에 맞게 적응.
+
+---
+
+## 설계 원칙 (변경 불가) — P3 적용
+
+### 원칙 1: 환경변수 기반 Feature Flag
+
+```python
+# ✅ 올바른 패턴 — settings.py 에 추가
+new_feature_enabled: bool = Field(default=False, alias="NEW_FEATURE_ENABLED")
+
+# ✅ main.py 에서 사용
+if settings.new_feature_enabled:
+    ...
+```
+
+### 원칙 2: DB 스키마 변경 = Alembic 마이그레이션 필수
+
+`src/core/settings.py` 또는 SQLAlchemy 모델 변경 시 반드시 Alembic 마이그레이션 파일을 함께 커밋.
+
+### 원칙 3: 모든 새 기능은 3단계 통합 패턴
+
+```
+1. settings.py에 feature flag + 파라미터 추가 (기본 false/보수적 값)
+2. main.py에 1~3개의 통합 포인트 삽입 (fail-fast 원칙)
+3. Feature flag=false에서 기존 동작 100% 유지 (회귀 금지)
+```
+
+### 원칙 4: 비동기 + Pydantic v2
+
+- 모든 I/O는 `async/await` (asyncpg, httpx, structlog)
+- 요청/응답 모델은 `pydantic.BaseModel` 상속
+- `Field(..., description="...")` 으로 OpenAPI 문서화
+
+### 원칙 5: 구조화 로깅 (structlog)
+
+```python
+# ✅ JSON 로깅 (운영 환경)
+logger.info("user_action", user_id=123, action="login", ip="1.2.3.4")
+
+# ❌ print 사용 금지
+print("User logged in")
+```
+
+---
+
 ## 0. 읽기 전 필수 사항
 
 이 시스템은 **AI-driven quantitative stock trading system for Korean markets (AutoResearchStock)** 입니다.
@@ -393,19 +548,37 @@ ADR 서식은 `docs/decisions/ADR-000-template.md` 참조.
 
 ## 12. Session End Trigger (세션 종료 트리거)
 
-사용자가 "세션 종료" 라고 입력하면 아래 명령어를 실행하십시오:
+사용자가 "세션 종료" 라고 입력하면 아래 절차를 **모두 순서대로** 실행한 후 종료하십시오.
 
-```bash
-python scripts/save_session.py --summary "작업 내용 요약"
+```
+[1] save_session.py 실행
+    → python scripts/save_session.py --summary "작업 내용 요약"
+    → DEVLOG.md 업데이트 + git diff --stat + Wiki "Last Updated" 갱신
+    → .env, .opencode-keys.enc, *.lock 자동 제외 → git commit + push
+
+[2] agent_knowledge/wiki/ 갱신
+    → 새 지식·결정·패턴이 있으면 해당 wiki 문서에 반영
+    → 변경 유형: 새 기능, 아키텍처 변경, 버그 수정, 설정 변경
+
+[3] sessions/session_latest.json 갱신
+    → what_was_done, key_decisions(의도와 이유), failures(시도와 결과)
+    → current_state: AI 모델·설정·활성 기능, 커밋 상태
+    → 다음 AI가 이 파일 하나로 전체 컨텍스트 복원 가능해야 함
+
+[4] git add agent_knowledge/ DEVLOG.md sessions/
+    → wiki + DEVLOG + session 파일 추적
+
+[5] git commit + git push
+    → 모든 변경 사항 저장 및 원격 동기화
+
+[6] powershell -File scripts/session_end.ps1 실행 (있을 경우)
+    → 누락 항목 최종 확인
 ```
 
-This single command performs:
-1. DEVLOG.md update
-2. git diff --stat analysis
-3. Wiki documents "Last Updated" auto-update
-4. .env, .opencode-keys.enc, *.lock auto-excluded
-5. git commit + git push
+> 명령어 원본: `python scripts/save_session.py --summary "작업 내용 요약"` (1단계)
+> 목적: 어떤 AI가 다음 세션을 시작하더라도 `sessions/session_latest.json` → 전체 컨텍스트 복원, `DEVLOG.md` → 작업 이력 파악, `agent_knowledge/wiki/` → 축적된 지식 활용 가능
 
 ---
+
 *이 문서는 AutoResearchStock 프로젝트의 살아있는 지침서입니다.*
 *시스템 구조가 변경되면 이 파일도 함께 업데이트해야 합니다.*

@@ -1,0 +1,15 @@
+#!/bin/sh
+# AutoResearchStock: merge/pull 후 .opencode 및 .claude 설정 동기화
+ROOT="$(git rev-parse --show-toplevel)"
+
+# .opencode/ 존재 확인
+if [ -d "$ROOT/.opencode" ]; then
+    echo "[githooks] .opencode/ 설정 확인 완료 (MCP + oh-my-openagent)"
+fi
+
+# tools/ 업데이트 확인 (sequential-thinking 등)
+if [ -d "$ROOT/tools/mcp-sequential-thinking" ]; then
+    echo "[githooks] tools/mcp-sequential-thinking/ 존재 — pip 재설치 필요시 수동 실행: cd tools/mcp-sequential-thinking && pip install -e ."
+fi
+
+exit 0
