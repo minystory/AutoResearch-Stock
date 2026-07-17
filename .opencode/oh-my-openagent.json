@@ -1,0 +1,107 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "_comment": "oh-my-openagent project-level config for AutoResearchStock. Overrides global settings in C:\\Users\\<user>\\.config\\opencode\\oh-my-openagent.json. Team members share this config via git.",
+  "agents": {
+    "sisyphus": {
+      "_role": "Primary orchestrator (this session's lead agent)",
+      "model": "opencode-go/minimax-m3",
+      "fallback": [
+        "opencode-go/kimi-k2.7-code",
+        "opencode-go/qwen3.7-max",
+        "opencode-go/deepseek-v4-flash"
+      ],
+      "_notes": "Best for general reasoning + code editing. Falls back to coding-specialized models."
+    },
+    "sisyphus-junior": {
+      "_role": "Junior orchestrator for simple tasks",
+      "model": "opencode-go/deepseek-v4-flash",
+      "fallback": [
+        "opencode-go/qwen3.7-plus",
+        "opencode-go/mimo-v2.5"
+      ]
+    },
+    "oracle": {
+      "_role": "Architecture / debugging / deep reasoning",
+      "model": "opencode-go/qwen3.7-max",
+      "fallback": [
+        "opencode-go/kimi-k2.7-code",
+        "opencode-go/deepseek-v4-pro",
+        "opencode-go/glm-5.2",
+        "opencode-go/qwen3.7-plus",
+        "opencode-go/deepseek-v4-flash"
+      ],
+      "_notes": "5-step fallback chain for complex multi-step reasoning."
+    },
+    "prometheus": {
+      "_role": "Plan-mode architect (read-only, proposes plans)",
+      "model": "opencode-go/glm-5.2",
+      "fallback": [
+        "opencode-go/kimi-k2.7-code",
+        "opencode-go/minimax-m3",
+        "opencode-go/deepseek-v4-pro",
+        "opencode-go/qwen3.7-max",
+        "opencode-go/deepseek-v4-flash"
+      ]
+    },
+    "metis": {
+      "_role": "Pre-planning consultant (analyzes request for hidden intentions)",
+      "model": "opencode-go/kimi-k2.7-code",
+      "fallback": [
+        "opencode-go/minimax-m3",
+        "opencode-go/deepseek-v4-pro",
+        "opencode-go/qwen3.7-plus",
+        "opencode-go/deepseek-v4-flash"
+      ]
+    },
+    "momus": {
+      "_role": "Plan reviewer (validates Prometheus's plans)",
+      "model": "opencode-go/qwen3.7-plus",
+      "fallback": [
+        "opencode-go/kimi-k2.7-code",
+        "opencode-go/deepseek-v4-pro",
+        "opencode-go/deepseek-v4-flash"
+      ]
+    },
+    "atlas": {
+      "_role": "Todo-list architect (decomposes plans into todos)",
+      "model": "opencode-go/kimi-k2.7-code",
+      "fallback": [
+        "opencode-go/minimax-m3",
+        "opencode-go/deepseek-v4-pro",
+        "opencode-go/deepseek-v4-flash"
+      ]
+    },
+    "explore": {
+      "_role": "Codebase exploration (read-only, fast grep/glob)",
+      "model": "opencode-go/deepseek-v4-flash",
+      "fallback": [
+        "opencode-go/mimo-v2.5"
+      ]
+    },
+    "librarian": {
+      "_role": "Multi-repo research (GitNexus, Context7, web)",
+      "model": "opencode-go/deepseek-v4-flash",
+      "fallback": [
+        "opencode-go/mimo-v2.5"
+      ]
+    },
+    "terminal-executor": {
+      "_role": "Bash command execution",
+      "model": "opencode-go/deepseek-v4-flash",
+      "fallback": [
+        "opencode-go/qwen3.7-plus"
+      ]
+    },
+    "multimodal-looker": {
+      "_role": "Image/PDF/media analysis",
+      "model": "opencode-go/kimi-k2.6",
+      "fallback": [
+        "opencode-go/deepseek-v4-flash"
+      ]
+    }
+  },
+  "_project_specific_overrides": {
+    "_description": "Project-specific tuning. These intentionally match the global config — the project is well-served by the defaults. To customize for this project (e.g. prefer Claude for Python review), add agent entries here and they will override the agents section above.",
+    "_example_customization": "Add: \"sisyphus\": { \"model\": \"anthropic/claude-3.5-sonnet\" }"
+  }
+}
