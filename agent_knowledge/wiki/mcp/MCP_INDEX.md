@@ -17,9 +17,9 @@ OpenCode, Claude Code 등 MCP 클라이언트에서 실행됩니다.
 - **프로젝트별**: `.opencode/opencode.json`
 
 <!-- MCP-AUTO-DISCOVERED:START -->
-### 1. gitnexus (project)
+### 1. gitnexus (project) — ✅ 등록됨
 
-
+- **상태**: ✅ **정상** — 등록 완료, 인덱스 965 nodes / 1,121 edges / 6 clusters / 9 flows
 - **설정**: project (`.opencode/opencode.json`)
 - **명령어**: `gitnexus.cmd mcp`
 - **기능**: 코드 인텔리전스 — 심볼 검색, 호출 그래프 탐색, 영향도 분석, 실행 흐름 추적
@@ -54,71 +54,37 @@ OpenCode, Claude Code 등 MCP 클라이언트에서 실행됩니다.
 
 ---
 
-### 2. filesystem (project)
+### 2. filesystem (project) — ✅ 등록됨
 
-- **상태**: ⚠️ 자동 등록됨 (세부 내용 확인 필요)
+- **상태**: ✅ **정상** — `.opencode/opencode.json`에 등록 완료
 - **설정**: project (`.opencode/opencode.json`)
 - **명령어**: `npx -y @modelcontextprotocol/server-filesystem D:\Agent Project\AutoResearchStock`
-- **기능**: ⚠️ 자동 등록됨 — 내용 입력 필요
-
-#### 제공 도구
-| 도구 | 설명 |
-|------|------|
-| ⚠️ 자동 감지 불가 | `opencode.json`은 MCP 명령어만 포함 |
-
-#### 사용 상황
-- ⚠️ LLM이 추론하여 채우거나 직접 입력
+- **기능**: 표준 filesystem MCP (`read_file`, `write_file`, `list_directory`, `search_files`, `directory_tree` 등)
 
 ---
 
-### 3. knowledge (global)
+### 3. knowledge (global) — ✅ 내장
 
-- **상태**: ⚠️ 자동 등록됨 (세부 내용 확인 필요)
-- **설정**: global (`~/.config/opencode/opencode.json`)
-- **명령어**: ``
-- **기능**: ⚠️ 자동 등록됨 — 내용 입력 필요
-
-#### 제공 도구
-| 도구 | 설명 |
-|------|------|
-| ⚠️ 자동 감지 불가 | `opencode.json`은 MCP 명령어만 포함 |
-
-#### 사용 상황
-- ⚠️ LLM이 추론하여 채우거나 직접 입력
+- **상태**: ✅ **정상** — OpenCode에 내장 (별도 설정 불필요)
+- **기능**: 시맨틱 메모리 (recall, remember, forget)
 
 ---
 
-### 4. playwright (project)
+### 4. playwright (project) — ✅ 등록됨
 
-- **상태**: ⚠️ 자동 등록됨 (세부 내용 확인 필요)
+- **상태**: ✅ **정상** — `.opencode/opencode.json`에 등록 완료 (`npx @playwright/mcp@latest`로 첫 실행 시 자동 설치)
 - **설정**: project (`.opencode/opencode.json`)
 - **명령어**: `npx @playwright/mcp@latest`
-- **기능**: ⚠️ 자동 등록됨 — 내용 입력 필요
-
-#### 제공 도구
-| 도구 | 설명 |
-|------|------|
-| ⚠️ 자동 감지 불가 | `opencode.json`은 MCP 명령어만 포함 |
-
-#### 사용 상황
-- ⚠️ LLM이 추론하여 채우거나 직접 입력
+- **기능**: 브라우저 자동화 — navigation, click, screenshot, form fill, JS 실행, 네트워크/콘솔 모니터링
 
 ---
 
-### 5. sequential-thinking (project)
+### 5. sequential-thinking (project) — ✅ 등록됨
 
-- **상태**: ⚠️ 자동 등록됨 (세부 내용 확인 필요)
+- **상태**: ✅ **정상** — `tools/mcp-sequential-thinking/` 클론 + `pip install -e .` 완료
 - **설정**: project (`.opencode/opencode.json`)
-- **명령어**: `C:\Users\jismm\AppData\Local\Python\bin\python.exe -m mcp_sequential_thinking.server`
-- **기능**: ⚠️ 자동 등록됨 — 내용 입력 필요
-
-#### 제공 도구
-| 도구 | 설명 |
-|------|------|
-| ⚠️ 자동 감지 불가 | `opencode.json`은 MCP 명령어만 포함 |
-
-#### 사용 상황
-- ⚠️ LLM이 추론하여 채우거나 직접 입력
+- **명령어**: `py -m mcp_sequential_thinking.server`
+- **기능**: 구조적 사고 — 단계별 추론, 가설 생성/검증, 사고 과정 추적/관리
 
 ---
 <!-- MCP-AUTO-DISCOVERED:END -->
