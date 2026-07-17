@@ -19,7 +19,7 @@ import sys
 import urllib.parse
 
 if sys.stdout.encoding != "utf-8":
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
 
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 ENV_FILE = PROJECT_ROOT / ".env"
@@ -208,7 +208,6 @@ def interactive_setup() -> None:
         for key, prompt, secret, hint in vars_list:
             current = existing.get(key, "")
             if current:
-                # Show masked current value
                 display = mask_value(current) if secret else current
                 print(f"\n  {key} = {display} (기존 값 유지, Enter로 유지)")
                 action = input(f"  새 값 입력? (y/N): ").strip().lower()
@@ -217,6 +216,14 @@ def interactive_setup() -> None:
             value = prompt_value(key, prompt, secret, hint)
             if value:
                 new_values[key] = value
+
+    if "SECRET_KEY" not in new_values and not existing.get("SECRET_KEY"):
+        import secrets
+        generated = secrets.token_urlsafe(32)
+        new_values["SECRET_KEY"] = generated
+        print(f"\n  [AUTO] SECRET_KEY 자동 생성됨 (길이: {len(generated)})")
+    elif "SECRET_KEY" not in new_values and existing.get("SECRET_KEY"):
+        new_values["SECRET_KEY"] = existing["SECRET_KEY"]
 
     if not new_values:
         print("\n변경된 값이 없습니다. 종료합니다.")

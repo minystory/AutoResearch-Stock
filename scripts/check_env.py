@@ -20,7 +20,7 @@ import sys
 import urllib.parse
 
 if sys.stdout.encoding != "utf-8":
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
 
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 ENV_FILE = PROJECT_ROOT / ".env"
@@ -45,6 +45,7 @@ REQUIRED = [
     "PORTAINER_DOMAIN",
     "PORTAINER_USER",
     "PORTAINER_PASSWORD",
+    "SECRET_KEY",
 ]
 
 # Optional (can be empty)
