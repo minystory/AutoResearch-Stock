@@ -1,0 +1,201 @@
+"""
+Tests for src.backtest.engine — Backtest engine and CostModel.
+
+Creates small synthetic datasets with known profitable/unprofitable
+scenarios to validate cost application and metric computation.
+"""
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from src.backtest.engine import (
+    COMMISSION_RATE,
+    SLIPPAGE_RATE,
+    TAX_RATE_SELL,
+    BacktestSummary,
+    CostModel,
+    run_backtest,
+)
+
+
+# ── Fixtures ──────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def cost() -> CostModel:
+    return CostModel()
+
+
+@pytest.fixture
+def flat_prices() -> dict[str, pd.DataFrame]:
+    """100 days of flat OHLCV — should produce no trades."""
+    dates = pd.date_range(start="2024-01-01", periods=100, freq="D")
+    df = pd.DataFrame(
+        {
+            "open": 50000,
+            "high": 51000,
+            "low": 49000,
+            "close": 50000,
+            "volume": 1000000,
+        },
+        index=dates,
+    )
+    return {"005930": df}
+
+
+@pytest.fixture
+def uptrend_prices() -> dict[str, pd.DataFrame]:
+    """Strong uptrend — entry rules should trigger and produce profits."""
+    dates = pd.date_range(start="2024-01-01", periods=100, freq="D")
+    np.random.seed(42)
+    close = 10000 + np.cumsum(np.random.normal(2, 5, 100))
+    close = np.maximum(close, 100)
+    df = pd.DataFrame(
+        {
+            "open": close - 1,
+            "high": close + 3,
+            "low": close - 3,
+            "close": close,
+            "volume": np.random.randint(500000, 2000000, 100),
+        },
+        index=dates,
+    )
+    return {"005930": df}
+
+
+@pytest.fixture
+def universe() -> dict[date, list[str]]:
+    dates = pd.date_range(start="2024-01-01", periods=100, freq="D")
+    return {d.date(): ["005930"] for d in dates}
+
+
+# ── CostModel tests ───────────────────────────────────────────────────
+
+
+class TestCostModel:
+    """Tests for transaction cost computation."""
+
+    def test_buy_cost_increases_price(self, cost: CostModel) -> None:
+        raw = 50000
+        adjusted = cost.buy_cost(raw)
+        assert adjusted > raw
+
+    def test_sell_cost_decreases_price(self, cost: CostModel) -> None:
+        raw = 50000
+        adjusted = cost.sell_cost(raw)
+        assert adjusted < raw
+
+    def test_buy_cost_matches_expected(self, cost: CostModel) -> None:
+        """Commission 0.015% + slippage 0.2% = 0.215% total on buy."""
+        raw = 100000
+        expected = int(raw * (1.0 + COMMISSION_RATE + SLIPPAGE_RATE))
+        assert cost.buy_cost(raw) == expected
+
+    def test_sell_cost_matches_expected(self, cost: CostModel) -> None:
+        """Commission 0.015% + tax 0.3% + slippage 0.2% = 0.515% on sell."""
+        raw = 100000
+        expected = int(raw * (1.0 - COMMISSION_RATE - TAX_RATE_SELL - SLIPPAGE_RATE))
+        assert cost.sell_cost(raw) == expected
+
+    def test_round_trip_costs(self, cost: CostModel) -> None:
+        """Buy at 50000, sell at 51000 — profit is reduced by costs."""
+        buy = cost.buy_cost(50000)
+        sell = cost.sell_cost(51000)
+        profit = sell - buy
+        # Without costs: 1000 profit; with costs it should be less
+        assert profit < 1000
+        # But still positive for a 2% move
+        assert profit > 0
+
+
+# ── Backtest engine tests ─────────────────────────────────────────────
+
+
+class TestRunBacktest:
+    """Integration tests for the full backtest engine."""
+
+    def test_empty_universe(self) -> None:
+        """Given empty universe, returns zero-result output."""
+        output = run_backtest({}, {})
+        assert output.summary.total_trades == 0
+        assert output.summary.net_return_pct == 0.0
+
+    def test_flat_market_no_trades(self, flat_prices: dict[str, pd.DataFrame], universe: dict[date, list[str]]) -> None:
+        """Given flat prices, no entry signals trigger."""
+        output = run_backtest(flat_prices, universe)
+        assert output.summary.total_trades == 0
+
+    def test_returns_backtest_output(self, uptrend_prices: dict[str, pd.DataFrame], universe: dict[date, list[str]]) -> None:
+        """Given uptrend prices, returns valid BacktestOutput."""
+        output = run_backtest(uptrend_prices, universe, capital=10_000_000)
+        assert output.summary.total_trades >= 0
+        assert len(output.equity_curve) > 0
+
+    def test_output_has_equity_curve(self, flat_prices: dict[str, pd.DataFrame], universe: dict[date, list[str]]) -> None:
+        """Given any input, equity_curve is a DataFrame with 'equity' column."""
+        output = run_backtest(flat_prices, universe)
+        assert "equity" in output.equity_curve.columns
+
+
+class TestBacktestSummary:
+    """Tests for the BacktestSummary computations."""
+
+    def test_summary_dict_all_fields_present(self) -> None:
+        """Given a valid summary, all expected fields are present."""
+        s = BacktestSummary(
+            net_return_pct=5.0,
+            cagr_pct=10.0,
+            max_drawdown_pct=-3.0,
+            sharpe_ratio=1.2,
+            hit_ratio_pct=60.0,
+            total_trades=10,
+            total_profit_krw=500000,
+            total_fees_krw=20000,
+            avg_hold_days=7.5,
+        )
+        d = s.to_dict()
+        assert d["net_return_pct"] == 5.0
+        assert d["sharpe_ratio"] == 1.2
+        assert d["total_trades"] == 10
+        assert d["hit_ratio_pct"] == 60.0
+
+
+# ── Edge cases ────────────────────────────────────────────────────────
+
+
+class TestBacktestEdgeCases:
+    """Tests for edge cases in backtest engine."""
+
+    def test_single_date_returns_empty(self) -> None:
+        """Given a single date, no trades occur."""
+        d = date(2024, 1, 1)
+        prices = {"005930": _make_df(date(2024, 1, 1), 100)}
+        universe = {d: ["005930"]}
+        output = run_backtest(prices, universe)
+        assert output.summary.total_trades == 0
+
+    def test_short_history_no_signal(self) -> None:
+        """Given < 60 rows of history, entry rules never trigger."""
+        dates = pd.date_range(start="2024-01-01", periods=30, freq="D")
+        df = pd.DataFrame(
+            {"open": 100, "high": 110, "low": 90, "close": 100, "volume": 1000000},
+            index=dates,
+        )
+        universe = {d.date(): ["005930"] for d in dates}
+        output = run_backtest({"005930": df}, universe)
+        assert output.summary.total_trades == 0
+
+
+# ── Helpers ───────────────────────────────────────────────────────────
+
+
+def _make_df(start: date, close_price: int, days: int = 60) -> pd.DataFrame:
+    dates = pd.date_range(start=start - timedelta(days=days - 1), periods=days, freq="D")
+    return pd.DataFrame(
+        {"open": close_price, "high": close_price + 10, "low": close_price - 10, "close": close_price, "volume": 1000000},
+        index=dates,
+    )

@@ -1,0 +1,412 @@
+"""
+AutoResearchStock — Backtest engine with transaction cost model.
+
+Simulates a trading strategy over historical OHLCV data, computing:
+  - Net return (after costs)
+  - Maximum drawdown (MDD)
+  - Sharpe ratio
+  - Hit ratio (win rate)
+  - Total trades, turnover
+
+Entry is evaluated at day D close, executed at day D+1 open.
+Exit is evaluated at day D close, executed at day D close.
+All costs (commission 0.015%, tax 0.3% on sell, slippage 0.2%) are applied.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+
+import numpy as np
+import pandas as pd
+
+from src.rule_engine.entry import evaluate_entry
+from src.rule_engine.exit import ExitReason, ExitSignal, Position, evaluate_exit
+from src.rule_engine.advanced import CooldownTracker, compute_trailing_stop, is_weekly_trending
+from src.regime.state import MarketState, adapt_parameters, compute_atr_stop_distance
+from src.backtest.summary import (
+    BacktestOutput,
+    BacktestSummary,
+    TradeRecord,
+    build_equity_curve,
+    compute_summary,
+    empty_output,
+)
+
+MIN_DATA_LENGTH = 60
+
+# ── Cost model ───────────────────────────────────────────────────────
+
+COMMISSION_RATE = 0.00015  # 0.015%
+TAX_RATE_SELL = 0.003      # 0.3% (sell only, KOSPI/KOSDAQ)
+SLIPPAGE_RATE = 0.002      # 0.2% per side
+
+
+@dataclass(frozen=True, slots=True)
+class CostModel:
+    """Transaction cost parameters."""
+
+    commission_rate: float = COMMISSION_RATE
+    tax_rate_sell: float = TAX_RATE_SELL
+    slippage_rate: float = SLIPPAGE_RATE
+
+    def buy_cost(self, price: int) -> int:
+        """Apply commission + slippage to a buy price. Returns adjusted price."""
+        return int(price * (1.0 + self.commission_rate + self.slippage_rate))
+
+    def sell_cost(self, price: int) -> int:
+        """Apply commission + tax + slippage to a sell price."""
+        return int(price * (1.0 - self.commission_rate - self.tax_rate_sell - self.slippage_rate))
+
+
+# ── Backtest engine ──────────────────────────────────────────────────
+
+@dataclass
+class _OpenPosition:
+    """Internal mutable representation of an open position."""
+
+    code: str
+    entry_date: date
+    entry_price: int
+    quantity: int
+    # Locked at entry — not recomputed daily
+    sl_pct: float = 0.03
+    tp_pct: float = 0.10
+    hold_limit: int = 20
+    cci_period: int = 9
+    trailing_atr_mult: float = 3.0
+    entry_type: str = "OVERSOLD"
+    adx_at_entry: float = 0.0
+    prev_trailing_stop: int = 0
+    mfe_pct: float = 0.0
+    mae_pct: float = 0.0
+    fixed_sl: bool = False  # When True, use fixed % SL only (disable ATR/CCI hybrid stops)
+
+    def to_position(self) -> Position:
+        return Position(self.code, self.entry_date, self.entry_price, self.quantity)
+
+
+def run_backtest(
+    prices: dict[str, pd.DataFrame],
+    universe: dict[date, list[str]],
+    capital: int = 10_000_000,
+    max_positions: int = 5,
+    position_size_pct: float = 0.2,
+    risk_pct: float = 0.01,
+    cost: CostModel | None = None,
+    hold_limit: int = 20,
+    cci_period: int = 9,
+    sl_pct: float = 0.03,
+    tp_pct: float = 0.10,
+    sl_override: float | None = None,
+    block_bearish_entry: bool = False,
+    use_regime_entry: bool = False,  # If set, overrides adaptive SL
+    weekly_filter: bool = True,
+    cooldown_days: int = 0,
+    trailing_atr_mult: float = 3.0,
+    debug_stops: bool = False,
+    debug_equity: bool = False,
+) -> BacktestOutput:
+    """Run a full backtest over multi-stock OHLCV data.
+
+    Args:
+        prices: {code: DataFrame} with DatetimeIndex and
+            OHLCV columns (open, high, low, close, volume).
+        universe: {date: [codes]} mapping each trading date to
+            the list of stock codes available that day
+            (survivorship-bias-free universe).
+        capital: Starting capital in KRW (default 10M).
+        max_positions: Maximum concurrent open positions.
+        position_size_pct: Fraction of current equity per position.
+        cost: Transaction cost model (uses defaults if None).
+        hold_limit: Maximum holding days before time-stop exit.
+        cci_period: CCI lookback period for entry/exit signals.
+        sl_pct: Stop-loss percentage below entry.
+        tp_pct: Take-profit percentage above entry.
+        weekly_filter: Enable multi-timeframe weekly trend filter.
+        cooldown_days: Days before re-entering same stock.
+        trailing_atr_mult: ATR multiplier for trailing stop (0 = disabled).
+
+    Returns:
+        BacktestOutput with summary, equity curve, and trade log.
+    """
+    cost = cost or CostModel()
+
+    all_dates = sorted(universe.keys())
+    if not all_dates:
+        return empty_output(capital)
+
+    equity: list[float] = [float(capital)]
+    trades: list[TradeRecord] = []
+    positions: list[_OpenPosition] = []
+    dates_processed: list[date] = [all_dates[0]]
+    cooldown = CooldownTracker(cooldown_days=cooldown_days)
+    _cash: int = capital  # actual cash on hand, updated on buy/sell only
+
+    total_fees = 0
+
+    _stop_debug: list[dict] = [] if debug_stops else []
+    _equity_debug: list[dict] = [] if debug_equity else []
+    _cumulative_realized_pnl: int = 0
+
+    for i, today in enumerate(all_dates[1:], start=1):
+        prev_date = all_dates[i - 1]
+        today_codes = universe.get(today, [])
+
+        # ── Check exits on existing positions (using today's close) ──
+        new_positions: list[_OpenPosition] = []
+        for pos in positions:
+            df = _get_price_df(prices, pos.code, today)
+            if df is None or len(df) < MIN_DATA_LENGTH:
+                new_positions.append(pos)
+                continue
+
+            # Track MFE/MAE (High/Low) BEFORE exit check (include today)
+            if pd.Timestamp(today) in df.index:
+                row = df.loc[[pd.Timestamp(today)]]
+                day_high = int(row["high"].iloc[0])
+                day_low = int(row["low"].iloc[0])
+                high_pct = (day_high / pos.entry_price - 1.0) * 100
+                low_pct = (day_low / pos.entry_price - 1.0) * 100
+                if high_pct > pos.mfe_pct:
+                    pos.mfe_pct = high_pct
+                if low_pct < pos.mae_pct:
+                    pos.mae_pct = low_pct
+
+            days_held = (today - pos.entry_date).days
+            pos_today = Position(pos.code, pos.entry_date, pos.entry_price, pos.quantity)
+            signal = evaluate_exit(pos_today, df, hold_limit=pos.hold_limit,
+                                   sl_pct=pos.sl_pct, tp_pct=pos.tp_pct,
+                                   cci_period=pos.cci_period,
+                                   entry_type=pos.entry_type, adx_at_entry=pos.adx_at_entry,
+                                   days_held=days_held,
+                                   fixed_sl_only=pos.fixed_sl)
+
+            # Trailing stop
+            if pos.trailing_atr_mult > 0 and signal is None:
+                trail = compute_trailing_stop(df, pos.entry_price,
+                                               entry_date=pd.Timestamp(pos.entry_date),
+                                               atr_mult=pos.trailing_atr_mult)
+                if trail is not None:
+                    trail = max(trail, pos.prev_trailing_stop)  # ratchet: never go down
+                    pos.prev_trailing_stop = trail
+                    current_price = int(df["close"].iloc[-1])
+                    if current_price <= trail:
+                        signal = ExitSignal(ExitReason.STOP_LOSS, current_price)
+
+            if debug_stops:
+                prev_close = df["close"].shift(1)
+                tr = pd.concat([
+                    (df["high"] - df["low"]).abs(),
+                    (df["high"] - prev_close).abs(),
+                    (df["low"] - prev_close).abs(),
+                ], axis=1).max(axis=1)
+                atr_series = tr.rolling(window=14, min_periods=14).mean()
+                atr_for_debug = float(atr_series.iloc[-1]) if not pd.isna(atr_series.iloc[-1]) else 0.0
+                fixed_sl_price = int(pos.entry_price * (1.0 - pos.sl_pct))
+                trail_val = pos.prev_trailing_stop if pos.trailing_atr_mult > 0 else 0
+                trigger = signal.reason.value if signal else "NONE"
+                _stop_debug.append({
+                    "date": today, "code": pos.code, "entry_price": pos.entry_price,
+                    "atr": atr_for_debug, "fixed_sl_pct": pos.sl_pct,
+                    "fixed_sl_price": fixed_sl_price,
+                    "trailing_atr_mult": pos.trailing_atr_mult,
+                    "trailing_stop": trail_val,
+                    "current_price": int(df["close"].iloc[-1]),
+                    "exit_trigger": trigger,
+                })
+            if signal is not None:
+                sell_price = cost.sell_cost(signal.exit_price)
+                profit = (sell_price - pos.entry_price) * pos.quantity
+
+                trades.append(
+                    TradeRecord(
+                        code=pos.code,
+                        entry_date=pos.entry_date,
+                        exit_date=today,
+                        entry_price=pos.entry_price,
+                        exit_price=sell_price,
+                        exit_reason=signal.reason,
+                        return_pct=round((sell_price / pos.entry_price - 1.0) * 100, 2),
+                        profit_krw=profit,
+                        mfe_pct=round(pos.mfe_pct, 2),
+                        mae_pct=round(pos.mae_pct, 2),
+                    )
+                )
+                cooldown.record_exit(pos.code, today)
+                _cumulative_realized_pnl += profit
+                _cash += sell_price * pos.quantity
+            else:
+                new_positions.append(pos)
+
+        positions = new_positions
+
+        # ── Check entries: evaluate at prev day close, buy at today's open ──
+        if len(positions) < max_positions:
+            current_equity = equity[-1]
+            risk_budget = int(current_equity * risk_pct)
+
+            for code in today_codes:
+                if code in {p.code for p in positions}:
+                    continue
+                if len(positions) >= max_positions:
+                    break
+
+                # Evaluate entry using data up to prev day
+                prev_df = _get_price_df(prices, code, prev_date)
+                if prev_df is None or len(prev_df) < 60:
+                    continue
+
+                state = MarketState(prev_df)
+                ap = adapt_parameters(state)
+                if sl_override is not None:
+                    ap["sl_pct"] = sl_override
+
+                if block_bearish_entry and state.trend_direction < 0.45:
+                    continue
+
+                if use_regime_entry:
+                    from src.rule_engine.regime_entry import evaluate_regime_entry
+                    if not evaluate_regime_entry(prev_df, state):
+                        continue
+                elif evaluate_entry(prev_df, cci_period=ap["cci_period"]) != "BUY":
+                    continue
+
+                from src.indicators.technical import cci as _cci, adx as _adx
+                entry_cci = _cci(prev_df, period=ap["cci_period"]).iloc[-1]
+                entry_adx = float(_adx(prev_df, period=14).iloc[-1])
+                entry_type = "OVERSOLD" if (not pd.isna(entry_cci) and entry_cci < -100) else "REVERSAL"
+
+                if not cooldown.can_enter(code, today):
+                    continue
+
+                # Execute buy at today's open
+                today_df = prices.get(code)
+                if today_df is None:
+                    continue
+                if pd.Timestamp(today) in today_df.index:
+                    today_row = today_df.loc[[pd.Timestamp(today)]]
+                else:
+                    today_row = None
+                if today_row is None or today_row.empty:
+                    # Some dates may not have data for this stock
+                    continue
+                buy_price_raw = int(today_row["open"].iloc[0])
+                buy_price = cost.buy_cost(buy_price_raw)
+                stop_dist = compute_atr_stop_distance(prev_df, atr_mult=2.0) or max(int(buy_price_raw * ap["sl_pct"]), 1)
+                qty = int((risk_budget * ap["position_scale"]) // stop_dist)
+                if qty <= 0:
+                    continue
+
+                # Initialize MFE/MAE with entry day's high/low
+                entry_mfe = 0.0
+                entry_mae = 0.0
+                if pd.Timestamp(today) in today_df.index:
+                    day_high = int(today_row["high"].iloc[0])
+                    day_low = int(today_row["low"].iloc[0])
+                    high_pct = (day_high / buy_price - 1.0) * 100
+                    low_pct = (day_low / buy_price - 1.0) * 100
+                    entry_mfe = max(0.0, high_pct)
+                    entry_mae = min(0.0, low_pct)
+
+                positions.append(_OpenPosition(
+                    code, today, buy_price, qty,
+                    sl_pct=ap["sl_pct"], tp_pct=ap["tp_pct"],
+                    hold_limit=ap["hold_limit"], cci_period=ap["cci_period"],
+                    trailing_atr_mult=ap["trailing_atr_mult"],
+                    entry_type=entry_type, adx_at_entry=entry_adx,
+                    mfe_pct=entry_mfe, mae_pct=entry_mae,
+                    fixed_sl=(sl_override is not None),
+                ))
+                _cash -= buy_price * qty
+
+        # ── Record daily equity ──
+        positions_value = 0
+        for pos in positions:
+            df = prices.get(pos.code)
+            if df is not None and pd.Timestamp(today) in df.index:
+                current_price = int(df.loc[[pd.Timestamp(today)]]["close"].iloc[0])
+            else:
+                current_price = pos.entry_price
+            positions_value += current_price * pos.quantity
+
+        equity.append(float(_cash + positions_value))
+        dates_processed.append(today)
+
+        if debug_equity:
+            pos_cost = sum(p.entry_price * p.quantity for p in positions)
+            pos_mtm = positions_value
+            unrealized = pos_mtm - pos_cost
+            _equity_debug.append({
+                "date": today,
+                "equity": int(equity[-1]),
+                "cash": _cash,
+                "position_cost": int(pos_cost),
+                "position_mtm": int(pos_mtm),
+                "unrealized_pnl": int(unrealized),
+                "realized_pnl_cum": _cumulative_realized_pnl,
+                "num_positions": len(positions),
+            })
+
+    # ── Close remaining positions at last close ──
+    last_date = all_dates[-1]
+    for pos in positions:
+        df = _get_price_df(prices, pos.code, last_date)
+        if df is None:
+            continue
+        exit_price = int(df["close"].iloc[-1])
+        exit_price = cost.sell_cost(exit_price)
+        profit = (exit_price - pos.entry_price) * pos.quantity
+        trades.append(
+            TradeRecord(
+                code=pos.code,
+                entry_date=pos.entry_date,
+                exit_date=last_date,
+                entry_price=pos.entry_price,
+                exit_price=exit_price,
+                exit_reason=ExitReason.TIME_STOP,
+                return_pct=round((exit_price / pos.entry_price - 1.0) * 100, 2),
+                profit_krw=profit,
+            )
+        )
+        _cumulative_realized_pnl += profit
+        _cash += exit_price * pos.quantity
+
+    summary = compute_summary(equity, trades, all_dates, capital, total_fees)
+    eq_df = build_equity_curve(all_dates, equity)
+
+    if debug_stops and _stop_debug:
+        import csv
+        from pathlib import Path
+        out_dir = Path("reports")
+        out_dir.mkdir(exist_ok=True)
+        path = out_dir / "debug_stops.csv"
+        with open(path, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=_stop_debug[0].keys())
+            w.writeheader()
+            w.writerows(_stop_debug)
+
+    if debug_equity and _equity_debug:
+        import csv
+        from pathlib import Path
+        out_dir = Path("reports")
+        out_dir.mkdir(exist_ok=True)
+        path = out_dir / "debug_equity.csv"
+        with open(path, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=_equity_debug[0].keys())
+            w.writeheader()
+            w.writerows(_equity_debug)
+
+    return BacktestOutput(summary=summary, equity_curve=eq_df, trades=trades)
+
+
+# ── Helpers ──────────────────────────────────────────────────────────
+
+
+def _get_price_df(prices: dict[str, pd.DataFrame], code: str, cutoff: date) -> pd.DataFrame | None:
+    """Get price data for a stock up to (and including) cutoff date."""
+    df = prices.get(code)
+    if df is None:
+        return None
+    cutoff_ts = pd.Timestamp(cutoff)
+    return df.loc[df.index <= cutoff_ts]
