@@ -81,6 +81,9 @@ class _OpenPosition:
     mfe_pct: float = 0.0
     mae_pct: float = 0.0
     fixed_sl: bool = False  # When True, use fixed % SL only (disable ATR/CCI hybrid stops)
+    at_risk: bool = False  # Day3: ER<0.3 & ret<0 -> AT_RISK state
+    at_risk_er3: float = 0.0  # Saved ER at Day3 for trend comparison
+    scaled_level: int = 0  # 0=initial 30%, 1=day1+30%, 2=day3+40%
 
     def to_position(self) -> Position:
         return Position(self.code, self.entry_date, self.entry_price, self.quantity)
@@ -106,6 +109,17 @@ def run_backtest(
     trailing_atr_mult: float = 3.0,
     debug_stops: bool = False,
     debug_equity: bool = False,
+    block_bearish_strict: bool = False,
+    early_fail_enabled: bool = False,
+    early_fail_day: int = 3,
+    early_fail_ratio: float = 0.3,
+    profit_protect_mfe: float = 0,
+    profit_protect_sl: float = 0,
+    profit_protect_trailing: bool = False,
+    profit_protect_tiers: str = "",
+    require_reversal: bool = False,
+    entry_quality_min_score: int = 0,
+    scaled_entry: bool = False,
 ) -> BacktestOutput:
     """Run a full backtest over multi-stock OHLCV data.
 
@@ -174,8 +188,42 @@ def run_backtest(
                     pos.mae_pct = low_pct
 
             days_held = (today - pos.entry_date).days
+
+            if profit_protect_tiers:
+                for tier_str in profit_protect_tiers.split(","):
+                    parts = tier_str.split(":")
+                    if len(parts) == 2:
+                        tier_mfe = float(parts[0])
+                        tier_sl = float(parts[1])
+                        if pos.mfe_pct >= tier_mfe:
+                            pos.sl_pct = tier_sl
+            elif profit_protect_mfe > 0 and pos.mfe_pct >= profit_protect_mfe:
+                pos.sl_pct = profit_protect_sl
+                if profit_protect_trailing:
+                    pos.trailing_atr_mult = max(pos.trailing_atr_mult, 2.0)
+
             pos_today = Position(pos.code, pos.entry_date, pos.entry_price, pos.quantity)
-            signal = evaluate_exit(pos_today, df, hold_limit=pos.hold_limit,
+
+            early_fail_signal = None
+            if early_fail_enabled:
+                current_price = int(df["close"].iloc[-1])
+                er = pos.mfe_pct / abs(pos.mae_pct) if pos.mae_pct < 0 else 999
+                ret = (current_price / pos.entry_price - 1.0) * 100
+
+                if days_held == early_fail_day:
+                    if er < early_fail_ratio and ret < 0:
+                        pos.at_risk = True
+                        pos.at_risk_er3 = er
+
+                if pos.at_risk and days_held >= early_fail_day + 2:
+                    er_degrading = er < pos.at_risk_er3
+                    still_down = ret < 0
+                    if er_degrading and still_down:
+                        early_fail_signal = ExitSignal(ExitReason.EARLY_FAIL, current_price)
+
+            signal = early_fail_signal
+            if signal is None:
+                signal = evaluate_exit(pos_today, df, hold_limit=pos.hold_limit,
                                    sl_pct=pos.sl_pct, tp_pct=pos.tp_pct,
                                    cci_period=pos.cci_period,
                                    entry_type=pos.entry_type, adx_at_entry=pos.adx_at_entry,
@@ -241,6 +289,32 @@ def run_backtest(
 
         positions = new_positions
 
+        # Scaled entry add-ons
+        if scaled_entry:
+            for pos in positions:
+                if pos.scaled_level >= 3:
+                    continue
+                df_today = _get_price_df(prices, pos.code, today)
+                if df_today is None or len(df_today) < 1: continue
+                current_price = int(df_today["close"].iloc[-1])
+                days_held = (today - pos.entry_date).days
+
+                should_add = False
+                add_ratio = 0.0
+                if pos.scaled_level == 1 and days_held >= 1 and current_price >= pos.entry_price:
+                    should_add = True; add_ratio = 0.3 / 0.3  # +30% (same as initial)
+                elif pos.scaled_level == 2 and pos.mfe_pct >= 2.0:
+                    should_add = True; add_ratio = 0.4 / 0.6  # +40% of full
+
+                if should_add:
+                    add_qty = max(1, int(pos.quantity * add_ratio))
+                    buy_price_raw = int(df_today["close"].iloc[-1])
+                    buy_price = cost.buy_cost(buy_price_raw)
+                    pos.quantity += add_qty
+                    pos.entry_price = int((pos.entry_price * (pos.quantity - add_qty) + buy_price * add_qty) / pos.quantity)
+                    pos.scaled_level += 1
+                    _cash -= buy_price * add_qty
+
         # ── Check entries: evaluate at prev day close, buy at today's open ──
         if len(positions) < max_positions:
             current_equity = equity[-1]
@@ -269,6 +343,10 @@ def run_backtest(
                     from src.rule_engine.regime_entry import evaluate_regime_entry
                     if not evaluate_regime_entry(prev_df, state):
                         continue
+                    if block_bearish_strict:
+                        from src.regime.detector import Regime, detect_regime
+                        if detect_regime(prev_df) == Regime.BEARISH_TREND:
+                            continue
                 elif evaluate_entry(prev_df, cci_period=ap["cci_period"]) != "BUY":
                     continue
 
@@ -276,6 +354,49 @@ def run_backtest(
                 entry_cci = _cci(prev_df, period=ap["cci_period"]).iloc[-1]
                 entry_adx = float(_adx(prev_df, period=14).iloc[-1])
                 entry_type = "OVERSOLD" if (not pd.isna(entry_cci) and entry_cci < -100) else "REVERSAL"
+
+                if require_reversal:
+                    prev_cci = _cci(prev_df, period=ap["cci_period"]).iloc[-2] if len(prev_df) >= 2 else entry_cci
+                    prev_close = float(prev_df["close"].iloc[-2]) if len(prev_df) >= 2 else 0
+                    curr_close = float(prev_df["close"].iloc[-1])
+                    cci_rising = not pd.isna(prev_cci) and entry_cci > prev_cci
+                    price_rising = curr_close > prev_close if prev_close > 0 else False
+                    if not (cci_rising and price_rising):
+                        continue
+
+                if entry_quality_min_score > 0:
+                    score = 0
+                    from src.indicators.technical import rsi as _rsi
+                    _rs = _rsi(prev_df, 14); _c = entry_cci
+                    rsi_val = float(_rs.iloc[-1]) if not pd.isna(_rs.iloc[-1]) else 50
+                    prev_c = float(_cci(prev_df, period=ap["cci_period"]).iloc[-2]) if len(prev_df) >= 2 else _c
+                    cl = float(prev_df["close"].iloc[-1])
+                    op = float(prev_df["open"].iloc[-1])
+                    pc = float(prev_df["close"].iloc[-2]) if len(prev_df) >= 2 else cl
+                    ph = float(prev_df["high"].iloc[-2]) if len(prev_df) >= 2 else cl
+                    low5 = float(prev_df["low"].iloc[-5:].min()) if len(prev_df) >= 5 else cl
+                    ret3 = (cl / float(prev_df["close"].iloc[-4]) - 1) * 100 if len(prev_df) >= 4 else 0
+                    ret1 = (cl / pc - 1) * 100
+                    ret2 = (pc / float(prev_df["close"].iloc[-3]) - 1) * 100 if len(prev_df) >= 3 else 0
+                    # Oversold base
+                    if not pd.isna(_c) and _c < -100: score += 10
+                    if rsi_val < 40: score += 5
+                    # Reversal
+                    if not pd.isna(_c) and not pd.isna(prev_c) and _c > prev_c: score += 10
+                    if cl > pc: score += 10
+                    if cl > op: score += 5
+                    if cl > ph: score += 10
+                    # Downside exhaustion
+                    if abs(ret1) < abs(ret2): score += 10
+                    if cl >= low5: score += 10
+                    if cl > low5 * 1.01: score += 5
+                    # Falling knife penalty
+                    if ret1 < 0 and ret2 < 0 and (cl < float(prev_df["close"].iloc[-3]) if len(prev_df) >= 3 else True): score -= 10
+                    if cl <= low5: score -= 15
+                    if ret1 < ret2 and ret2 < 0: score -= 10
+                    if ret3 < -5: score -= 5
+                    if score < entry_quality_min_score:
+                        continue
 
                 if not cooldown.can_enter(code, today):
                     continue
@@ -298,6 +419,9 @@ def run_backtest(
                 if qty <= 0:
                     continue
 
+                if scaled_entry:
+                    qty = max(1, int(qty * 0.3))  # 30% initial position
+
                 # Initialize MFE/MAE with entry day's high/low
                 entry_mfe = 0.0
                 entry_mae = 0.0
@@ -317,6 +441,7 @@ def run_backtest(
                     entry_type=entry_type, adx_at_entry=entry_adx,
                     mfe_pct=entry_mfe, mae_pct=entry_mae,
                     fixed_sl=(sl_override is not None),
+                    scaled_level=1 if scaled_entry else 0,
                 ))
                 _cash -= buy_price * qty
 
