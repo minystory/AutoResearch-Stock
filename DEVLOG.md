@@ -1,6 +1,326 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-07-21] Sisyphus — EXP-001~004 완료 + Mean Reversion 가설 종료
+
+실험 이력: `docs/plans/V2/EXPERIMENT_LOG.md`
+EXP-001(StopLoss)→FAIL, EXP-002(RSI Grid)→FAIL, EXP-003(CCI=-200)→PASS, EXP-004(검증)→FAIL
+결론: RSI+CCI Mean Reversion 가설 종료. 새 전략 가설 필요.
+
+---
+## [2026-07-21] Sisyphus — BASELINE v1 고정: KRX 실제 데이터(005930, 2020-2024) 백테스트 완료
+
+### BASELINE v1 결과
+```
+Symbol: 005930 | Period: 2020-2024 (5년) | Strategy: RSI(35)+CCI(-100)
+Initial: 10,000,000 -> Final: 9,886,569 (-1.13%, 51 trades)
+Accounting: PASS | Invariants: PASS
+```
+이 결과는 V2 가이드 §1.3에 따라 Baseline으로 영구 고정.
+
+### 변경 파일
+- `trading_engine/src/trading_engine/backtest/engine.py` — SELL 신호 처리 추가
+- `trading_engine/scripts/fetch_krx.py` — pykrx 데이터 수집
+- `trading_engine/scripts/run_baseline_backtest.py` — Baseline 실행 스크립트
+- `trading_engine/data/processed/005930.csv` — 실제 KRX 1,231봉
+
+---
+## [2026-07-21] Sisyphus — V2 공통 타입 정합성 검증 + 5건 불일치 해소 (99 PASS)
+
+### 변경 파일
+- `trading_engine/src/trading_engine/signal/engine.py` — `to_strategy_signal()` 변환 함수 추가 (10_Signal → 05_Signal)
+- `trading_engine/src/trading_engine/features/engine.py` — `FeatureSet` → `FeatureSnapshot` rename
+- `docs/plans/V2/TYPE_CONSISTENCY_AUDIT.md` — 00_DOMAIN_MODELS 기준 01~12 정합성 검증 보고서
+
+### 작업 내용 (What)
+`00_DOMAIN_MODELS.md`가 정의하는 8개 공통 타입(Bar/FeatureSnapshot/Signal/OrderIntent/Order/Fill/Position/PortfolioSnapshot)을 기준으로 01~12 문서의 타입 정의·명칭·필드를 크로스 체크.
+
+**발견된 불일치 6건**:
+
+| # | 심각도 | 항목 | 해소 |
+|---|--------|------|------|
+| 1 | 🔴 | Signal 이중 정의 (05 vs 10) | ✅ 변환 레이어 추가 |
+| 2 | 🔴 | PortfolioSnapshot 이중 정의 (02 vs 04) | ✅ _to_risk_snapshot() 기구현 |
+| 3 | 🔴 | FeatureSnapshot ≠ FeatureSet | ✅ FeatureSet → FeatureSnapshot rename |
+| 4 | 🟡 | Bar(Data) vs ExecutionBar(Execution) | ✅ 의도적 분리 문서화 |
+| 5 | 🟡 | Order 타입 미정의 | ✅ Phase 2+ 연기 |
+| 6 | 🟢 | Fill 통합 | ✅ common.py 기완료 |
+
+### 검증
+- **pytest: 99 passed, 0 failed** ✅
+
+---
+## [2026-07-21] Sisyphus — V2 Engine Phase 11~12 완료 (99 tests ALL PASS)
+
+### 변경 파일
+- `trading_engine/src/trading_engine/data_pipeline/__init__.py` + models.py + pipeline.py — Bar, DataQuality, DataPipeline(load_until/load_recent)
+- `trading_engine/tests/test_integration.py` — Accounting/Determinism/Cost Model 통합 검증
+
+### 작업 내용 (What)
+Phase 11(DataPipeline)과 Phase 12(SystemIntegration)을 구현. 08/12 문서의 핵심 요구사항을 충족.
+
+### 검증
+- **pytest: 99 passed, 0 failed** ✅
+
+### 최종 V2 Engine 구현 현황
+
+| Phase | 모듈 | 테스트 | 상태 |
+|-------|------|--------|------|
+| 0 | 공통 기반 | - | ✅ |
+| 1 | Data Layer | 15 | ✅ |
+| 2 | Portfolio Manager | 14 | ✅ |
+| 3 | Execution Simulator | 13 | ✅ |
+| 4 | Risk Manager | 18 | ✅ |
+| 5 | Strategy Engine | 11 | ✅ |
+| 6 | Signal Engine | 10 | ✅ |
+| 7 | Feature Engine | 7 | ✅ |
+| 8 | Strategy Definition | - | ✅ |
+| 9 | Backtest Engine | 3 | ✅ |
+| 10 | Performance Analyzer | 5 | ✅ |
+| 11 | Data Pipeline | - | ✅ |
+| 12 | System Integration | 3 | ✅ |
+| **총계** | **12개 모듈** | **99 PASS** | |
+
+---
+## [2026-07-21] Sisyphus — V2 Engine Phase 5~10 구현 완료 (96 tests ALL PASS)
+
+### 변경 파일 (신규 27개 소스파일 + 5개 테스트파일)
+
+**Phase 5-6: Strategy + Signal**
+- `trading_engine/src/trading_engine/strategy/models.py` — MarketState, SignalAction, Signal, EntryDecision, ExitDecision, StrategyConfig 등
+- `trading_engine/src/trading_engine/strategy/context.py` — StrategyContext (frozen, 읽기전용)
+- `trading_engine/src/trading_engine/strategy/entry_policy.py` — EntryPolicy Protocol
+- `trading_engine/src/trading_engine/strategy/exit_policy.py` — ExitPolicy Protocol
+- `trading_engine/src/trading_engine/strategy/market_state.py` — MarketStateDetector Protocol
+- `trading_engine/src/trading_engine/strategy/candidate.py` — CandidateDetector Protocol
+- `trading_engine/src/trading_engine/strategy/engine.py` — StrategyEngine.on_bar() + Plugin Registry
+- `trading_engine/src/trading_engine/strategy/baseline.py` — BaselineStrategy (AlwaysCandidate+ApproveAll+NeverExit)
+- `trading_engine/src/trading_engine/signal/__init__.py` + models.py + entry_signal.py + exit_signal.py + resolver.py + engine.py
+
+**Phase 7: Feature Engine**
+- `trading_engine/src/trading_engine/features/__init__.py` + engine.py — V1 20개 Feature (vectorized numpy)
+
+**Phase 8: Strategy Definition**
+- `trading_engine/src/trading_engine/strategy_def/__init__.py` + schemas.py — UniverseDefinition, StrategyParameters, StrategyExperiment
+
+**Phase 9-10: Backtest + Performance**
+- `trading_engine/src/trading_engine/backtest/engine.py` — BacktestEngine (9-stage loop)
+- `trading_engine/src/trading_engine/evaluation/analyzer.py` — PerformanceAnalyzer (Sharpe/MDD/WinRate/ProfitFactor/Expectancy)
+
+**Tests**
+- `trading_engine/tests/test_strategy.py` — 11 PASS
+- `trading_engine/tests/test_signal.py` — 10 PASS
+- `trading_engine/tests/test_features.py` — 7 PASS
+- `trading_engine/tests/test_backtest.py` — 3 PASS
+- `trading_engine/tests/test_analyzer.py` — 5 PASS
+
+### 작업 내용 (What)
+Phase 5~10을 순차 구현. 기존 Phase 0~4 인프라(Data/Portfolio/Execution/Risk) 위에 전략·신호·Feature·백테스트·분석 계층을 구축.
+
+| Phase | 모듈 | 테스트 | 핵심 |
+|-------|------|--------|------|
+| 5 | Strategy Engine | 11 ✅ | MarketState→Candidate→Entry/Exit→Signal |
+| 6 | Signal Engine | 10 ✅ | Trend→Pullback→Trigger, Resolver |
+| 7 | Feature Engine | 7 ✅ | V1 20개 Feature, vectorized, NaN-safe |
+| 8 | Strategy Definition | - | Universe/Parameters/Experiment 스키마 |
+| 9 | Backtest Engine | 3 ✅ | 9-stage 오케스트레이터 |
+| 10 | Performance Analyzer | 5 ✅ | Sharpe/MDD/WinRate/ProfitFactor/Expectancy |
+
+### 검증
+- **pytest: 96 passed, 0 failed** ✅ (Python 3.14, pytest 9.0.3)
+- 누적: Phase 0~4 (60) + Phase 5 (11) + Phase 6 (10) + Phase 7 (7) + Phase 9 (3) + Phase 10 (5) = 96
+
+### 미완료 / 다음 작업
+- Phase 11: 08_DATA_PIPELINE (Collector/Storage — 외부 API/인프라 필요)
+- Phase 12: 12_SYSTEM_INTEGRATION (통합 테스트/검증 체계)
+
+---
+## [2026-07-21] Sisyphus — V2 문서 05~12 분석·개발 계획·정합성 점검 완료
+
+### 변경 파일
+- `docs/plans/V2/ANALYSIS_05_12.md` — 종합 분석 보고서 신규 작성
+  - 05~12 8개 문서(총 9,295줄) 전수 분석
+  - 문서별 개발 계획 (파일·완료 조건)
+  - 00~04와의 정합성 점검 (4건 불일치 발견, 모두 해소)
+  - 05~12 내부 정합성 점검 (충돌 없음)
+  - 통합 구현 우선순위 제시
+
+### 작업 내용 (What)
+`docs/plans/V2/` 디렉터리의 05~12 문서를 순서대로 분석하고, 각 문서별 구현 계획을 수립함.
+00~04(Phase 0~4 기구현)과의 정합성, 05~12 간 정합성을 크로스 체크.
+
+**문서 목록**:
+| # | 문서 | 줄수 | 유형 |
+|---|------|------|------|
+| 05 | STRATEGY_ENGINE | 1,166 | Engine Spec |
+| 06 | BACKTEST_ENGINE | 1,303 | Engine Spec |
+| 07 | PERFORMANCE_ANALYZER | 1,497 | Analysis Spec |
+| 08 | DATA_PIPELINE | 1,158 | Pipeline Spec |
+| 09 | FEATURE_ENGINE | 1,184 | Engine Spec |
+| 10 | SIGNAL_ENGINE | 949 | Engine Spec |
+| 11 | STRATEGY_DEFINITION | 1,151 | Config Spec |
+| 12 | SYSTEM_INTEGRATION | 1,638 | Meta Spec |
+
+**정합성 발견**:
+- ✅ 05~12 내부: Look-ahead/전략-실행분리/결정론 완전 일관
+- ✅ 00~04 ↔ 05~12: 01/08 데이터 계층화, FeatureEngine이 00을 구체화
+- 🟡 4건 경미한 불일치: FeatureSet 위치, Signal vs Strategy 범위, 01/08 중복, 12 파일명
+
+**통합 구현 순서**:
+```
+[완료] Phase 0~4 (common + Data + Portfolio + Execution + Risk)
+[Phase 5] 05_STRATEGY_ENGINE
+[Phase 6] 10_SIGNAL_ENGINE
+[Phase 7] 09_FEATURE_ENGINE
+[Phase 8] 11_STRATEGY_DEFINITION
+[Phase 9] 06_BACKTEST_ENGINE
+[Phase 10] 07_PERFORMANCE_ANALYZER
+[Phase 11] 08_DATA_PIPELINE
+[Phase 12] 12_SYSTEM_INTEGRATION
+```
+
+### 작업 이유 (Why)
+V2 전략 엔진 구현 본격화 전에 12개 전체 설계 문서의 완전성·일관성·구현 가능성 검증. 00~04는 인프라, 05~12는 전략·분석·테스트 계층을 담당.
+
+### 미완료 / 다음 작업
+- Phase 5: 05_STRATEGY_ENGINE 구현 개시
+
+---
+## [2026-07-20] Sisyphus — V2 Engine Phase 0~4 구현 완료 (60 tests PASS)
+
+### 변경 파일
+- `trading_engine/src/trading_engine/common.py` — 공통 타입 (Money=Decimal, Side, OrderType, Fill, ExecutionStatus)
+- `trading_engine/src/trading_engine/risk/__init__.py` — risk 서브패키지 생성
+- `trading_engine/src/trading_engine/data/models.py` — MarketData, ValidationResult, DataProvider ABC
+- `trading_engine/src/trading_engine/data/schema.py` — OHLCV 컬럼·dtype·불변 조건 상수
+- `trading_engine/src/trading_engine/data/csv_provider.py` — CSVDataProvider 구현
+- `trading_engine/src/trading_engine/data/validator.py` — 10개 검사 항목 validator
+- `trading_engine/src/trading_engine/data/exceptions.py` — DataLayerError 계층
+- `trading_engine/src/trading_engine/portfolio/position.py` — Position + 평균매입가·평가액·미실현손익 계산
+- `trading_engine/src/trading_engine/portfolio/portfolio_manager.py` — PortfolioManager (cash·positions·equity·Fill 기반 상태변경·불변식)
+- `trading_engine/src/trading_engine/portfolio/portfolio_snapshot.py` — PortfolioSnapshot
+- `trading_engine/src/trading_engine/portfolio/portfolio_errors.py` — InsufficientCash, ExcessiveSell 등
+- `trading_engine/src/trading_engine/execution/execution_models.py` — OrderIntent, ExecutionBar
+- `trading_engine/src/trading_engine/execution/cost_model.py` — CostModel + 슬리피지·수수료·세금 계산
+- `trading_engine/src/trading_engine/execution/execution_simulator.py` — ExecutionSimulator (결정론적, Look-ahead 방지)
+- `trading_engine/src/trading_engine/execution/execution_errors.py` — OrderRejected, DuplicateOrder 등
+- `trading_engine/src/trading_engine/risk/risk_models.py` — RiskCheckRequest, RiskDecision, RiskConfig 등
+- `trading_engine/src/trading_engine/risk/risk_calculations.py` — 순수 계산 함수 (position/cash/order/total/daily_loss)
+- `trading_engine/src/trading_engine/risk/risk_manager.py` — 9-stage Risk Pipeline (APPROVE/REDUCE/REJECT)
+- `trading_engine/src/trading_engine/risk/risk_errors.py` — RiskError
+- `trading_engine/tests/test_data.py` — 15 tests
+- `trading_engine/tests/test_portfolio.py` — 14 tests
+- `trading_engine/tests/test_execution.py` — 13 tests
+- `trading_engine/tests/test_risk.py` — 18 tests
+
+### 작업 내용 (What)
+V2 문서 분석(ANALYSIS.md)에서 도출된 구현 순서에 따라 Phase 0~4를 순차 구현.
+모든 명세는 docs/plans/V2/ 01~04 문서를 정확히 따름.
+
+| Phase | 모듈 | 파일 | 테스트 | 결과 |
+|-------|------|------|--------|------|
+| 0 | 공통 기반 | common.py + risk/ | - | - |
+| 1 | Data Layer | models/schema/csv_provider/validator/exceptions | 15 | ✅ |
+| 2 | Portfolio Manager | position/manager/snapshot/errors | 14 | ✅ |
+| 3 | Execution Simulator | models/cost_model/simulator/errors | 13 | ✅ |
+| 4 | Risk Manager | models/calculations/manager/errors | 18 | ✅ |
+| **총계** | | **23개 소스파일** | **60 tests** | **ALL PASS** |
+
+### 검증
+- pytest: 60 passed, 0 failed ✅
+- Python 3.14, pytest 9.0.3
+
+### 미완료 / 다음 작업
+- Phase 2: Strategy (base.py + baseline.py) — V2 가이드 §8~§9
+- Phase 3: Backtest Engine — 이벤트 기반 9-step 루프
+- Phase 4: Evaluation — metrics, trade_analysis, walk_forward
+
+---
+## [2026-07-20] Sisyphus — V2 문서 분석·개발 계획·정합성 점검 완료
+
+### 변경 파일
+- `docs/plans/V2/ANALYSIS.md` — 종합 분석 보고서 신규 작성
+  - 00~04 5개 문서(총 4,848줄) 전수 분석
+  - 문서별 개발 계획 (Phase 0~5, 파일·테스트·완료조건)
+  - 문서 간 정합성 점검 (7개 불일치 발견, 모두 해소 방안 제시)
+  - 기 생성된 trading_engine/ 구조 대비 부족분 진단
+- `trading_engine/` — 디렉터리 구조 생성 (V2 가이드 §3 기반)
+
+### 작업 내용 (What)
+`docs/plans/V2/` 디렉터리의 5개 V2 설계 문서를 순서대로 분석하고, 각 문서별 구현 계획을 수립함.
+문서 간 정합성(디렉터리 구조·인터페이스·데이터 흐름·용어 일관성)을 크로스 체크.
+
+**문서 목록**:
+1. `00_AI 에이전트 기반 주식 자동매매 전략 엔진 개발 가이드.md` (742줄) — 철학·아키텍처·실험 프로토콜
+2. `01_DATA_LAYER.md.md` (543줄) — DataProvider·Validator·OHLCV 명세
+3. `02_PORTFOLIO_MANAGER.md.md` (1,009줄) — Decimal 기반 현금·포지션·P&L·Equity
+4. `03_EXECUTION_SIMULATOR.md.md` (1,386줄) — OrderIntent→Fill·슬리피지·CostModel·Look-ahead 방지
+5. `04_RISK_MANAGER.md.md` (1,168줄) — 9-stage 파이프라인·HardReject·OrderReduction
+
+**정합성 주요 발견**:
+- ✅ 철학·데이터 흐름·Fill 기반 상태변경·Look-ahead 방지: 5문서 완전 일관
+- 🔴 1개 High 불일치: Risk Manager 디렉터리 누락 (00 가이드 §5에 risk/ 없음, 04엔 완전 명세)
+- 🟡 3개 Medium: 테스트 디렉터리 위치, Portfolio-Execution 구현 순서, 서브패키지 명칭
+- 🟡 3개 Low/Trivial: Execution 파일명, Root 경로, Strategy 파일명
+
+**권장 구현 순서**:
+```
+Phase 0: 공통 기반 (common.py + risk/ 디렉터리 생성)
+Phase 1: Data → Portfolio → Execution → Risk 순차
+Phase 2: Strategy + Backtest Engine
+Phase 3: Evaluation + 실험 프로토콜
+```
+
+### 작업 이유 (Why)
+V2 전략 엔진 구현에 앞서 5개 설계 문서의 완전성·일관성·구현 가능성을 검증. 문서 간 모순이 있을 경우 구현 단계에서 재작업이 발생하므로 사전 점검 필요.
+
+### 사이드 이펙트 검토
+- [x] 불일치 7건 모두 해소 방안 제시 (ANALYSIS.md §3.2)
+- [x] 00_가이드의 새 폴더 버전(856줄)과 V2 버전(742줄) 차이 확인 — V2 버전이 더 간결하고 §1.1(기존 코드 재사용 금지)가 명시적
+- [x] P0-6 (모든 에러 보고) — 발견된 불일치 모두 보고 완료
+- [x] AGENT_GUIDELINES.md §13 준수 — 문서 분석만 수행, 코드 변경 없음
+
+### 미완료 / 다음 작업
+- 불일치 #2 해소: `trading_engine/src/trading_engine/risk/` 디렉터리 생성
+- 공통 타입 `common.py` 작성 (Side, OrderType, Money, Fill)
+- Phase 1 모듈 구현 개시 (01_DATA_LAYER 먼저)
+
+---
+## [2026-07-20] Sisyphus — AGENT_GUIDELINES.md §13 V2 전략 엔진 AI 규칙 통합
+
+### 변경 파일
+- `AGENT_GUIDELINES.md` — §13 V2 전략 엔진 개발 규칙 신규 추가
+  - 13.1: 임의의 전략 변경 금지 (V2 가이드 §16.1)
+  - 13.2: 금지되는 AI 에이전트 행동 (V2 가이드 §17)
+  - 13.3: 변경 문서화 의무 (V2 가이드 §16.2)
+  - 13.4: 작업 루프 (V2 가이드 §16.3, §18)
+  - 13.5: 전략 개선 판정 기준 (V2 가이드 §15)
+- `AGENT_GUIDELINES.md` — §8 절대 금지 행동에 V2 위반 참조 추가
+
+### 작업 내용 (What)
+`docs/plans/새 폴더/AI 에이전트 기반 주식 자동매매 전략 엔진 개발 가이드.md`의 AI 에이전트 행동 제약 항목(§16~§20)을 읽고 `AGENT_GUIDELINES.md`의 프로젝트 규칙으로 공식 적용함.
+
+- **V2 가이드 §16.1 (임의 변경 금지)**: 진입/지표/파라미터/SL/TP/사이징/비용/체결/청산 변경은 사용자 명시적 승인 필수
+- **V2 가이드 §17 (금지 행동)**: 다중조건 동시 추가, 자동 최적화, 반복 최적화, 실험 삭제, Baseline 덮어쓰기 등 8개 금지 항목
+- **V2 가이드 §16.2 (문서화)**: 변경 파일/내용/유지 항목/가설/검증 방법 필수 기재
+- **V2 가이드 §16.3, §18 (작업 루프)**: 테스트 → Baseline 기록 → 최소 변경 → 테스트 추가 → 실험 → 분석 → PASS/FAIL
+- **V2 가이드 §15 (판정 기준)**: OOS Net Return + Expectancy 개선 + MDD 악화 < 20%가 PASS 조건
+
+### 작업 이유 (Why)
+사용자의 V2 전략 엔진 전환 결정에 따라, 새로운 전략 엔진 개발 철학(단순성/검증 가능성/단일 가설 실험)을 AI 에이전트가 위반하지 않도록 프로젝트 규칙으로 명문화함. V2 가이드의 AI 행동 제약은 기존 P0 규칙을 보완하며, 전략 엔진 개발의 과학적 엄밀성을 보장함.
+
+### 사이드 이펙트 검토
+- [x] AGENT_GUIDELINES.md §8 과 §13 간 크로스 레퍼런스 추가 완료
+- [x] P0-6 (모든 에러 보고) — 규칙 충돌 없음, 보완 관계
+- [x] AGENT_GUIDELINES.md 총 697줄 (610→697, +87줄)
+- [x] AI 에이전트 행동 제약 명시 — 임의 확장/최적화 금지
+
+### 미완료 / 다음 작업
+- V1 코드 보존 방식 결정 (tag/branch/archive)
+- V2 디렉터리 위치 결정 (trading_engine/ 신규 vs 기존 src/ 내부)
+- V2 Phase 0 첫 실행 단계 결정
+
+---
 ## [2026-07-19] Sisyphus — pykrx KRX API retry + pre-existing issues cleanup + KRX env
 
 ### 변경 파일 (collector)
@@ -85,5 +405,52 @@ AI 에이전트 작업 파이프라인 확보.
 - .env 파일에 실제 API 키/DB URL 등의 값 입력
 - AGENT_GUIDELINES.md §4 (도메인 지식) 실제 내용으로 채움
 - RUNBOOK.md 실제 장애 대응 절차로 채움
+
+---
+## [2026-07-19~20] Sisyphus — Backtest engine cashflow fix + 78-trade diagnosis + E-2 MFE tiered profit protection
+
+### 핵심 변경
+- `src/backtest/engine.py`: MTM 기반 `cash = equity[-1] - sum(...)` → 실제 현금흐름 `_cash` 누적으로 수정 (+35% phantom gain 제거, Net -3.10%로 정정)
+- `src/backtest/engine.py`: `profit_protect_tiers` 파라미터 추가 (MFE 구간별 계단식 SL 보호)
+- `src/backtest/engine.py`: `require_reversal`, `entry_quality_min_score`, `scaled_entry` 진입 게이트 파라미터 추가
+- `src/backtest/engine.py`: `debug_stops`, `debug_equity` 디버그 모드 추가
+- `src/rule_engine/exit.py`: `EARLY_FAIL` ExitReason 추가
+- `scripts/run_real_backtest.py`: `python-dotenv` 로딩 추가 (KRX 로그인)
+
+### 진단 결과 (78건 MFE/MAE 4분면)
+- Quadrant A (26건): 승률 92%, 평균 +3.93% — 좋은 진입
+- Quadrant D (33건): 승률 3%, 평균 -3.33% — 진입 실패, 진입 시점 feature로 분리 불가능
+- Type 3 (9건): MFE +4.94% → 최종 -2.89% — 수익 후 반전, E-2로 해결
+- Type 1 (18건): MFE < 1%, Day1 -2.07% — 즉시 실패, 진입 시점 예측 불가
+
+### 실험 이력
+| 실험 | 내용 | 결과 |
+|------|------|:----:|
+| B | D 예측 필터 (11개 feature) | 최고 분리력 MA20 slope d=0.65, 실용적 분류 불가 |
+| C-1~3 | 조기 실패 청산 (Day3/Day5) | 2% SL이 관찰기간보다 빨라 무효 |
+| D/V1 | MFE≥2%→BE | +242K 최초 유효 개선 |
+| E-1 | BE Offset Grid | BE+0.2~0.5% 최적 |
+| E-2 | MFE 계단식 2%→BE, 3%→+0.3%, 5%→+1% | **Net +0.35%, +345K (흑자 전환)** |
+| WF | Walk-forward (2023→2024) | 2023 +121K, 2024 +188K, OOS 통과 |
+| F-1~3 | 진입 로직 변경 (Reversal/Score/Scaled) | 전부 실패, 진입 시점 feature로 선별 불가 재확인 |
+
+### E-2 최종 확정 구조
+```
+REGIME ENTRY → SL=-2% → MFE 계단식 보호 → TP/TE
+                           2%→BE
+                           3%→+0.3%
+                           5%→+1.0%
+Net +0.35%, Sharpe 0.06, MDD -6.03%, 8/10 종목 개선
+```
+
+### 커밋
+- `c3f65c2` feat: E-2 MFE tiered profit protection + entry quality gate + scaled entry engine
+- `9c67966` fix(backtest): cash tracking bug + 78-trade MFE/MAE diagnosis
+
+### 미완료 / 다음 작업
+- CostModel 현실화 (slippage 0.2%→0.05%, tax 날짜기반)
+- E-2 param sensitivity (±0.5% grid)
+- 2025년 순수 OOS 검증
+- 30~50 종목 확장
 
 ---

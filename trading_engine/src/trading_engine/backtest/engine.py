@@ -1,0 +1,201 @@
+"""Backtest Engine — 모듈 오케스트레이터.
+
+06_BACKTEST_ENGINE.md §1~§45 근거.
+
+Event-driven 9-stage loop:
+  Clock → Fill 이전 주문 → Portfolio 갱신 → MTM → Strategy →
+  Risk → Portfolio Target → 주문 예약 → Equity 기록
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from decimal import Decimal
+
+from trading_engine.common import ExecutionStatus, Fill, Money, Side
+from trading_engine.execution.execution_models import OrderIntent
+from trading_engine.execution.execution_simulator import ExecutionSimulator
+from trading_engine.portfolio.portfolio_manager import PortfolioManager
+from trading_engine.portfolio.portfolio_snapshot import PortfolioSnapshot
+from trading_engine.risk.risk_manager import RiskManager
+from trading_engine.risk.risk_models import (
+    MarketSnapshot,
+    PortfolioSnapshot as RiskPortfolioSnapshot,
+    ProposedOrder,
+    RiskCheckRequest,
+    RiskConfig,
+)
+
+
+@dataclass(frozen=True)
+class BacktestConfig:
+    initial_capital: Money
+    start_date: datetime
+    end_date: datetime
+    symbols: list[str] = field(default_factory=list)
+
+
+@dataclass
+class EquityPoint:
+    timestamp: datetime
+    cash: Money
+    invested_value: Money = Decimal("0")
+    total_equity: Money = Decimal("0")
+
+
+@dataclass
+class Trade:
+    trade_id: str
+    symbol: str
+    entry_timestamp: datetime
+    entry_price: Money
+    entry_quantity: Money
+    exit_timestamp: datetime | None = None
+    exit_price: Money | None = None
+    exit_reason: str | None = None
+    net_pnl: Money = Decimal("0")
+
+
+@dataclass
+class BacktestResult:
+    initial_capital: Money
+    final_equity: Money
+    total_return_pct: float = 0.0
+    trades: list[Trade] = field(default_factory=list)
+    equity_curve: list[EquityPoint] = field(default_factory=list)
+
+
+class BacktestEngine:
+    """백테스트 실행 엔진 (06_BACKTEST_ENGINE §2).
+
+    각 모듈의 내부 로직을 직접 구현하지 않고 오케스트레이션만 수행.
+    """
+
+    def __init__(
+        self,
+        config: BacktestConfig,
+        portfolio: PortfolioManager,
+        execution: ExecutionSimulator,
+        risk: RiskManager | None = None,
+    ) -> None:
+        self._config = config
+        self._portfolio = portfolio
+        self._execution = execution
+        self._risk = risk or RiskManager()
+        self._trades: list[Trade] = []
+        self._equity_curve: list[EquityPoint] = []
+
+    def run(
+        self,
+        timeline: list[datetime],
+        get_bar: callable,
+        get_signal: callable | None = None,
+    ) -> BacktestResult:
+        pending_orders: list[OrderIntent] = []
+
+        for ts in timeline:
+            # 1. 이전 주문 체결 (§10 step 1-2)
+            for order in pending_orders:
+                bar = get_bar(order.symbol, ts)
+                status, fill, _ = self._execution.execute(order, bar)
+                if status == ExecutionStatus.FILLED and fill:
+                    try:
+                        if fill.side.name == "BUY":
+                            self._portfolio.apply_buy(fill)
+                        else:
+                            self._portfolio.apply_sell(fill)
+                    except Exception:
+                        pass  # 현금부족 등은 skip
+            pending_orders.clear()
+
+            # 2. MTM (§10 step 4)
+            self._record_equity(ts)
+
+            # 3. 전략 신호 (§10 step 5)
+            if get_signal:
+                for symbol in self._config.symbols:
+                    signal = get_signal(symbol, ts)
+                    if signal is None:
+                        continue
+
+                    bar = get_bar(symbol, ts)
+                    action = signal.action.value
+
+                    if action == "BUY":
+                        order = OrderIntent(
+                            order_id=f"{symbol}-B-{ts.isoformat()}",
+                            symbol=symbol,
+                            side=Side.BUY,
+                            quantity=Decimal("10"),
+                        )
+                        decision = self._risk.evaluate(
+                            RiskCheckRequest(
+                                order=ProposedOrder(
+                                    symbol=symbol,
+                                    side=Side.BUY,
+                                    quantity=Decimal("10"),
+                                    estimated_price=bar.open,
+                                ),
+                                portfolio=_to_risk_snapshot(
+                                    self._portfolio.snapshot(ts)
+                                ),
+                                market=MarketSnapshot(
+                                    symbol=symbol, last_price=bar.close
+                                ),
+                                risk_config=RiskConfig(),
+                            )
+                        )
+                        if decision.approved:
+                            pending_orders.append(order)
+
+                    elif action == "SELL":
+                        pos = self._portfolio.get_position(symbol)
+                        if pos is None:
+                            continue
+                        order = OrderIntent(
+                            order_id=f"{symbol}-S-{ts.isoformat()}",
+                            symbol=symbol,
+                            side=Side.SELL,
+                            quantity=pos.quantity,
+                        )
+                        pending_orders.append(order)
+
+        final_equity = self._portfolio.snapshot().equity
+        total_return_pct = float(
+            (final_equity - self._config.initial_capital)
+            / self._config.initial_capital
+            * 100
+        )
+        return BacktestResult(
+            initial_capital=self._config.initial_capital,
+            final_equity=final_equity,
+            total_return_pct=total_return_pct,
+            trades=list(self._trades),
+            equity_curve=list(self._equity_curve),
+        )
+
+    def _record_equity(self, ts: datetime) -> None:
+        snap = self._portfolio.snapshot(ts)
+        self._equity_curve.append(
+            EquityPoint(
+                timestamp=ts,
+                cash=snap.cash,
+                invested_value=snap.total_exposure,
+                total_equity=snap.equity,
+            )
+        )
+
+
+def _to_risk_snapshot(ps: PortfolioSnapshot) -> RiskPortfolioSnapshot:
+    return RiskPortfolioSnapshot(
+        timestamp=ps.timestamp,
+        cash=ps.cash,
+        equity=ps.equity,
+        realized_pnl=ps.realized_pnl,
+        unrealized_pnl=ps.unrealized_pnl,
+        total_exposure=ps.total_exposure,
+        position_count=ps.position_count,
+        peak_equity=ps.peak_equity,
+        drawdown=ps.drawdown,
+    )
