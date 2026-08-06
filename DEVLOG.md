@@ -1,6 +1,19 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-08-06] 작업자: AI Agent — V2 Strategy Engine completed: S-003 Deep Pullback Recovery VALIDATED CANDIDATE frozen, Paper Trading deployed to NAS. Engine 12 modules 113 tests PASS, 13 experiments yielded S-003, Backtest +55.38%, OOS 2025 +4.7%, Docker container deployed on NAS DS920+ for 24/7 operation
+
+### 변경 파일
+- .opencode/oh-my-openagent.json
+- .opencode/opencode.json
+- pyproject.toml
+- src/core/settings.py
+- tests/test_settings.py
+
+### Wiki 갱신
+- 해당 없음
+
+
 ## [2026-07-21] Sisyphus — EXP-001~004 완료 + Mean Reversion 가설 종료
 
 실험 이력: `docs/plans/V2/EXPERIMENT_LOG.md`

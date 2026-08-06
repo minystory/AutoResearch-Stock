@@ -1,0 +1,64 @@
+# Swing Trading Skill
+
+## Skill Metadata
+
+- Name: swing-trading
+- Version: 1.0.0
+- Domain: Korean Equity Swing Trading
+- Strategy Type: Long-only Trend Following / Pullback / Breakout
+- Primary Timeframe: Daily
+- Secondary Timeframe: 4H or 1H
+- Primary Indicator: CCI(9)
+- Risk Model: ATR + Swing Low + Fixed Fractional Risk
+- Execution Style: Rule-based Signal + ML Confirmation
+- Target Market: KOSPI / KOSDAQ
+- Base Currency: KRW
+
+---
+
+# 1. Purpose
+
+This skill defines a systematic swing-trading strategy for Korean equities.
+
+The strategy must:
+
+1. Determine whether the overall market is suitable for swing trading.
+2. Select relatively strong stocks.
+3. Identify valid bullish trend structures.
+4. Detect pullback, breakout, and breakout-retest setups.
+5. Use CCI(9) primarily as an entry-timing indicator.
+6. Calculate stop-loss levels based on market structure and ATR.
+7. Calculate position size based on account risk.
+8. Manage partial profit-taking and trailing exits.
+9. Pass qualified technical setups to an ML confirmation layer.
+10. Produce explainable trade signals.
+
+The strategy must not blindly buy based on a single indicator.
+
+---
+
+# 2. Core Trading Philosophy
+
+The strategy follows:
+
+> Strong Market → Strong Stock → Valid Trend → Valid Setup → Timing Confirmation → Risk-Controlled Entry
+
+The system must prioritize:
+
+```text
+Market Regime
+    ↓
+Universe Selection
+    ↓
+Trend Validation
+    ↓
+Setup Detection
+    ↓
+CCI(9) Timing
+    ↓
+ML Confirmation
+    ↓
+Risk Calculation
+    ↓
+Order Execution
+

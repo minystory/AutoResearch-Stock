@@ -1,0 +1,15 @@
+services:
+  paper-trader:
+    build:
+      context: .
+      dockerfile: Dockerfile.paper
+    container_name: s003-paper-trader
+    environment:
+      - KRX_ID=${KRX_ID}
+      - KRX_PW=${KRX_PW}
+      - TZ=Asia/Seoul
+    volumes:
+      - ./reports/paper_trading:/app/reports/paper_trading
+      - ./logs:/app/logs
+      - ./data/processed:/app/data/processed
+    restart: unless-stopped

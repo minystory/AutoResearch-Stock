@@ -1,0 +1,25 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    cron \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY src/ /app/src/
+COPY scripts/paper_trade.py /app/scripts/
+COPY data/processed/ /app/data/processed/
+
+RUN mkdir -p /app/reports/paper_trading /app/logs
+
+ENV PYTHONPATH=/app/src
+ENV TZ=Asia/Seoul
+
+COPY scripts/scheduler.py /app/scripts/
+COPY crontab /etc/cron.d/paper-trade
+RUN chmod 0644 /etc/cron.d/paper-trade && crontab /etc/cron.d/paper-trade
+
+CMD ["cron", "-f"]
