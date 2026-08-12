@@ -10,6 +10,23 @@ from pathlib import Path
 import json
 import os
 
+
+def _load_dotenv(path: str = "/app/.env") -> None:
+    """/app/.env를 os.environ에 로드. pykrx import 전에 실행해야 함."""
+    p = Path(path)
+    if not p.exists():
+        return
+    for line in p.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        value = value.strip().strip('"').strip("'")
+        os.environ.setdefault(key.strip(), value)
+
+
+_load_dotenv()
+
 import pandas as pd
 import numpy as np
 

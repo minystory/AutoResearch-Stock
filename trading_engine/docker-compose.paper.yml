@@ -12,4 +12,5 @@ services:
       - ./reports/paper_trading:/app/reports/paper_trading
       - ./logs:/app/logs
       - ./data/processed:/app/data/processed
+      - ./.env:/app/.env:ro
     restart: unless-stopped
