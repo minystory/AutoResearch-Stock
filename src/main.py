@@ -85,10 +85,13 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS middleware (configure origins based on deployment)
+# CORS middleware (origins from CORS_ORIGINS; wildcard rejected in production)
+_settings = get_settings()
+if _settings.is_production and _settings.cors_origins == ["*"]:
+    raise RuntimeError("CORS_ORIGINS must be restricted in production")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # TODO: restrict to specific origins in production
+    allow_origins=_settings.cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

@@ -1,6 +1,33 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-09-08] 작업자: AI Agent — Paper Trading 일일 운영 관찰. NAS cron·MTM 정상, OPEN 3건 유지(합계 −236,015원, 09-08 종가). KIS 공지 확인(금리 TR 변경 — 영향 없음). NAS Docker 전수 조사(s003 정상, 형제 프로젝트 Exited 2건 전달). D20 EXIT 09-22 예정.
+
+---
+## [2026-09-03] 작업자: AI Agent — 프로젝트 전수 진단 + FIX_PLAN 전 Phase 실행. 진단: ruff 1325·mypy 53·pytest 양트리 → docs/audit/PROJECT_HEALTH_REPORT.md. P0 테스트 3건 수정(계좌 하드코딩 제거, pykrx-mock 센티널 보존), F821 수정, mypy 실질 7건 수정(53→37). 구조: SOURCE_TREE_BOUNDARY.md, s_*.py 12개 archive 이동, AGENTS 엔진 명령 추가, ruff 설정 통일(신규 목록 산출·전수수정 보류), CORS 환경화+운영 fail-fast. CORS 적용 중 8건 파손→즉시 복구. 최종: root 247P/0F, engine 143P. 계획서: docs/audit/FIX_PLAN.md. 커밋 미실행.
+
+---
+## [2026-08-26] 작업자: AI Agent — Position Tracking Layer 구현+배포 완료. 오라클 리뷰 3회 통과(계획2차/구현/예약 모두 APPROVED). 첫 Paper Fill 성공-005930/005380/000270 OPEN 3건(09-22 D20 EXIT 예정). 운영 중 버그 3건 수정: TZ 불일치(cron KST vs python UTC->tzdata 설치+KST 통일), crontab CRLF, 상대경로->절대경로. engine.py P0-2 위반(bare except) 수정+테스트 보강(143 tests PASS). 컨테이너 소실 이슈 발생-원인은 타 프로젝트 AI 에이전트가 로컬 삭제를 NAS 삭제로 오인, 볼륨 마운트 덕에 데이터 무손상, compose up 재기동으로 복구 완료. 이슈 종료.
+
+### 변경 파일
+- .opencode/oh-my-openagent.json
+- .opencode/opencode.json
+- DEVLOG.md
+- pyproject.toml
+- src/core/settings.py
+- tests/test_settings.py
+- trading_engine/Dockerfile.paper
+- trading_engine/crontab
+- trading_engine/requirements.txt
+- trading_engine/scripts/paper_trade.py
+- trading_engine/scripts/scheduler.py
+- .../src/trading_engine/backtest/engine.py
+- trading_engine/tests/test_backtest.py
+
+### Wiki 갱신
+- 해당 없음
+
+
 ## [2026-08-06] 작업자: AI Agent — V2 Strategy Engine completed: S-003 Deep Pullback Recovery VALIDATED CANDIDATE frozen, Paper Trading deployed to NAS. Engine 12 modules 113 tests PASS, 13 experiments yielded S-003, Backtest +55.38%, OOS 2025 +4.7%, Docker container deployed on NAS DS920+ for 24/7 operation
 
 ### 변경 파일

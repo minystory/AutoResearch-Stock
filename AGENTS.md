@@ -88,6 +88,7 @@
 | Task | Command |
 |------|---------|
 | Run tests | `python -m pytest tests/ -x -q` |
+| Run engine tests | `PYTHONPATH=trading_engine/src python -m pytest trading_engine/tests -q --no-cov -p no:cacheprovider -o addopts=""` |
 | Lint check | `python -m ruff check src/` |
 | Format | `python -m ruff format src/` |
 | Type check | `python -m mypy src/ --ignore-missing-imports` |

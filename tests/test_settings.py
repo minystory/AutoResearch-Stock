@@ -60,4 +60,6 @@ def test_settings_field_count():
     # llm_api_key_ops, llm_api_key_dev,
     # nas_ssh_host, nas_ssh_port, nas_ssh_user, nas_ssh_password, nas_domain, nas_mcp_url,
     # portainer_domain, portainer_user, portainer_password
-    assert len(Settings.model_fields) == 24
+    # kis_app_key, kis_app_secret, kis_account_number, kis_account_type, kis_base_url
+    # cors_origins
+    assert len(Settings.model_fields) == 30

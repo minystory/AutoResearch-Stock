@@ -1,107 +1,141 @@
 {
-  "$schema": "https://opencode.ai/config.json",
-  "_comment": "oh-my-openagent project-level config for AutoResearchStock. Overrides global settings in C:\\Users\\<user>\\.config\\opencode\\oh-my-openagent.json. Team members share this config via git.",
+  "$schema": "https://raw.githubusercontent.com/code-yeongyu/oh-my-openagent/dev/assets/oh-my-opencode.schema.json",
   "agents": {
     "sisyphus": {
-      "_role": "Primary orchestrator (this session's lead agent)",
-      "model": "opencode-go/minimax-m3",
-      "fallback": [
-        "opencode-go/kimi-k2.7-code",
-        "opencode-go/qwen3.7-max",
-        "opencode-go/deepseek-v4-flash"
-      ],
-      "_notes": "Best for general reasoning + code editing. Falls back to coding-specialized models."
-    },
-    "sisyphus-junior": {
-      "_role": "Junior orchestrator for simple tasks",
+      // 신규 추가: 미정의 시 claude-opus-5/kimi-k3/glm-5로 폴백되는데
+      // Claude는 Go에 없고 K3(110/5h)는 최고빈도 role에 너무 타이트함.
+      // primary를 deepseek-v4-flash(0731)로 둬서 GLM-5.2와 거의 동급 지능을
+      // 36배 넓은 예산(31,650 vs 880/5h)으로 확보. GLM-5.2는 다른 agent들과
+      // 예산 경합을 피하려 fallback으로 내림. K3는 최후 안전망으로만 사용.
       "model": "opencode-go/deepseek-v4-flash",
-      "fallback": [
-        "opencode-go/qwen3.7-plus",
-        "opencode-go/mimo-v2.5"
+      "fallback_models": [
+        { "model": "opencode-go/kimi-k2.7-code" },
+		{ "model": "opencode-go/glm-5.2" },
+		{ "model": "opencode-go/deepseek-v4-pro" },
+        { "model": "opencode-go/kimi-k3" }
       ]
     },
-    "oracle": {
-      "_role": "Architecture / debugging / deep reasoning",
-      "model": "opencode-go/qwen3.7-max",
-      "fallback": [
-        "opencode-go/kimi-k2.7-code",
-        "opencode-go/deepseek-v4-pro",
-        "opencode-go/glm-5.2",
-        "opencode-go/qwen3.7-plus",
-        "opencode-go/deepseek-v4-flash"
-      ],
-      "_notes": "5-step fallback chain for complex multi-step reasoning."
-    },
     "prometheus": {
-      "_role": "Plan-mode architect (read-only, proposes plans)",
       "model": "opencode-go/glm-5.2",
-      "fallback": [
-        "opencode-go/kimi-k2.7-code",
-        "opencode-go/minimax-m3",
-        "opencode-go/deepseek-v4-pro",
-        "opencode-go/qwen3.7-max",
-        "opencode-go/deepseek-v4-flash"
+      "fallback_models": [
+        { "model": "opencode-go/kimi-k2.7-code" },
+        { "model": "opencode-go/minimax-m3" },
+        { "model": "opencode-go/deepseek-v4-pro" },
+        { "model": "opencode-go/qwen3.7-max" },
+        { "model": "opencode-go/deepseek-v4-flash" }
       ]
     },
     "metis": {
-      "_role": "Pre-planning consultant (analyzes request for hidden intentions)",
       "model": "opencode-go/kimi-k2.7-code",
-      "fallback": [
-        "opencode-go/minimax-m3",
-        "opencode-go/deepseek-v4-pro",
-        "opencode-go/qwen3.7-plus",
-        "opencode-go/deepseek-v4-flash"
+      "fallback_models": [
+        { "model": "opencode-go/minimax-m3" },
+        { "model": "opencode-go/deepseek-v4-pro" },
+        { "model": "opencode-go/qwen3.7-plus" },
+        { "model": "opencode-go/deepseek-v4-flash" }
       ]
     },
     "momus": {
-      "_role": "Plan reviewer (validates Prometheus's plans)",
-      "model": "opencode-go/qwen3.7-plus",
-      "fallback": [
-        "opencode-go/kimi-k2.7-code",
-        "opencode-go/deepseek-v4-pro",
-        "opencode-go/deepseek-v4-flash"
+      // 변경: qwen3.7-plus -> qwen3.7-max
+      // 근거: Momus는 저빈도·고정밀 게이트키퍼 역할. 공식 문서가
+      // "희소한 GPT급 추론 모델은 Oracle이나 Momus에 배정할 가치가 있다"고 명시.
+      // 리뷰 라운드당 1회 호출이라 상위 모델로 올려도 예산 부담이 없음.
+      "model": "opencode-go/qwen3.7-max",
+      "fallback_models": [
+        { "model": "opencode-go/glm-5.2" },
+        { "model": "opencode-go/kimi-k2.7-code" },
+        { "model": "opencode-go/deepseek-v4-pro" },
+        { "model": "opencode-go/deepseek-v4-flash" }
       ]
     },
-    "atlas": {
-      "_role": "Todo-list architect (decomposes plans into todos)",
-      "model": "opencode-go/kimi-k2.7-code",
-      "fallback": [
-        "opencode-go/minimax-m3",
-        "opencode-go/deepseek-v4-pro",
-        "opencode-go/deepseek-v4-flash"
-      ]
-    },
-    "explore": {
-      "_role": "Codebase exploration (read-only, fast grep/glob)",
-      "model": "opencode-go/deepseek-v4-flash",
-      "fallback": [
-        "opencode-go/mimo-v2.5"
+    "oracle": {
+      "model": "opencode-go/qwen3.7-max",
+      "fallback_models": [
+        { "model": "opencode-go/kimi-k2.7-code" },
+        { "model": "opencode-go/deepseek-v4-pro" },
+        { "model": "opencode-go/glm-5.2" },
+        { "model": "opencode-go/qwen3.7-plus" },
+        { "model": "opencode-go/deepseek-v4-flash" }
       ]
     },
     "librarian": {
-      "_role": "Multi-repo research (GitNexus, Context7, web)",
+      // 변경: primary를 qwen3.7-plus -> deepseek-v4-flash(0731)
+      // 근거: Librarian은 속도·병렬성이 핵심인 저비중 역할. 0731 업그레이드 이후
+      // Flash는 GLM-5.2와 지능 격차 1점 이내인데 예산은 7배 이상(31,650 vs 4,300/5h).
       "model": "opencode-go/deepseek-v4-flash",
-      "fallback": [
-        "opencode-go/mimo-v2.5"
+      "fallback_models": [
+        { "model": "opencode-go/qwen3.7-plus" },
+        { "model": "opencode/deepseek-v4-flash-free" }
       ]
     },
-    "terminal-executor": {
-      "_role": "Bash command execution",
+    "explore": {
       "model": "opencode-go/deepseek-v4-flash",
-      "fallback": [
-        "opencode-go/qwen3.7-plus"
+      "fallback_models": [
+        { "model": "opencode-go/qwen3.7-plus" },
+        { "model": "opencode/deepseek-v4-flash-free" }
+      ]
+    },
+    "sisyphus-junior": {
+      "model": "opencode-go/deepseek-v4-flash",
+      "fallback_models": [
+        { "model": "opencode-go/qwen3.7-plus" },
+        { "model": "opencode-go/mimo-v2.5" }
       ]
     },
     "multimodal-looker": {
-      "_role": "Image/PDF/media analysis",
+      // 변경: fallback을 deepseek-v4-flash -> kimi-k2.7-code
+      // 근거: deepseek-v4-flash의 이미지 입력 지원 여부는 출처 간 상충되어 불확실.
+      // kimi-k2.7-code는 K2.6과 동일 계열이라 비전 인코더 계승 가능성이 더 높음
+      // (100% 확정은 아니므로, 실사용 전 이미지 한 장으로 직접 검증 권장).
+      // 사용 빈도가 낮아 예산보다 "호출됐을 때 실패하지 않는지"가 우선순위.
       "model": "opencode-go/kimi-k2.6",
-      "fallback": [
-        "opencode-go/deepseek-v4-flash"
+      "fallback_models": [
+        { "model": "opencode-go/kimi-k2.7-code" }
+      ]
+    },
+    "atlas": {
+      "model": "opencode-go/kimi-k2.7-code",
+      "fallback_models": [
+        { "model": "opencode-go/minimax-m3" },
+        { "model": "opencode-go/deepseek-v4-pro" },
+        { "model": "opencode-go/deepseek-v4-flash" }
+      ]
+    },
+    "unspecified-low": {
+      "model": "opencode-go/qwen3.7-plus",
+      "fallback_models": [
+        { "model": "opencode-go/minimax-m3" },
+        { "model": "opencode/big-pickle" }
       ]
     }
   },
-  "_project_specific_overrides": {
-    "_description": "Project-specific tuning. These intentionally match the global config — the project is well-served by the defaults. To customize for this project (e.g. prefer Claude for Python review), add agent entries here and they will override the agents section above.",
-    "_example_customization": "Add: \"sisyphus\": { \"model\": \"anthropic/claude-3.5-sonnet\" }"
+  "categories": {
+    // 변경: deep 하나만 정의돼 있던 것을 4개 전부 정의.
+    // 근거: 정의하지 않은 카테고리는 하드코딩된 기본값
+    // (Gemini 3.1 Pro / GPT-5.6 Sol xHigh / GPT-5.4 Mini)으로 라우팅되는데,
+    // 이 모델들은 Go에서 접근 불가능해 매 호출 첫 시도가 실패함.
+    "deep": {
+      // 변경: primary를 deepseek-v4-pro -> deepseek-v4-flash(0731)
+      // 근거: 0731 재훈련 이후 Flash가 9개 공개 에이전트 벤치마크 전부에서
+      // V4-Pro-Preview를 상회함. Pro는 fallback으로 이동.
+      "model": "opencode-go/deepseek-v4-flash",
+      "fallback_models": [
+        { "model": "opencode-go/deepseek-v4-pro" }
+      ]
+    },
+    "ultrabrain": {
+      "model": "opencode-go/glm-5.2",
+      "fallback_models": [
+        { "model": "opencode-go/kimi-k2.7-code" }
+      ]
+    },
+    "visual-engineering": {
+      "model": "opencode-go/kimi-k2.7-code",
+      "fallback_models": [
+        { "model": "opencode-go/deepseek-v4-flash" }
+      ]
+    },
+    "quick": {
+      "model": "opencode-go/deepseek-v4-flash"
+    }
   }
 }

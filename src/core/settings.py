@@ -36,6 +36,7 @@ class Settings(BaseSettings):
         default="INFO", alias="LOG_LEVEL"
     )
     app_port: int = Field(default=8000, alias="APP_PORT")
+    cors_origins: list[str] = Field(default=["*"], alias="CORS_ORIGINS")
 
     # ── Database ──
     db_url: str = Field(..., alias="DB_URL")
@@ -58,6 +59,13 @@ class Settings(BaseSettings):
     # ── AI / LLM ──
     llm_api_key_ops: str = Field(default="", alias="LLM_API_KEY_OPS")
     llm_api_key_dev: str = Field(default="", alias="LLM_API_KEY_DEV")
+
+    # ── KIS (Korea Investment & Securities) ──
+    kis_app_key: str = Field(default="", alias="KIS_APP_KEY")
+    kis_app_secret: str = Field(default="", alias="KIS_APP_SECRET")
+    kis_account_number: str = Field(default="", alias="KIS_ACCOUNT_NUMBER")
+    kis_account_type: str = Field(default="paper", alias="KIS_ACCOUNT_TYPE")
+    kis_base_url: str = Field(default="", alias="KIS_BASE_URL")
 
     # ── NAS ──
     nas_ssh_host: str = Field(default="", alias="NAS_SSH_HOST")

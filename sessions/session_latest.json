@@ -1,91 +1,37 @@
 {
-  "session_id": "ses_v2_engine_complete",
-  "last_updated": "2026-08-06T19:30:00+09:00",
+  "session_id": "ses_ops_20260908",
+  "last_updated": "2026-09-08T16:00:00+09:00",
   "what_was_done": [
-    "V2 Strategy Engine 12개 모듈 구현 (Data/Portfolio/Execution/Risk/Strategy/Signal/Feature/Backtest/Performance/DataPipeline/Definition/Diagnostics)",
-    "113개 테스트 ALL PASS (Python 3.14, pytest 9.0.3)",
-    "13개 전략 실험 수행: EXP-001~011 + S-001~S-004",
-    "S-003 Deep Pullback Recovery VALIDATED CANDIDATE 도출 (Entry: Non-Bear+20d>0+5d<=-5%, Exit: Hold 20d, No SL)",
-    "Backtest 2020-2024: 111 trades, Net +55.38%",
-    "OOS 2025: 22 trades, Net +4.7%, 3/5 symbols PASS",
-    "Paper Trading Docker 컨테이너 구축 + NAS DS920+ 배포 완료 (상시 운영)",
-    "Portainer API 연동 확인 (v2.39.5), KRX 로그인 성공 (NAS)",
-    "문서 10+개 작성: ANALYSIS, TYPE_CONSISTENCY_AUDIT, EXPERIMENT_LOG, BASELINE_DIAGNOSTICS, PAPER_TRADING_GUIDE, PAPER_TRADING_PLAN, LIVE_CHECKLIST"
+    "Paper Trading 일일 운영 관찰 (08-26~09-08): NAS cron 정상, MTM 자동 갱신 확인",
+    "KIS 공지 확인: 금리종합 TR ID 변경(FHPST07020000→HHPST070200C0, 09-01 적용) — 당 프로젝트 영향 없음(pykrx 기반, 해당 TR 미사용)",
+    "NAS Docker 전수 조사: 프로젝트 관련 s003-paper-trader 1건 정상. 형제 프로젝트 trade/gitnexus Exited(1) 이상 전달. watchtower·postgres 공유 주의점 기록",
+    "컨테이너 소실 이슈 종결 (타 에이전트 오삭제, 데이터 무손상 복구)"
   ],
-  "key_decisions": [
-    {
-      "decision": "S-003 전략 동결 (FROZEN)",
-      "reason": "2020-24 학습검증 + OOS 2025 통과. 추가 최적화는 과최적화 위험. VALIDATED CANDIDATE 상태 유지."
-    },
-    {
-      "decision": "Paper Trading을 NAS(DS920+)에 Docker 배포",
-      "reason": "PC 재부팅 시 Docker Desktop 미자동시작 문제. NAS는 상시 가동 + 이미 18개 컨테이너 운영 중. KRX_ID/KRX_PW가 NAS .env로 전달되어 정식 로그인 성공."
-    },
-    {
-      "decision": "RSI+CCI Mean Reversion 폐기",
-      "reason": "EXP-001~004: 모든 임계값에서 Gross Expectancy 음수, CCI=-200은 단일거래 의존 (TopWin 123%)."
-    },
-    {
-      "decision": "Compression 전략 보류",
-      "reason": "EXP-005~011: Edge는 있으나 Cross-Symbol 2/5 실패, TopWin 의존."
-    },
-    {
-      "decision": "S-001 Pullback Trend RESEARCH CANDIDATE로 동결",
-      "reason": "강한 Edge(+47K/trade)지만 5 trades로 표본 부족. Trend Filter 완화 시 Edge 소멸."
-    },
-    {
-      "decision": "S-002 Relative Strength 폐기",
-      "reason": "RS60>0이 RS60<=0보다 열등. 핵심 가설 실패."
-    },
-    {
-      "decision": "Hold 20d Exit 채택 (10d → 20d)",
-      "reason": "S-004.1: Day 10이 2023-24 최악 타이밍(Up 37.5%), Day 20이 최선(+55K). 96% 손실거래가 한번은 수익권 도달."
-    }
-  ],
-  "failures": [
-    {
-      "attempt": "save_session.py 실행",
-      "result": "DEVLOG 업데이트 성공, ruff 서브프로세스 cp949 인코딩 오류로 metrics 캡처 실패",
-      "resolution": "수동으로 session_latest.json 생성 + git 작업 진행"
-    },
-    {
-      "attempt": "Portainer Stack API 배포",
-      "result": "405/Invalid stack name 오류 반복",
-      "resolution": "SSH 직접 docker compose up으로 대체 (성공)"
-    },
-    {
-      "attempt": "PowerShell 5.1에서 Portainer API 호출",
-      "result": "SkipCertificateCheck 미지원",
-      "resolution": "PowerShell 7(pwsh) 사용으로 해결"
-    }
-  ],
+  "key_decisions": [],
+  "failures": [],
   "current_state": {
     "project": "AutoResearchStock",
-    "strategy": "S-003 Deep Pullback Recovery v1.0 (FROZEN)",
-    "strategy_params": {
-      "entry": "Market != BEAR AND 20d Return > 0 AND 5d Return <= -5%",
-      "exit": "Hold 20 Trading Days",
-      "stop_loss": "None",
-      "universe": ["005930", "000660", "005380", "000270", "035420"]
-    },
+    "strategy": "S-003 Deep Pullback Recovery v1.0 (FROZEN — 0줄 변경 유지)",
     "paper_trading": {
       "container": "s003-paper-trader",
-      "host": "NAS DS920+ (geminilake)",
-      "path": "/volume1/docker/s003/",
-      "cron": "평일 15:00-16:00 KST 매 5분",
-      "status": "ACTIVE",
-      "last_run": "2026-08-06 BEAR_SKIP 5/5 (정상)"
+      "host": "NAS DS920+",
+      "status": "ACTIVE — OPEN 3건 운영 중 (005930/005380/000270, 08-25 진입)",
+      "last_mtm": "2026-09-08: 005930 +203,755 / 005380 -372,110 / 000270 -67,660 (합계 -236,015원)",
+      "first_exit": "2026-09-22 (D20, 10거래일 남음)"
     },
-    "engine": "trading_engine/ 12 modules, 113 tests PASS",
-    "git": "6b28d99 (V2 Engine 초기 커밋) + 추가 변경사항 미커밋",
-    "market": "BEAR (benchmark 20d -21.5%), 첫 ENTRY 대기 중"
+    "quality_gates": {
+      "root_tests": "247 passed, 0 failed, 1 skipped",
+      "engine_tests": "143 passed",
+      "mypy": "37 (dict 타입인자 벌크 잔류)",
+      "ruff": "통일 후 트리아지 보류"
+    },
+    "git": "미커밋 다수. 커밋 미실행 — 지시 대기.",
+    "market": "BULL 지속 (+15.90%), 신규 ENTRY 0"
   },
   "next_actions": [
-    "Paper Trading 로그 축적 (60일): 신호 일치성/진입가/슬리피지/보유기간/동시신호 관찰",
-    "첫 ENTRY 발생 시: Backtest vs Paper 진입가 비교",
-    "20거래일 후 첫 EXIT: 보유기간 검증",
-    "60일 후 Go/No-Go 판정 (PAPER_TRADING_PLAN.md §6)",
-    "Go 시: 소액 Live Trading → 운영 데이터 축적",
-    "새 전략 연구: PAUSED (S-003 동결 유지)"
+    "매일 MTM 자동 기록 관찰 → 09-22 D20 첫 EXIT 검증",
+    "Backtest ↔ Paper 비교 (expected/market_open/actual 갭 분석)",
+    "미커밋 변경 커밋 단위 분리 후 커밋",
+    "ruff 트리아지·mypy dict 벌크 후속 정리 (P3)"
   ]
 }
