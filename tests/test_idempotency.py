@@ -1,0 +1,102 @@
+"""Tests for src.executor.idempotency."""
+from __future__ import annotations
+
+from datetime import date
+from unittest.mock import AsyncMock
+
+import pytest
+
+from src.broker.base import OrderResult, OrderSide, OrderStatusKind
+from src.executor.idempotency import IdempotencyGuard, OrderKey
+
+
+class TestOrderKey:
+
+    def test_same_input_produces_same_hash(self) -> None:
+        k1 = OrderKey(date(2024, 1, 15), "005930", OrderSide.BUY)
+        k2 = OrderKey(date(2024, 1, 15), "005930", OrderSide.BUY)
+        assert k1.to_hash() == k2.to_hash()
+
+    def test_different_code_produces_different_hash(self) -> None:
+        k1 = OrderKey(date(2024, 1, 15), "005930", OrderSide.BUY)
+        k2 = OrderKey(date(2024, 1, 15), "000660", OrderSide.BUY)
+        assert k1.to_hash() != k2.to_hash()
+
+    def test_different_side_produces_different_hash(self) -> None:
+        k1 = OrderKey(date(2024, 1, 15), "005930", OrderSide.BUY)
+        k2 = OrderKey(date(2024, 1, 15), "005930", OrderSide.SELL)
+        assert k1.to_hash() != k2.to_hash()
+
+
+class TestIdempotencyGuard:
+
+    def test_is_duplicate_after_record(self) -> None:
+        guard = IdempotencyGuard()
+        key = guard.make_key(date(2024, 1, 15), "005930", OrderSide.BUY)
+        assert guard.is_duplicate(key) is False
+        guard.record(key, "ord-001")
+        assert guard.is_duplicate(key) is True
+
+    def test_different_dates_not_duplicate(self) -> None:
+        guard = IdempotencyGuard()
+        k1 = guard.make_key(date(2024, 1, 15), "005930", OrderSide.BUY)
+        k2 = guard.make_key(date(2024, 1, 16), "005930", OrderSide.BUY)
+        guard.record(k1, "ord-001")
+        assert guard.is_duplicate(k2) is False
+
+    def test_clear_removes_all(self) -> None:
+        guard = IdempotencyGuard()
+        key = guard.make_key(date(2024, 1, 15), "005930", OrderSide.BUY)
+        guard.record(key, "ord-001")
+        guard.clear()
+        assert guard.is_duplicate(key) is False
+
+    def test_order_id_dedup(self) -> None:
+        guard = IdempotencyGuard()
+        guard._order_ids.add("odno-12345")
+        assert guard.is_order_duplicate("odno-12345") is True
+        assert guard.is_order_duplicate("odno-99999") is False
+
+
+class TestSafePlaceOrder:
+
+    @pytest.mark.asyncio
+    async def test_blocks_duplicate(self) -> None:
+        guard = IdempotencyGuard()
+        broker = AsyncMock()
+        broker.place_buy_order = AsyncMock(return_value=OrderResult(
+            "ord-1", "005930", OrderSide.BUY, 10, 50000, OrderStatusKind.FILLED,
+        ))
+
+        r1 = await guard.safe_place_order(broker, date(2024,1,15), "005930", OrderSide.BUY, 10, 50000)
+        assert r1 is not None
+
+        r2 = await guard.safe_place_order(broker, date(2024,1,15), "005930", OrderSide.BUY, 10, 50000)
+        assert r2 is None  # duplicate blocked
+
+    @pytest.mark.asyncio
+    async def test_does_not_record_rejected(self) -> None:
+        guard = IdempotencyGuard()
+        broker = AsyncMock()
+        broker.place_buy_order = AsyncMock(return_value=OrderResult(
+            "", "005930", OrderSide.BUY, 10, 50000, OrderStatusKind.REJECTED,
+        ))
+
+        await guard.safe_place_order(broker, date(2024,1,15), "005930", OrderSide.BUY, 10, 50000)
+        key = guard.make_key(date(2024,1,15), "005930", OrderSide.BUY)
+        assert guard.is_duplicate(key) is False  # rejected not recorded
+
+    @pytest.mark.asyncio
+    async def test_buy_vs_sell_different_keys(self) -> None:
+        guard = IdempotencyGuard()
+        broker = AsyncMock()
+        broker.place_buy_order = AsyncMock(return_value=OrderResult(
+            "ord-1", "005930", OrderSide.BUY, 10, 50000, OrderStatusKind.FILLED,
+        ))
+        broker.place_sell_order = AsyncMock(return_value=OrderResult(
+            "ord-2", "005930", OrderSide.SELL, 10, 50000, OrderStatusKind.FILLED,
+        ))
+
+        await guard.safe_place_order(broker, date(2024,1,15), "005930", OrderSide.BUY, 10, 50000)
+        r = await guard.safe_place_order(broker, date(2024,1,15), "005930", OrderSide.SELL, 10, 50000)
+        assert r is not None  # sell is separate key from buy

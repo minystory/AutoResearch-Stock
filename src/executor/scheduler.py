@@ -1,0 +1,223 @@
+"""
+AutoResearchStock — Execution scheduler.
+
+Separates signal generation (after market close 15:30 KST) from order
+execution (next day market open 09:00 KST). This prevents look-ahead bias
+by ensuring decisions are made on known closing data.
+
+Architecture:
+  evaluate_signals() → SignalQueue → execute_signals()
+      15:30 KST           (hold)        09:00 KST next day
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+
+import pandas as pd
+
+from src.broker.base import BrokerAdapter, OrderResult, OrderSide
+from src.portfolio.manager import PortfolioManager
+from src.rule_engine.entry import evaluate_entry
+from src.rule_engine.exit import Position as RulePosition
+from src.rule_engine.exit import evaluate_exit
+
+logger = logging.getLogger("autoresearchstock.executor")
+
+
+@dataclass
+class Signal:
+    """A pending buy or sell signal waiting for execution."""
+
+    code: str
+    side: OrderSide
+    price: int  # reference price from signal evaluation
+    sector: str = ""
+    stop_loss: int = 0
+    created_at: date = field(default_factory=lambda: datetime.now(UTC).date())
+
+
+class SignalQueue:
+    """Holds pending signals between signal generation and execution."""
+
+    def __init__(self) -> None:
+        self._pending: dict[str, Signal] = {}  # code → signal
+
+    def add(self, signal: Signal) -> None:
+        """Add or replace a signal for a code."""
+        self._pending[signal.code] = signal
+
+    def get(self, code: str) -> Signal | None:
+        return self._pending.get(code)
+
+    def remove(self, code: str) -> Signal | None:
+        return self._pending.pop(code, None)
+
+    def all(self) -> list[Signal]:
+        return list(self._pending.values())
+
+    def clear(self) -> None:
+        self._pending.clear()
+
+    def __len__(self) -> int:
+        return len(self._pending)
+
+
+class ExecutionScheduler:
+    """Orchestrates signal evaluation → queue → execution cycle.
+
+    Usage:
+        scheduler = ExecutionScheduler(portfolio_manager, broker)
+        await scheduler.evaluate_and_queue(prices, universe)
+        await scheduler.execute_queued(prices)
+    """
+
+    def __init__(
+        self,
+        portfolio: PortfolioManager,
+        broker: BrokerAdapter,
+    ) -> None:
+        self._portfolio = portfolio
+        self._broker = broker
+        self._queue = SignalQueue()
+        self._execution_log: list[OrderResult] = []
+
+    # ── Signal evaluation (15:30 KST) ──────────────────────────────────
+
+    async def evaluate_and_queue(
+        self,
+        prices: dict[str, pd.DataFrame],
+        universe: dict[date, list[str]],
+        target_date: date,
+        sectors: dict[str, str] | None = None,
+    ) -> int:
+        """Evaluate entry/exit rules and queue signals.
+
+        Uses the latest market close data to generate signals.
+        Buy signals are queued for next-day open execution.
+
+        Args:
+            prices: {code: DataFrame} with DatetimeIndex OHLCV.
+            universe: {date: [codes]} available stocks per date.
+            target_date: The evaluation date (e.g., today after close).
+            sectors: {code: sector_name} mapping.
+
+        Returns:
+            Number of signals queued.
+        """
+        self._queue.clear()
+        sectors = sectors or {}
+        today_codes = universe.get(target_date, [])
+        queued = 0
+
+        # ── Generate exit signals from open positions ──
+        positions = await self._broker.get_positions()
+        for pos in positions:
+            df = _get_price_df(prices, pos.code, target_date)
+            if df is None or len(df) < 60:
+                continue
+            rule_pos = RulePosition(pos.code, datetime.now(UTC).date(), pos.avg_price, pos.quantity)
+            exit_signal = evaluate_exit(rule_pos, df)
+            if exit_signal is not None:
+                signal = Signal(
+                    code=pos.code,
+                    side=OrderSide.SELL,
+                    price=exit_signal.exit_price,
+                    sector=sectors.get(pos.code, ""),
+                )
+                self._queue.add(signal)
+                queued += 1
+                logger.info("Exit signal: %s @ %d", pos.code, exit_signal.exit_price)
+
+        # ── Generate entry signals from universe ──
+        for code in today_codes:
+            if code in {p.code for p in positions}:
+                continue
+            if self._queue.get(code) is not None:
+                continue
+            df = _get_price_df(prices, code, target_date)
+            if df is None or len(df) < 60:
+                continue
+
+            result = evaluate_entry(df)
+            if result == "BUY":
+                close_price = int(df["close"].iloc[-1])
+                stop_loss = int(close_price * 0.93)
+                signal = Signal(
+                    code=code,
+                    side=OrderSide.BUY,
+                    price=close_price,
+                    sector=sectors.get(code, ""),
+                    stop_loss=stop_loss,
+                )
+                self._queue.add(signal)
+                queued += 1
+                logger.info("Buy signal: %s @ %d", code, close_price)
+
+        return queued
+
+    # ── Signal execution (09:00 KST next day) ──────────────────────────
+
+    async def execute_queued(self) -> list[OrderResult]:
+        """Execute all queued signals against the broker.
+
+        Sells are executed first (to free up cash), then buys.
+
+        Returns:
+            List of OrderResult for all executed signals.
+        """
+        results: list[OrderResult] = []
+
+        # Execute sells first
+        for sig in self._queue.all():
+            if sig.side != OrderSide.SELL:
+                continue
+            result = await self._portfolio.exit(sig.code)
+            if result is not None:
+                results.append(result)
+                self._queue.remove(sig.code)
+
+        # Execute buys
+        for sig in self._queue.all():
+            if sig.side != OrderSide.BUY:
+                continue
+            sector = sig.sector or "Unknown"
+            result = await self._portfolio.enter(
+                code=sig.code,
+                sector=sector,
+                entry_price=sig.price,
+                stop_loss=sig.stop_loss,
+            )
+            if result is not None:
+                results.append(result)
+                self._queue.remove(sig.code)
+
+        self._execution_log.extend(results)
+        if results:
+            logger.info(
+                "Executed %d signals: %d buys, %d sells",
+                len(results),
+                sum(1 for r in results if r.side == OrderSide.BUY),
+                sum(1 for r in results if r.side == OrderSide.SELL),
+            )
+        return results
+
+    @property
+    def queue(self) -> SignalQueue:
+        return self._queue
+
+    @property
+    def execution_log(self) -> list[OrderResult]:
+        return self._execution_log
+
+
+def _get_price_df(
+    prices: dict[str, pd.DataFrame], code: str, cutoff: date
+) -> pd.DataFrame | None:
+    """Get price data up to (and including) cutoff date."""
+    df = prices.get(code)
+    if df is None:
+        return None
+    cutoff_ts = pd.Timestamp(cutoff)
+    return df.loc[df.index <= cutoff_ts]
