@@ -1,10 +1,12 @@
 """S-003 Paper Trading Mode — 실시간 KRX 데이터 → S-003 신호 생성 → Paper Fill.
 
-Usage: py scripts/paper_trade.py [--check-only]
+Usage: py scripts/paper_trade.py [--check-only|--execute]
+  --check-only (기본): 신호 생성 + PENDING 등록 + OPEN MTM
+  --execute:          PENDING fill + D20 EXIT + P&L (수동 검증 후 cron 전환)
 """
 
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 import json
@@ -27,13 +29,22 @@ def _load_dotenv(path: str = "/app/.env") -> None:
 
 _load_dotenv()
 
-import pandas as pd
-import numpy as np
+import pandas as pd  # noqa: E402  (dotenv를 pykrx보다 먼저 로드해야 함)
+import numpy as np  # noqa: E402
 
-from pykrx import stock
+from pykrx import stock  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from position_tracker import (  # noqa: E402
+    PositionTracker,
+    compute_exit_date,
+    next_trading_day,
+)
 
 SYMBOLS = ["005930", "000660", "005380", "000270", "035420"]
-LOG_FILE = "reports/paper_trading/log.json"
+LOG_FILE = "/app/reports/paper_trading/signals.json"
+POSITIONS_FILE = "/app/reports/paper_trading/positions.json"
+TRADES_FILE = "/app/reports/paper_trading/trades.json"
 HOLD_DAYS = 20
 INITIAL_CAPITAL = Decimal("10000000")
 
@@ -74,7 +85,6 @@ def compute_signals(data):
     for sym in SYMBOLS:
         d = data[sym]
         c = np.array(d["close"])
-        o = np.array(d["open"])
         n = len(c)
         if n < 60:
             continue
@@ -85,9 +95,9 @@ def compute_signals(data):
         is_bear = br20 <= -5
         is_entry = not is_bear and r20 > 0 and r5 <= -5
         regime = "BEAR" if is_bear else ("BULL" if br20 > 5 else "NEUTRAL")
-        expected_open = round(float(o[-1]), 0) if n > 1 else round(float(c[-1]), 0)
         signal_date = str(d["timestamp"].iloc[t].date())
-        exec_date = str((d["timestamp"].iloc[t] + pd.Timedelta(days=1)).date()) if is_entry else None
+        exec_date = next_trading_day(signal_date) if is_entry else None
+        expected_exit_date = compute_exit_date(exec_date, next_trading_day) if is_entry else None
 
         signals.append({
             "strategy_id": "S-003",
@@ -102,8 +112,8 @@ def compute_signals(data):
             "symbol_5d_return": r5,
             "signal": "ENTRY" if is_entry else ("BEAR_SKIP" if is_bear else "HOLD"),
             "execution_date": exec_date,
-            "expected_entry_price": round(float(o[-1]), 0) if is_entry else None,
-            "expected_exit_date": str((d["timestamp"].iloc[t] + pd.Timedelta(days=20)).date()) if is_entry else None,
+            "expected_entry_price": round(float(c[-1]), 0) if is_entry else None,
+            "expected_exit_date": expected_exit_date,
             "data_timestamp": str(d["timestamp"].iloc[t]),
             "data_source": "pykrx",
             "bar_complete": True,
@@ -112,8 +122,8 @@ def compute_signals(data):
 
 
 def main():
-    check_only = "--check-only" in sys.argv
-    print(f"\n  S-003 Paper Trading {'(Check Only)' if check_only else ''}")
+    execute = "--execute" in sys.argv
+    print(f"\n  S-003 Paper Trading {'(Execute)' if execute else '(Check Only)'}")
     print(f"  {date.today()}")
 
     data = fetch_data(SYMBOLS, days_back=120)
@@ -135,17 +145,81 @@ def main():
             print(f"             expected_entry={s['expected_entry_price']:>,.0f}  "
                   f"exec_date={s['execution_date']}  exit_date={s['expected_exit_date']}")
 
-    # Save log
+    # Save log (동일 날짜 중복 방지 — cron 5분 간격 실행 대응)
     os.makedirs(os.path.dirname(LOG_FILE), exist_ok=True)
     log_entry = {"date": str(date.today()), "signals": signals, "entries": len(entries)}
     log = []
     if Path(LOG_FILE).exists():
         with open(LOG_FILE) as f:
             log = json.load(f)
-    log.append(log_entry)
+    if log and log[-1].get("date") == log_entry["date"]:
+        log[-1] = log_entry
+    else:
+        log.append(log_entry)
     with open(LOG_FILE, "w") as f:
         json.dump(log, f, indent=2)
     print(f"  Log saved: {LOG_FILE}")
+
+    # Position Tracking Layer
+    tracker = PositionTracker(POSITIONS_FILE, TRADES_FILE)
+    today = str(date.today())
+    if execute:
+        _execute_positions(tracker, signals, data, today)
+    else:
+        _observe_positions(tracker, signals, data, today)
+    tracker.save()
+    print(f"  Positions: {len(tracker.positions)} ({sum(1 for p in tracker.positions if p['status'] == 'OPEN')} OPEN)")
+    print(f"  Trades: {len(tracker.trades)}")
+
+
+def _observe_positions(tracker, signals, data, today):
+    for s in signals:
+        if s["signal"] == "ENTRY":
+            pos = tracker.create_entry(s, s["execution_date"])
+            if pos:
+                print(f"  [PENDING] {pos['symbol']} entry={pos['entry_date']} expected={pos['expected_entry_price']:,.0f}")
+    for p in list(tracker.positions):
+        if p["status"] == "OPEN" and p["symbol"] in data:
+            p["expected_exit_date"] = compute_exit_date(p["entry_date"], next_trading_day)
+            close = float(data[p["symbol"]]["close"].iloc[-1])
+            tracker.mark_to_market(p["symbol"], close)
+            print(f"  [MTM] {p['symbol']} close={close:,.0f} unrealized={p['unrealized_pnl']:,.0f}")
+
+
+def _execute_positions(tracker, signals, data, today):
+    for s in signals:
+        if s["signal"] == "ENTRY":
+            pos = tracker.create_entry(s, s["execution_date"])
+            if pos:
+                print(f"  [PENDING] {pos['symbol']} entry={pos['entry_date']} expected={pos['expected_entry_price']:,.0f}")
+    for p in list(tracker.positions):
+        sym = p["symbol"]
+        if sym not in data:
+            print(f"  [SKIP] {sym}: no data")
+            continue
+        last = data[sym]
+        today_open = float(last["open"].iloc[-1])
+        today_close = float(last["close"].iloc[-1])
+        if p["status"] == "PENDING":
+            expected = p.get("expected_entry_price")
+            if expected and abs(today_open - expected) / expected > 0.20:
+                print(f"  [WARN] {sym}: open {today_open:,.0f} deviates >20% from expected {expected:,.0f} — SKIP")
+                continue
+            pos = tracker.fill_pending(sym, today_open, today, next_trading_day)
+            if pos and pos["status"] == "OPEN":
+                print(f"  [FILL] {sym} open={today_open:,.0f} actual={pos['actual_entry_price']:,.0f}")
+            elif pos and pos["status"] == "EXPIRED":
+                print(f"  [EXPIRED] {sym} (open={today_open:,.0f})")
+        elif p["status"] == "OPEN":
+            p["expected_exit_date"] = compute_exit_date(p["entry_date"], next_trading_day)
+            if p["expected_exit_date"] <= today:
+                if p["expected_exit_date"] < today:
+                    print(f"  [WARN] late exit {sym}: target={p['expected_exit_date']} closed={today}")
+                tracker.close_position(sym, today_close, today)
+                print(f"  [EXIT] {sym} close={today_close:,.0f} net_pnl={p['net_pnl']:,.0f}")
+            else:
+                tracker.mark_to_market(sym, today_close)
+                print(f"  [MTM] {sym} close={today_close:,.0f} unrealized={p['unrealized_pnl']:,.0f}")
 
 
 if __name__ == "__main__":

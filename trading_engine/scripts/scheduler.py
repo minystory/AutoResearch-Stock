@@ -1,14 +1,16 @@
-"""Scheduler: 매 거래일 15:30 KST 이후 paper_trade.py 실행.
+"""Scheduler: 매 거래일 15:45 KST 이후 paper_trade.py --execute 실행.
 
-장 마감 후 신호 생성 → 로그 저장.
+장 마감 후 신호 생성 → 포지션 fill/MTM/exit → 로그 저장.
 실패해도 다음 거래일에 재시도. 로그만 남기고 중단하지 않음.
 """
 
 import os
 import subprocess
 import sys
-from datetime import datetime, time
+from datetime import date, datetime, time
 from pathlib import Path
+
+import holidays as py_holidays
 
 LOG_DIR = Path("/app/logs")
 REPORT_DIR = Path("/app/reports/paper_trading")
@@ -17,6 +19,8 @@ ENV_FILE = Path("/app/.env")
 
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 REPORT_DIR.mkdir(parents=True, exist_ok=True)
+
+_KOREAN_HOLIDAYS = py_holidays.KR(years=range(2026, 2030))
 
 
 def load_env_file(path: Path) -> dict:
@@ -34,10 +38,14 @@ def load_env_file(path: Path) -> dict:
 
 
 def should_run() -> bool:
+    if "--force" in sys.argv:
+        return True
     now = datetime.now()
     if now.weekday() >= 5:
         return False
-    market_close = time(15, 30)
+    if date.today().isoformat() in _KOREAN_HOLIDAYS:
+        return False
+    market_close = time(15, 45)  # 15:30 종가 발표 후 15분 버퍼
     return now.time() >= market_close
 
 
@@ -47,9 +55,10 @@ def main():
 
     env = {**os.environ, **load_env_file(ENV_FILE)}
     log_file = LOG_DIR / f"paper_{datetime.now().strftime('%Y%m%d')}.log"
-    with open(log_file, "w") as f:
+    with open(log_file, "a") as f:
+        f.write(f"\n{'=' * 60}\n[Run {datetime.now().isoformat()}]\n")
         result = subprocess.run(
-            [sys.executable, str(SCRIPT), "--check-only"],
+            [sys.executable, str(SCRIPT), "--execute"],
             capture_output=True, text=True, timeout=120, env=env,
         )
         f.write(result.stdout)
