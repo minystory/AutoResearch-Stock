@@ -11,7 +11,7 @@ from decimal import Decimal
 from enum import Enum
 
 from trading_engine.common import Money, Side
-from trading_engine.portfolio.portfolio_snapshot import PortfolioSnapshot
+from trading_engine.portfolio.portfolio_snapshot import PortfolioSnapshot as PortfolioSnapshot
 
 
 class RiskDecisionType(Enum):

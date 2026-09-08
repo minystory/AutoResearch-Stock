@@ -28,9 +28,6 @@ from trading_engine.risk.risk_calculations import (
     check_daily_loss,
 )
 from trading_engine.risk.risk_models import (
-    MarketSnapshot,
-    PortfolioSnapshot,
-    ProposedOrder,
     RiskCheckRequest,
     RiskConfig,
     RiskDecision,
@@ -215,7 +212,6 @@ class RiskManager:
         order = request.order
         portfolio = request.portfolio
         equity = portfolio.equity
-        estimated_value = order.quantity * order.estimated_price
         cfg = self._config
         is_buy = order.side == Side.BUY
 

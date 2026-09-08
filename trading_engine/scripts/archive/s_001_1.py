@@ -47,7 +47,7 @@ def simulate(df, dd_min, dd_max):
                 mfe, mae = _excursions(df, entry_idx, i, ep)
                 trades.append({"gross": gross, "year": df["timestamp"].iloc[entry_idx].year,
                               "exit": "trend_fail", "entry_i": entry_idx, "exit_i": i,
-                              "mfe": mfe, "mae": mae, "pullback": dd})
+                              "mfe": mfe, "mae": mae, "pullback": (dd_min, dd_max)})
                 in_trade = False
             continue
 
@@ -65,7 +65,7 @@ def simulate(df, dd_min, dd_max):
                 mfe, mae = _excursions(df, entry_idx, i, ep)
                 trades.append({"gross": gross, "year": df["timestamp"].iloc[entry_idx].year,
                               "exit": "stop_loss", "entry_i": entry_idx, "exit_i": i,
-                              "mfe": mfe, "mae": mae, "pullback": dd})
+                              "mfe": mfe, "mae": mae, "pullback": (dd_min, dd_max)})
                 in_trade = False
 
     return trades

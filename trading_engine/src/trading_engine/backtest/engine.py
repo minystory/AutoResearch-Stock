@@ -9,13 +9,21 @@ Event-driven 9-stage loop:
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
 
-from trading_engine.common import ExecutionStatus, Fill, Money, Side
-from trading_engine.execution.execution_models import OrderIntent
+from trading_engine.common import ExecutionStatus, Money, Side
+from trading_engine.execution.execution_models import ExecutionBar, OrderIntent
 from trading_engine.execution.execution_simulator import ExecutionSimulator
+from trading_engine.portfolio.portfolio_errors import (
+    ExcessiveSellError,
+    InsufficientCashError,
+    PositionNotFoundError,
+)
 from trading_engine.portfolio.portfolio_manager import PortfolioManager
 from trading_engine.portfolio.portfolio_snapshot import PortfolioSnapshot
 from trading_engine.risk.risk_manager import RiskManager
@@ -26,6 +34,8 @@ from trading_engine.risk.risk_models import (
     RiskCheckRequest,
     RiskConfig,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -89,8 +99,8 @@ class BacktestEngine:
     def run(
         self,
         timeline: list[datetime],
-        get_bar: callable,
-        get_signal: callable | None = None,
+        get_bar: Callable[[str, datetime], ExecutionBar],
+        get_signal: Callable[[str, datetime], Any] | None = None,
     ) -> BacktestResult:
         pending_orders: list[OrderIntent] = []
 
@@ -105,8 +115,8 @@ class BacktestEngine:
                             self._portfolio.apply_buy(fill)
                         else:
                             self._portfolio.apply_sell(fill)
-                    except Exception:
-                        pass  # 현금부족 등은 skip
+                    except (InsufficientCashError, PositionNotFoundError, ExcessiveSellError) as e:
+                        logger.warning("order skipped: %s %s (%s)", order.order_id, order.symbol, e)
             pending_orders.clear()
 
             # 2. MTM (§10 step 4)

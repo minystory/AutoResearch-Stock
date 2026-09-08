@@ -44,11 +44,11 @@ class EntrySignalDetector:
         close = f.get("close", 0)
         ma200 = f.get("ma200", 0)
         ma50 = f.get("ma50", 0)
-        return close > ma200 and ma50 > ma200
+        return bool(close > ma200 and ma50 > ma200)
 
     def _pullback_ok(self, f: dict) -> bool:
         pct = f.get("pullback_pct", 0)
-        return self._min_pullback <= pct <= self._max_pullback
+        return bool(self._min_pullback <= pct <= self._max_pullback)
 
     def _trigger_ok(self, f: dict) -> bool:
-        return f.get("trigger", False)
+        return bool(f.get("trigger", False))

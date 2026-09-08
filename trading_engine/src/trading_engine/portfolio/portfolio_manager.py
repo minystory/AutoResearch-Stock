@@ -20,7 +20,6 @@ from trading_engine.portfolio.portfolio_errors import (
     DuplicateFillError,
     ExcessiveSellError,
     InsufficientCashError,
-    InvalidPositionError,
     PositionNotFoundError,
 )
 from trading_engine.portfolio.portfolio_snapshot import PortfolioSnapshot
@@ -121,8 +120,11 @@ class PortfolioManager:
         self, prices: dict[str, Money] | None = None
     ) -> Money:
         return sum(
-            calculate_unrealized_pnl(self._update_position_price(p, prices))
-            for p in self._positions.values()
+            (
+                calculate_unrealized_pnl(self._update_position_price(p, prices))
+                for p in self._positions.values()
+            ),
+            Decimal("0"),
         )
 
     # ------------------------------------------------------------------

@@ -46,4 +46,4 @@ class ExitSignalDetector:
     def _trend_failure(self, f: dict) -> bool:
         close = f.get("close", 0)
         ma200 = f.get("ma200", 0)
-        return close < ma200 and ma200 > 0
+        return bool(close < ma200 and ma200 > 0)
