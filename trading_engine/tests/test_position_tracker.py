@@ -282,8 +282,8 @@ class TestPT014Holidays:
         assert "2026-09-08" not in cal("2026-09-07")
 
     def test_real_calendar_chuseok(self):
-        # 09-23(수) → 09-24~26 추석 연휴 + 09-28 대체공휴일 건너뜀
-        assert next_trading_day("2026-09-23") == "2026-09-29"
+        # 09-23(수) → 09-24·25 추석 휴장 건너뜀. 09-28은 정상 개장 (대체공휴일 아님)
+        assert next_trading_day("2026-09-23") == "2026-09-28"
         assert next_trading_day("2026-09-28") == "2026-09-29"
 
     def test_real_calendar_hangul_day(self):
@@ -296,6 +296,8 @@ class TestPT014Holidays:
     def test_exit_d20_with_real_calendar(self):
         # 08-25(화) 진입 → 20 거래일 = 09-22 (추석 이전, 휴장일 없음)
         assert compute_exit_date("2026-08-25", next_trading_day) == "2026-09-22"
+        # 09-15(화) 진입 → 20 거래일 = 10-19 (09-28 정상 개장 반영)
+        assert compute_exit_date("2026-09-15", next_trading_day) == "2026-10-19"
 
 
 # ── TEST-PT-015 PENDING 지연 fill ────────────────────────────

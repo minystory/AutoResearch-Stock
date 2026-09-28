@@ -24,8 +24,9 @@ TAX_RATE = 0.0018  # 0.18% (매도만)
 SLIPPAGE_RATE = 0.0005  # 0.05%
 HOLD_DAYS = 20  # S-003 Hold 20 Trading Days
 
-# holidays 라이브러리 누락분 보정 (2026 추석 대체공휴일 9/28 — 정부 공식 발표)
-KRX_HOLIDAYS_EXTRA = {"2026-09-28"}
+# holidays 라이브러리 누락분 수동 보정용. 2026-09-28은 대체공휴일로 오기재되어 제거됨
+# (당일 정상 개장 확인 — 09-28 로그 신규 종가로 입증). 향후 임시공휴일 발생 시 추가.
+KRX_HOLIDAYS_EXTRA: set[str] = set()
 _KOREAN_HOLIDAYS = py_holidays.KR(years=range(2026, 2030))
 
 NextTradingDayFn = Callable[[str], str]
