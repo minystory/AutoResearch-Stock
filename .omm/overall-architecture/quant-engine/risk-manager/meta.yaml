@@ -1,0 +1,9 @@
+created: 2026-10-13T10:06:59.577Z
+updated: 2026-10-13T10:06:59.579Z
+update_count: 1
+last_field: description
+kind: nested-class
+title: risk-manager
+children: []
+parentPath:
+  - quant-engine

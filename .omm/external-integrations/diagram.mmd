@@ -1,0 +1,13 @@
+graph LR
+    paper-ops["Paper Ops\ntrading_engine/scripts/"]
+    paper-ops -->|"??????"| krx-pykrx["KRX / pykrx\nexternal"]
+    broker-kis["Broker KIS\nsrc/broker/kis/"]
+    broker-kis -->|"REST ?????"| kis-api["KIS API\nexternal"]
+    paper-ops -->|"SSH?????"| nas-ssh["NAS SSH\nexternal"]
+    app["FastAPI App\nsrc/main.py"]
+    app -->|"?? ??"| telegram["Telegram\nexternal"]
+    app -->|"?? ??"| grafana["Grafana\nexternal"]
+    collector["Collector\nsrc/collector/fundamental.py"]
+    collector -->|"????"| dart["DART\nexternal"]
+    classDef external fill:#585b70,stroke:#585b70,color:#cdd6f4
+    class krx-pykrx,kis-api,nas-ssh,telegram,grafana,dart external

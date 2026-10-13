@@ -1,0 +1,6 @@
+graph LR
+    scheduler["Scheduler\nscheduler.py"]
+    scheduler -->|"15:45 ??? ?? ? --execute"| paper-trade["Paper Trade\npaper_trade.py"]
+    paper-trade -->|"PENDING ????????"| position-tracker["Position Tracker\nposition_tracker.py"]
+    position-tracker -->|"??? ??"| reports["Reports\nreports/*.json"]
+    paper-trade -->|"?? ??"| reports

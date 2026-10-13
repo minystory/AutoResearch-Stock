@@ -1,0 +1,9 @@
+graph LR
+    nas-json["NAS JSON\nreports/*.json"]
+    nas-json -->|"???? ??"| pg-journal["PG Journal\nsignal_daily + paper_trade + market_event"]
+    pg-market["PG Market\nprice_daily + fundamental + news"]
+    pg-market -.->|"?? ??"| pg-journal
+    alembic["Alembic\nversions/0001"]
+    alembic -->|"??? ??"| pg-journal
+    classDef store fill:#a6e3a1,stroke:#a6e3a1,color:#1e1e2e
+    class nas-json,pg-journal,pg-market store

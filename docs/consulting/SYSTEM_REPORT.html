@@ -1,0 +1,815 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoResearchStock — 시스템 진단 보고서</title>
+<style>
+:root{
+  --bg:#0A1C2E;
+  --panel:#102840;
+  --panel-2:#16334F;
+  --ink:#EAF1F7;
+  --ink-2:#A8C0D6;
+  --ink-3:#7E9BB5;
+  --rule:#2C4C69;
+  --rule-2:#1D3852;
+  --pos:#5CC79C;
+  --neg:#F0805F;
+  --chip:#EAF1F7;
+  --mono:ui-monospace,"SF Mono","Cascadia Mono","Roboto Mono",Consolas,"Malgun Gothic",monospace;
+  --sans:-apple-system,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo",sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{
+  background:var(--bg);
+  color:var(--ink);
+  font-family:var(--sans);
+  font-size:15px;line-height:1.72;
+  background-image:
+    linear-gradient(rgba(150,190,225,.055) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(150,190,225,.055) 1px,transparent 1px);
+  background-size:24px 24px,24px 24px;
+}
+.sheet{max-width:1280px;margin:0 auto;padding:40px 44px 0}
+
+/* ─── 시트 헤더 ─── */
+.sheet-head{display:grid;grid-template-columns:1fr auto;gap:28px;align-items:end;
+  border-bottom:2px solid var(--ink);padding-bottom:16px}
+.mark{font-family:var(--mono);font-size:12px;letter-spacing:.2em;color:var(--ink-2);
+  text-transform:uppercase}
+h1{font-size:40px;line-height:1.14;letter-spacing:-.02em;font-weight:650;margin:10px 0 8px}
+.sub{font-size:15.5px;line-height:1.7;color:var(--ink-2);max-width:62ch}
+.stamp{font-family:var(--mono);font-size:12.5px;color:var(--ink-2);text-align:right;
+  line-height:2;white-space:nowrap}
+.stamp b{color:var(--ink);font-weight:600}
+
+/* ─── 지표 띠 ─── */
+.metrics{display:grid;grid-template-columns:repeat(6,1fr);gap:0;
+  border-bottom:1px solid var(--rule)}
+.metric{padding:18px 16px 17px;border-right:1px solid var(--rule-2)}
+.metric:last-child{border-right:0}
+.metric .k{font-family:var(--mono);font-size:10.5px;letter-spacing:.13em;color:var(--ink-3);
+  text-transform:uppercase;display:block;margin-bottom:7px}
+.metric .v{font-family:var(--mono);font-size:27px;font-weight:600;letter-spacing:-.03em;
+  line-height:1.1;display:block}
+.metric .n{font-size:12.5px;color:var(--ink-3);margin-top:5px;display:block}
+.pos{color:var(--pos)}.neg{color:var(--neg)}.neu{color:var(--ink-2)}
+
+/* ─── 섹션 ─── */
+section{margin-top:38px;page-break-inside:avoid}
+.shead{display:flex;align-items:baseline;gap:14px;border-bottom:1px solid var(--ink);
+  padding-bottom:7px;margin-bottom:18px}
+.sno{font-family:var(--mono);font-size:12px;letter-spacing:.13em;color:var(--bg);
+  background:var(--ink);padding:3px 9px;flex:none}
+.stitle{font-size:18px;font-weight:650;letter-spacing:-.01em}
+.snote{margin-left:auto;font-family:var(--mono);font-size:11.5px;color:var(--ink-3);
+  text-align:right}
+
+/* ─── 그리드 ─── */
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:18px}
+.g21{display:grid;grid-template-columns:1.35fr 1fr;gap:24px}
+
+/* ─── 표 ─── */
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px 11px;border-bottom:1px solid var(--rule-2);vertical-align:top}
+th{font-family:var(--mono);font-size:11px;letter-spacing:.09em;color:var(--ink-2);
+  text-transform:uppercase;border-bottom:1px solid var(--rule);font-weight:600}
+td.n{font-family:var(--mono);text-align:right;white-space:nowrap}
+tbody tr:last-child td{border-bottom:1px solid var(--rule)}
+.tag{font-family:var(--mono);font-size:11px;padding:2px 7px;border:1px solid currentColor;
+  border-radius:2px;white-space:nowrap}
+
+/* ─── 다이어그램 ─── */
+.dia{background:var(--panel);border:1px solid var(--rule);padding:18px 15px 10px}
+.dia svg{display:block;width:100%;height:auto}
+.cap{font-family:var(--mono);font-size:11.5px;color:var(--ink-3);letter-spacing:.05em;
+  margin-top:10px;padding-top:8px;border-top:1px dashed var(--rule-2)}
+
+/* ─── 주석 블록 ─── */
+.callout{border-left:3px solid var(--ink-2);background:var(--panel);padding:14px 17px;
+  font-size:14.5px;line-height:1.7;margin-top:2px}
+.callout.warn{border-left-color:var(--neg)}
+.callout.ok{border-left-color:var(--pos)}
+.callout.info{border-left-color:var(--ink-2)}
+.callout .ch{font-family:var(--mono);font-size:11px;letter-spacing:.13em;text-transform:uppercase;
+  display:block;margin-bottom:7px;color:var(--ink-2)}
+.callout.warn .ch{color:var(--neg)}
+.callout.ok .ch{color:var(--pos)}
+
+.body p{margin-bottom:11px}
+.body p:last-child{margin-bottom:0}
+.lead{font-size:16px;line-height:1.72}
+strong{font-weight:650;color:#fff}
+code{font-family:var(--mono);font-size:13px;background:rgba(150,190,225,.12);padding:1px 6px;
+  border-radius:2px;color:var(--ink)}
+ul{list-style:none;margin:8px 0 0}
+li{position:relative;padding-left:19px;margin-bottom:7px;font-size:14.5px;line-height:1.65}
+li:before{content:"";position:absolute;left:0;top:11px;width:8px;height:1.5px;background:var(--ink-2)}
+li.warn:before{background:var(--neg)}
+li.ok:before{background:var(--pos)}
+
+/* ─── 타이틀 블록 ─── */
+.titleblock{margin-top:40px;border:1.5px solid var(--ink);background:var(--panel)}
+.tb-row{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid var(--rule)}
+.tb-row:last-child{border-bottom:0}
+.tb-cell{padding:10px 14px;border-right:1px solid var(--rule-2)}
+.tb-cell:last-child{border-right:0}
+.tb-k{font-family:var(--mono);font-size:10px;letter-spacing:.13em;color:var(--ink-3);
+  text-transform:uppercase;display:block;margin-bottom:3px}
+.tb-v{font-family:var(--mono);font-size:12.5px;color:var(--ink)}
+
+@media print{
+  body{background:#fff;color:#111}
+  .sheet{max-width:none;padding:0}
+  section{page-break-inside:avoid}
+}
+@media (max-width:900px){
+  .metrics{grid-template-columns:repeat(3,1fr)}
+  .g2,.g3,.g21{grid-template-columns:1fr}
+  .sheet{padding:22px 16px}
+  h1{font-size:29px}
+  body{font-size:14.5px}
+}
+</style>
+</head>
+<body>
+<div class="sheet">
+
+<div class="sheet-head">
+  <div>
+    <div class="mark">AutoResearchStock · 시스템 진단 보고서</div>
+    <h1>한국 시장 정량 트레이딩 시스템<br>현황 및 실전 전환 준비도</h1>
+    <div class="sub">전략 검증, 페이퍼 트레이딩 운영 실적, 제어 체계, 잔여 위험에 대한 기술적 검토. 모든 수치는 본 저장소 실행 기록에서 직접 추출함.</div>
+  </div>
+  <div class="stamp">
+    문서번호 <b>ARS-SR-001</b><br>
+    개정 <b>A</b><br>
+    발행 <b>2026-09-30</b><br>
+    상태 <b>검토용</b>
+  </div>
+</div>
+
+<div class="metrics">
+  <div class="metric">
+    <span class="k">가동 전략</span>
+    <span class="v">1</span>
+    <span class="n">S-003 v1.0 동결</span>
+  </div>
+  <div class="metric">
+    <span class="k">샘플 내</span>
+    <span class="v pos">+55.4%</span>
+    <span class="n">2020–24 백테스트</span>
+  </div>
+  <div class="metric">
+    <span class="k">샘플 외</span>
+    <span class="v neu">+4.7%</span>
+    <span class="n">2025 검증 구간</span>
+  </div>
+  <div class="metric">
+    <span class="k">실현 손익</span>
+    <span class="v neg">−50.0만</span>
+    <span class="n">청산 3건 · 원</span>
+  </div>
+  <div class="metric">
+    <span class="k">미실현</span>
+    <span class="v pos">+96.2만</span>
+    <span class="n">보유 1건 · 원</span>
+  </div>
+  <div class="metric">
+    <span class="k">품질 게이트</span>
+    <span class="v neu">394</span>
+    <span class="n">테스트 통과</span>
+  </div>
+</div>
+
+<!-- ═══ 01 ═══ -->
+<section>
+  <div class="shead">
+    <span class="sno">01</span>
+    <span class="stitle">프로젝트 임무</span>
+    <span class="snote">근거: AGENT_GUIDELINES.md §설계 원칙</span>
+  </div>
+  <div class="g21 body">
+    <div>
+      <p class="lead">한국 거래소를 대상으로 한 정량 트레이딩 시스템. 전략 가설의 검증부터 백테스트, 표본 외 구간 확인, 페이퍼 트레이딩 실증, 실전 전환 판단까지의 전 과정을 <strong>재현 가능하게 기록</strong>하는 것을 최우선으로 한다.</p>
+      <p>2026-09-29 선언된 최우선 목표 2항:</p>
+      <ul>
+        <li><strong>측정 가능하고 재현 가능한 시스템 설계</strong> — 모든 주장은 수치로 확인하고, 동일 입력은 동일 출력을 낸다.</li>
+        <li><strong>수익 실현을 추구하며 투자의 지속성을 유지하는 전략</strong> — 평가가 아닌 비용 차감 후 실현 손익을 기준으로 판단한다.</li>
+      </ul>
+    </div>
+    <div>
+      <table>
+        <tr><th>구분</th><th>내용</th></tr>
+        <tr><td>대상 시장</td><td>코스피 · 코스닥 (KRX)</td></tr>
+        <tr><td>거래량 소스</td><td>pykrx (공식 공개 데이터)</td></tr>
+        <tr><td>운영 환경</td><td>NAS (사설망) 컨테이너</td></tr>
+        <tr><td>실행 주기</td><td>평일 1일 1회, 장 마감 후</td></tr>
+        <tr><td>현재 단계</td><td>페이퍼 트레이딩 검증</td></tr>
+        <tr><td>다음 관문</td><td>실전 전환 여부 결정</td></tr>
+      </table>
+      <div class="callout info" style="margin-top:14px">
+        <span class="ch">단계 정의</span>
+        백테스트 → 표본 외 검증 → 페이퍼 실증 → 실전 전환. 각 단계 통과 없이는 다음으로 넘어가지 않으며, 전략 로직은 동결 상태를 유지한다.
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══ 02 ═══ -->
+<section>
+  <div class="shead">
+    <span class="sno">02</span>
+    <span class="stitle">아키텍처 — 두 개의 코드 트리와 동결 경계</span>
+    <span class="snote">코드 계측: 11,129행 (파이썬)</span>
+  </div>
+  <div class="g21">
+    <div class="dia">
+      <svg viewBox="0 0 560 300" role="img" aria-label="계층 구조 및 동결 경계 다이어그램">
+        <defs>
+          <marker id="ar" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="var(--ink)"/>
+          </marker>
+        </defs>
+
+        <text x="10" y="19" font-family="monospace" font-size="11" fill="var(--ink-3)" letter-spacing="1.4">관측 계층 — 변경 허용</text>
+        <rect x="8" y="24" width="544" height="52" fill="var(--panel-2)" stroke="var(--rule)"/>
+        <rect x="18" y="34" width="160" height="32" fill="var(--bg)" stroke="var(--ink-2)"/>
+        <text x="98" y="54" font-family="monospace" font-size="11.5" fill="var(--ink)" text-anchor="middle">paper_trade.py</text>
+        <rect x="188" y="34" width="160" height="32" fill="var(--bg)" stroke="var(--ink-2)"/>
+        <text x="268" y="54" font-family="monospace" font-size="11.5" fill="var(--ink)" text-anchor="middle">position_tracker.py</text>
+        <rect x="358" y="34" width="184" height="32" fill="var(--bg)" stroke="var(--ink-2)"/>
+        <text x="450" y="54" font-family="monospace" font-size="11.5" fill="var(--ink)" text-anchor="middle">scheduler.py (cron)</text>
+
+        <line x1="8" y1="100" x2="552" y2="100" stroke="var(--neg)" stroke-width="2" stroke-dasharray="9 4"/>
+        <rect x="14" y="89" width="142" height="22" fill="var(--neg)"/>
+        <text x="85" y="104" font-family="monospace" font-size="11" fill="var(--bg)" text-anchor="middle" letter-spacing="1.2">FROZEN — 무변경</text>
+        <rect x="164" y="89" width="300" height="14" fill="var(--panel)"/>
+        <text x="168" y="99" font-family="monospace" font-size="10" fill="var(--neg)">임계값 변경 시 전 실측 결과 무효화</text>
+
+        <text x="10" y="126" font-family="monospace" font-size="11" fill="var(--ink-3)" letter-spacing="1.4">전략 계층 — 동결</text>
+        <rect x="8" y="132" width="544" height="52" fill="var(--panel-2)" stroke="var(--rule)"/>
+        <rect x="18" y="142" width="166" height="32" fill="var(--bg)" stroke="var(--ink-3)"/>
+        <text x="101" y="162" font-family="monospace" font-size="11.5" fill="var(--ink-2)" text-anchor="middle">signal/ entry·exit</text>
+        <rect x="196" y="142" width="166" height="32" fill="var(--bg)" stroke="var(--ink-3)"/>
+        <text x="279" y="162" font-family="monospace" font-size="11.5" fill="var(--ink-2)" text-anchor="middle">strategy/ policy</text>
+        <rect x="374" y="142" width="168" height="32" fill="var(--bg)" stroke="var(--ink-3)"/>
+        <text x="458" y="162" font-family="monospace" font-size="11.5" fill="var(--ink-2)" text-anchor="middle">backtest/ engine</text>
+
+        <text x="10" y="208" font-family="monospace" font-size="11" fill="var(--ink-3)" letter-spacing="1.4">기록 계층 — 변경 허용</text>
+        <rect x="8" y="214" width="544" height="52" fill="var(--panel-2)" stroke="var(--rule)"/>
+        <rect x="18" y="224" width="166" height="32" fill="var(--bg)" stroke="var(--ink-2)"/>
+        <text x="101" y="244" font-family="monospace" font-size="11.5" fill="var(--ink)" text-anchor="middle">reports/*.json</text>
+        <rect x="196" y="224" width="166" height="32" fill="var(--bg)" stroke="var(--ink-2)"/>
+        <text x="279" y="244" font-family="monospace" font-size="11.5" fill="var(--ink)" text-anchor="middle">sync_journal.py</text>
+        <rect x="374" y="224" width="168" height="32" fill="var(--bg)" stroke="var(--ink-2)"/>
+        <text x="458" y="244" font-family="monospace" font-size="11.5" fill="var(--ink)" text-anchor="middle">journal DB (3 tables)</text>
+
+        <text x="10" y="290" font-family="monospace" font-size="10.5" fill="var(--ink-3)">경계 규칙: 신규 코드는 관측·기록 계층에만 추가. 전략 계층 변경은 별도 승인 절차.</text>
+      </svg>
+      <div class="cap">그림 2-1 — 계층 구조와 동결 경계. 주황 점선이 변경 통제 경계.</div>
+    </div>
+
+    <div class="body">
+      <table>
+        <tr><th>코드 트리</th><th class="n">행수</th><th>역할</th></tr>
+        <tr><td><code>src/</code></td><td class="n">5,012</td><td>서비스 계층 · 대외 인터페이스 · 제1세대 엔진</td></tr>
+        <tr><td><code>trading_engine/src/</code></td><td class="n">2,399</td><td>현행 전략 엔진 (동결 대상)</td></tr>
+        <tr><td><code>trading_engine/scripts/</code></td><td class="n">3,718</td><td>운영 스크립트 · 실험 기록</td></tr>
+        <tr><td><strong>합계</strong></td><td class="n"><strong>11,129</strong></td><td>—</td></tr>
+      </table>
+
+      <div class="callout warn" style="margin-top:16px">
+        <span class="ch">검토 사항</span>
+        <strong>이중 엔진 잔존.</strong> <code>src/</code>의 제1세대 백테스트 엔진(468행)과 현행 엔진이 병존하며 포트폴리오·리스크 로직이 양쪽에 중복 구현되어 있다. 현행 엔진이 완전히 대체하면 제1세대는 삭제 대상이나, 현 시점에서는 판단 보류 상태.
+      </div>
+
+      <ul style="margin-top:14px">
+        <li class="ok">경계 규칙 문서화 완료 — 신규 코드 배치 기준 확정</li>
+        <li>알림 문서에 제1세대 트리 관련 오래된 기술 스택 서술 잔존</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ═══ 03 ═══ -->
+<section>
+  <div class="shead">
+    <span class="sno">03</span>
+    <span class="stitle">전략 S-003 규격 (동결)</span>
+    <span class="snote">근거: paper_trade.py 실행 코드</span>
+  </div>
+  <div class="g2">
+    <div class="dia">
+      <svg viewBox="0 0 520 216" role="img" aria-label="진입 판정 논리 다이어그램">
+        <defs>
+          <marker id="d3" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="var(--ink)"/>
+          </marker>
+        </defs>
+
+        <rect x="14" y="16" width="230" height="46" fill="var(--panel-2)" stroke="var(--ink-2)"/>
+        <text x="129" y="37" font-family="monospace" font-size="11" fill="var(--ink-3)" text-anchor="middle" letter-spacing="1">조건 1</text>
+        <text x="129" y="54" font-family="monospace" font-size="12.5" fill="var(--ink)" text-anchor="middle">벤치마크 20일률 &gt; −5%</text>
+
+        <rect x="14" y="76" width="230" height="46" fill="var(--panel-2)" stroke="var(--ink-2)"/>
+        <text x="129" y="97" font-family="monospace" font-size="11" fill="var(--ink-3)" text-anchor="middle" letter-spacing="1">조건 2</text>
+        <text x="129" y="114" font-family="monospace" font-size="12.5" fill="var(--ink)" text-anchor="middle">종목 20일률 &gt; 0%</text>
+
+        <rect x="14" y="136" width="230" height="46" fill="var(--panel-2)" stroke="var(--ink-2)"/>
+        <text x="129" y="157" font-family="monospace" font-size="11" fill="var(--ink-3)" text-anchor="middle" letter-spacing="1">조건 3</text>
+        <text x="129" y="174" font-family="monospace" font-size="12.5" fill="var(--ink)" text-anchor="middle">종목 5일률 ≤ −5%</text>
+
+        <path d="M244,39 L282,39 L282,105" fill="none" stroke="var(--ink)" stroke-width="1.4" marker-end="url(#d3)"/>
+        <path d="M244,99 L282,99" fill="none" stroke="var(--ink)" stroke-width="1.4"/>
+        <path d="M244,159 L282,159 L282,113" fill="none" stroke="var(--ink)" stroke-width="1.4" marker-end="url(#d3)"/>
+
+        <rect x="300" y="82" width="120" height="44" fill="var(--ink)"/>
+        <text x="360" y="100" font-family="monospace" font-size="12.5" fill="var(--bg)" text-anchor="middle">진입</text>
+        <text x="360" y="116" font-family="monospace" font-size="10.5" fill="var(--ink-3)" text-anchor="middle">ENTRY</text>
+
+        <path d="M282,39 L282,26 L500,26" fill="none" stroke="var(--neg)" stroke-width="1.3"/>
+        <text x="288" y="20" font-family="monospace" font-size="10.5" fill="var(--neg)">조건 1 위반 → 하락 국면, 진입 보류</text>
+
+        <text x="14" y="206" font-family="monospace" font-size="10.5" fill="var(--ink-3)">세 조건이 모두 성립할 때에만 진입한다. 판정은 장 마감 종가 기준.</text>
+      </svg>
+      <div class="cap">그림 3-1 — 진입 판정 논리. 세 조건의 논리곱.</div>
+    </div>
+
+    <div class="body">
+      <table>
+        <tr><th>항목</th><th>규정</th></tr>
+        <tr><td>진입 조건</td><td>벤치마크 20일률 &gt; −5% <strong>그리고</strong> 종목 20일률 &gt; 0% <strong>그리고</strong> 종목 5일률 ≤ −5%</td></tr>
+        <tr><td>청산 조건</td><td>거래일 기준 20일 보유 도달 시. 손절 없음</td></tr>
+        <tr><td>수량</td><td>종목당 10주 고정</td></tr>
+        <tr><td>진입 가격</td><td>신호일 익일 개장가 + 슬리피지 0.05%</td></tr>
+        <tr><td>청산 가격</td><td>20거래일 종가 − 슬리피지 0.05%</td></tr>
+        <tr><td>수수료</td><td>0.015% (매수·매도)</td></tr>
+        <tr><td>세금</td><td>0.18% (매도)</td></tr>
+        <tr><td>시장 국면</td><td>벤치마크 20일률 −5% 이하 → 하락 국면</td></tr>
+        <tr><td>스캔 대상</td><td>5종목</td></tr>
+      </table>
+      <div class="callout ok" style="margin-top:14px">
+        <span class="ch">동결 상태</span>
+        본 규격은 검증 완료 상태이며 이후 변경 이력이 없습니다. 코드 차분 검증으로 확인됨.
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══ 04 ═══ -->
+<section>
+  <div class="shead">
+    <span class="sno">04</span>
+    <span class="stitle">검증 실적 — 성과 감쇠가 핵심 쟁점</span>
+    <span class="snote">단위: % (순수익률, 비용 차감)</span>
+  </div>
+  <div class="g21">
+    <div class="dia">
+      <svg viewBox="0 0 540 250" role="img" aria-label="샘플 내 외 성과 비교 막대 차트">
+        <g stroke="var(--rule-2)" stroke-width="1">
+          <line x1="86" y1="20" x2="86" y2="200"/>
+          <line x1="86" y1="200" x2="500" y2="200"/>
+          <line x1="86" y1="63" x2="500" y2="63" stroke-dasharray="2 4"/>
+          <line x1="86" y1="106" x2="500" y2="106" stroke-dasharray="2 4"/>
+          <line x1="86" y1="149" x2="500" y2="149" stroke-dasharray="2 4"/>
+        </g>
+        <g font-family="monospace" font-size="10.5" fill="var(--ink-3)" text-anchor="end">
+          <text x="80" y="204">0</text>
+          <text x="80" y="67">20</text>
+          <text x="80" y="110">40</text>
+          <text x="80" y="153">60</text>
+        </g>
+
+        <rect x="130" y="30" width="96" height="170" fill="var(--pos)"/>
+        <text x="178" y="21" font-family="monospace" font-size="16" font-weight="600" fill="var(--pos)" text-anchor="middle">+55.4%</text>
+        <text x="178" y="218" font-family="sans" font-size="13" fill="var(--ink)" text-anchor="middle">샘플 내</text>
+        <text x="178" y="234" font-family="monospace" font-size="10.5" fill="var(--ink-3)" text-anchor="middle">2020–2024</text>
+
+        <rect x="290" y="185.6" width="96" height="14.4" fill="var(--ink-2)"/>
+        <text x="338" y="177" font-family="monospace" font-size="16" font-weight="600" fill="var(--ink-2)" text-anchor="middle">+4.7%</text>
+        <text x="338" y="218" font-family="sans" font-size="13" fill="var(--ink)" text-anchor="middle">샘플 외</text>
+        <text x="338" y="234" font-family="monospace" font-size="10.5" fill="var(--ink-3)" text-anchor="middle">2025</text>
+
+        <path d="M232,36 L286,180" stroke="var(--neg)" stroke-width="1" stroke-dasharray="3 3" fill="none"/>
+        <rect x="392" y="84" width="112" height="34" fill="var(--panel)"/>
+        <text x="420" y="100" font-family="monospace" font-size="11.5" fill="var(--neg)" text-anchor="middle">잔존율 8.5%</text>
+        <text x="420" y="114" font-family="monospace" font-size="10.5" fill="var(--neg)" text-anchor="middle">−50.7%p</text>
+      </svg>
+      <div class="cap">그림 4-1 — 검증 구간별 순수익률. 저마다 단일 전략 동일 규격 적용.</div>
+    </div>
+
+    <div class="body">
+      <div class="callout warn">
+        <span class="ch">핵심 쟁점</span>
+        검증 구간 성과가 개발 구간의 <strong>8.5% 수준</strong>에 그친다. 이는 전략이 시장 예측 능력을 보유한다는 근거가 약하다는 의미이며, 실전 투입 시 기대 수익을 개발 구간 수치로 산정해서는 안 된다는 점을 시사한다.
+      </div>
+      <table style="margin-top:16px">
+        <tr><th>구간</th><th class="n">수익률</th><th class="n">거래</th><th>판정</th></tr>
+        <tr><td>샘플 내 2020–24</td><td class="n pos">+55.4%</td><td class="n">111</td><td>통과</td></tr>
+        <tr><td>샘플 외 2025</td><td class="n neu">+4.7%</td><td class="n">22</td><td>통과 (미약)</td></tr>
+        <tr><td>페이퍼 청산분</td><td class="n neg">−50.0만</td><td class="n">3</td><td>관측 중</td></tr>
+      </table>
+      <ul style="margin-top:14px">
+        <li>샘플 외 표본 22건은 통계적 유의성 확보에 미달</li>
+        <li>페이퍼 표본 3건은 판정 근거로 사용할 수 없음 — 관찰 목적</li>
+        <li>결론: 실전 전환 판단의 근거는 백테스트가 아니라 <strong>페이퍼 누적</strong>으로 축적해야 함</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ═══ 05 ═══ -->
+<section>
+  <div class="shead">
+    <span class="sno">05</span>
+    <span class="stitle">운영 파이프라인</span>
+    <span class="snote">평일 장 마감 후 1일 1회 자동 실행</span>
+  </div>
+  <div class="dia">
+    <svg viewBox="0 0 1000 205" role="img" aria-label="운영 처리 흐름도">
+      <defs>
+        <marker id="f1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+          <path d="M0,0 L8,4 L0,8 z" fill="var(--ink)"/>
+        </marker>
+        <marker id="f2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+          <path d="M0,0 L7,3.5 L0,7 z" fill="var(--ink-2)"/>
+        </marker>
+      </defs>
+
+      <g>
+        <rect x="30" y="34" width="160" height="62" fill="var(--panel-2)" stroke="var(--ink)"/>
+        <text x="110" y="55" font-family="monospace" font-size="11" fill="var(--ink-3)" text-anchor="middle" letter-spacing="1">STAGE 1</text>
+        <text x="110" y="74" font-family="monospace" font-size="12.5" fill="var(--ink)" text-anchor="middle">스케줄러</text>
+        <text x="110" y="90" font-family="monospace" font-size="10.5" fill="var(--ink-2)" text-anchor="middle">시각 게이트</text>
+
+        <rect x="222" y="34" width="160" height="62" fill="var(--panel-2)" stroke="var(--ink)"/>
+        <text x="302" y="55" font-family="monospace" font-size="11" fill="var(--ink-3)" text-anchor="middle" letter-spacing="1">STAGE 2</text>
+        <text x="302" y="74" font-family="monospace" font-size="12.5" fill="var(--ink)" text-anchor="middle">수집</text>
+        <text x="302" y="90" font-family="monospace" font-size="10.5" fill="var(--ink-2)" text-anchor="middle">일봉 120일</text>
+
+        <rect x="414" y="34" width="160" height="62" fill="var(--panel-2)" stroke="var(--ink)"/>
+        <text x="494" y="55" font-family="monospace" font-size="11" fill="var(--ink-3)" text-anchor="middle" letter-spacing="1">STAGE 3</text>
+        <text x="494" y="74" font-family="monospace" font-size="12.5" fill="var(--ink)" text-anchor="middle">신호 판정</text>
+        <text x="494" y="90" font-family="monospace" font-size="10.5" fill="var(--ink-2)" text-anchor="middle">S-003 동결</text>
+
+        <rect x="606" y="34" width="160" height="62" fill="var(--panel-2)" stroke="var(--ink)"/>
+        <text x="686" y="55" font-family="monospace" font-size="11" fill="var(--ink-3)" text-anchor="middle" letter-spacing="1">STAGE 4</text>
+        <text x="686" y="74" font-family="monospace" font-size="12.5" fill="var(--ink)" text-anchor="middle">포지션 추적</text>
+        <text x="686" y="90" font-family="monospace" font-size="10.5" fill="var(--ink-2)" text-anchor="middle">수명주기</text>
+
+        <rect x="798" y="34" width="170" height="62" fill="var(--panel-2)" stroke="var(--ink)"/>
+        <text x="883" y="55" font-family="monospace" font-size="11" fill="var(--ink-3)" text-anchor="middle" letter-spacing="1">STAGE 5</text>
+        <text x="883" y="74" font-family="monospace" font-size="12.5" fill="var(--ink)" text-anchor="middle">기록</text>
+        <text x="883" y="90" font-family="monospace" font-size="10.5" fill="var(--ink-2)" text-anchor="middle">원자적 쓰기 + DB</text>
+      </g>
+
+      <g stroke="var(--ink)" stroke-width="1.4" marker-end="url(#f1)" fill="none">
+        <line x1="192" y1="65" x2="218" y2="65"/>
+        <line x1="384" y1="65" x2="410" y2="65"/>
+        <line x1="576" y1="65" x2="602" y2="65"/>
+        <line x1="768" y1="65" x2="794" y2="65"/>
+      </g>
+
+      <g font-family="monospace" font-size="10.5" fill="var(--ink-2)" text-anchor="middle">
+        <text x="205" y="26">실행</text>
+        <text x="397" y="26">수집</text>
+        <text x="589" y="26">판정</text>
+        <text x="781" y="26">적용</text>
+      </g>
+
+      <path d="M883,98 L883,142 L302,142 L302,98" fill="none" stroke="var(--ink-2)"
+            stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#f2)"/>
+      <rect x="452" y="132" width="286" height="20" fill="var(--panel)"/>
+      <text x="595" y="146" font-family="monospace" font-size="10.5" fill="var(--ink-2)" text-anchor="middle">
+        익일 개장가 체결 · 청산일 재계산 · 미실현 재평가
+      </text>
+
+      <text x="30" y="122" font-family="monospace" font-size="10.5" fill="var(--ink-3)">시각 게이트 : 장 마감 확정 후 개장가 확보 대기</text>
+      <text x="30" y="176" font-family="monospace" font-size="10.5" fill="var(--ink-3)">멱등성 : 일일 실행을 반복해도 결과 동일 (중복 키로 차단)</text>
+      <text x="30" y="194" font-family="monospace" font-size="10.5" fill="var(--ink-3)">내구성 : 임시 파일 교체 방식으로 부분 기록 방지 · 재기동 시 불일치 복구</text>
+    </svg>
+    <div class="cap">그림 5-1 — 일일 실행 흐름. 점선은 익일 재계산 경로.</div>
+  </div>
+</section>
+
+<!-- ═══ 06 ═══ -->
+<section>
+  <div class="shead">
+    <span class="sno">06</span>
+    <span class="stitle">포지션 수명주기 및 청산 실적</span>
+    <span class="snote">실측 기록 기준</span>
+  </div>
+  <div class="g2">
+    <div class="dia">
+      <svg viewBox="0 0 500 250" role="img" aria-label="포지션 상태 전이도">
+        <defs>
+          <marker id="s1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="var(--ink)"/>
+          </marker>
+          <marker id="s2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="var(--pos)"/>
+          </marker>
+          <marker id="s3" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="var(--neg)"/>
+          </marker>
+        </defs>
+
+        <rect x="20" y="26" width="150" height="54" fill="var(--panel-2)" stroke="var(--ink)"/>
+        <text x="95" y="49" font-family="sans" font-size="14.5" fill="var(--ink)" text-anchor="middle">대기</text>
+        <text x="95" y="67" font-family="monospace" font-size="11" fill="var(--ink-2)" text-anchor="middle">PENDING</text>
+
+        <rect x="250" y="26" width="150" height="54" fill="var(--ink)"/>
+        <text x="325" y="49" font-family="sans" font-size="14.5" font-weight="600" fill="var(--bg)" text-anchor="middle">보유</text>
+        <text x="325" y="67" font-family="monospace" font-size="11" fill="var(--ink-3)" text-anchor="middle">OPEN</text>
+
+        <rect x="20" y="176" width="150" height="54" fill="var(--panel-2)" stroke="var(--neg)"/>
+        <text x="95" y="199" font-family="sans" font-size="14.5" fill="var(--neg)" text-anchor="middle">만료</text>
+        <text x="95" y="217" font-family="monospace" font-size="11" fill="var(--neg)" text-anchor="middle">EXPIRED</text>
+
+        <rect x="250" y="176" width="180" height="54" fill="var(--panel-2)" stroke="var(--pos)"/>
+        <text x="340" y="199" font-family="sans" font-size="14.5" fill="var(--pos)" text-anchor="middle">청산 완료</text>
+        <text x="340" y="217" font-family="monospace" font-size="11" fill="var(--pos)" text-anchor="middle">CLOSED</text>
+
+        <line x1="172" y1="53" x2="246" y2="53" stroke="var(--ink)" stroke-width="1.4" marker-end="url(#s1)"/>
+        <text x="209" y="44" font-family="monospace" font-size="10.5" fill="var(--ink-2)" text-anchor="middle">익일 개장가</text>
+
+        <path d="M325,82 L325,172" fill="none" stroke="var(--pos)" stroke-width="1.4" marker-end="url(#s2)"/>
+        <rect x="330" y="116" width="120" height="17" fill="var(--panel)"/>
+        <text x="338" y="129" font-family="monospace" font-size="10.5" fill="var(--pos)">20거래일 도달</text>
+
+        <path d="M95,82 L95,172" fill="none" stroke="var(--neg)" stroke-width="1.4" marker-end="url(#s3)"/>
+        <rect x="18" y="118" width="235" height="17" fill="var(--panel)"/>
+        <text x="26" y="131" font-family="monospace" font-size="10.5" fill="var(--neg)">개장가 누락 · 거래정지 · 2거래일 경과</text>
+
+        <text x="20" y="245" font-family="monospace" font-size="10.5" fill="var(--ink-3)">재진입 차단 : 대기 또는 보유 상태에서는 동일 종목 신규 진입을 거부한다.</text>
+      </svg>
+      <div class="cap">그림 6-1 — 상태 전이. 주황 경로는 데이터 결측에 의한 안전 처리.</div>
+    </div>
+
+    <div>
+      <div class="dia">
+        <svg viewBox="0 0 480 180" role="img" aria-label="페이퍼 손익 명세 막대">
+          <line x1="240" y1="16" x2="240" y2="148" stroke="var(--ink)" stroke-width="1.3"/>
+          <text x="240" y="166" font-family="monospace" font-size="10.5" fill="var(--ink-3)" text-anchor="middle">0</text>
+
+          <text x="10" y="42" font-family="sans" font-size="12.5" fill="var(--ink)">실현 (청산 3건)</text>
+          <rect x="167" y="31" width="73" height="19" fill="var(--neg)"/>
+          <text x="250" y="46" font-family="monospace" font-size="13.5" fill="var(--neg)">−499,723</text>
+
+          <text x="10" y="90" font-family="sans" font-size="12.5" fill="var(--ink)">미실현 (보유 1건)</text>
+          <rect x="240" y="79" width="141" height="19" fill="var(--pos)"/>
+          <text x="390" y="94" font-family="monospace" font-size="13.5" fill="var(--pos)" text-anchor="end">+961,550</text>
+
+          <line x1="10" y1="112" x2="470" y2="112" stroke="var(--rule)" stroke-dasharray="3 3"/>
+          <text x="10" y="134" font-family="sans" font-size="12.5" fill="var(--ink)">합산</text>
+          <text x="240" y="136" font-family="monospace" font-size="15" font-weight="600" fill="var(--ink)" text-anchor="middle">+461,827</text>
+          <text x="240" y="153" font-family="monospace" font-size="10.5" fill="var(--ink-3)" text-anchor="middle">단위: 원</text>
+        </svg>
+        <div class="cap">그림 6-2 — 페이퍼 누적 손익. 실현 + 미실현.</div>
+      </div>
+
+      <table style="margin-top:16px">
+        <tr><th>종목</th><th>진입</th><th>청산</th><th class="n">순손익</th></tr>
+        <tr><td>005930</td><td class="n">08-25</td><td class="n">09-22</td><td class="n pos">+266,610</td></tr>
+        <tr><td>005380</td><td class="n">08-25</td><td class="n">09-22</td><td class="n neg">−626,572</td></tr>
+        <tr><td>000270</td><td class="n">08-25</td><td class="n">09-22</td><td class="n neg">−139,761</td></tr>
+        <tr><td>000660</td><td class="n">09-15</td><td class="n">10-19</td><td class="n neu">보유</td></tr>
+      </table>
+      <div class="callout info" style="margin-top:14px">
+        <span class="ch">해석</span>
+        청산 3건 중 2건 손실이며, 손실액은 단일 종목(005380)에 집중되어 있다. <strong>종목당 10주 고정</strong> 규칙이 저가·고가 종목 간 금액 편차를 만드는 구조적 원인이 된다.
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══ 07 ═══ -->
+<section>
+  <div class="shead">
+    <span class="sno">07</span>
+    <span class="stitle">품질 및 제어 체계</span>
+    <span class="snote">2026-09-30 측정</span>
+  </div>
+  <div class="g2">
+    <div class="body">
+      <table>
+        <tr><th>게이트</th><th class="n">결과</th><th>상태</th></tr>
+        <tr><td>전체 테스트</td><td class="n">251 통과</td><td><span class="tag pos">통과</span></td></tr>
+        <tr><td>엔진 테스트</td><td class="n">143 통과</td><td><span class="tag pos">통과</span></td></tr>
+        <tr><td>정적 분석 (미기워)</td><td class="n">19건</td><td><span class="tag neu">잔류</span></td></tr>
+        <tr><td>코드 검사 (신규분)</td><td class="n">0건</td><td><span class="tag pos">통과</span></td></tr>
+        <tr><td>전략 코드 변경</td><td class="n">0줄</td><td><span class="tag pos">확인</span></td></tr>
+        <tr><td>커밋 이력</td><td class="n">38건</td><td><span class="tag pos">정합</span></td></tr>
+      </table>
+      <ul style="margin-top:14px">
+        <li class="ok">테스트 삭제·우회 없음 — 실패 시 수정 원칙 준수</li>
+        <li class="ok">버그 수정과 구조 개선을 분리 커밋으로 유지</li>
+        <li class="warn">정적 분석 19건 잔류 — 자료형 일반 인자 미명시가 대부분</li>
+      </ul>
+    </div>
+    <div class="body">
+      <table>
+        <tr><th>통제 항목</th><th>내용</th></tr>
+        <tr><td>전략 동결</td><td>검증 완료 전략의 임계값 임의 변경 금지, 차분 검증으로 확인</td></tr>
+        <tr><td>실험 보존</td><td>실패한 실험 기록도 폐기하지 않고 보존</td></tr>
+        <tr><td>기준선 보호</td><td>최초 기준 결과 덮어쓰기 금지</td></tr>
+        <tr><td>문서 의무</td><td>변경 파일 · 미변경 항목 · 가설 · 검증 구간을 함께 기록</td></tr>
+        <tr><td>비밀 관리</td><td>인증키·계좌 정보 코드·기록·보고 전면 배제</td></tr>
+        <tr><td>외부 공개</td><td>대외 보고에 서버 식별정보 포함 금지</td></tr>
+        <tr><td>독립 검토</td><td>구현 완료 시 별도 검토 에이전트로 재검토 후 완료 인정</td></tr>
+      </table>
+      <div class="callout ok" style="margin-top:14px">
+        <span class="ch">평가</span>
+        문서 규칙과 코드 규칙이 일치하며, 전략 변경에 대한 통제 장치가 실제로 작동함이 확인되었다.
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══ 08 ═══ -->
+<section>
+  <div class="shead">
+    <span class="sno">08</span>
+    <span class="stitle">발견된 결함 및 처리</span>
+    <span class="snote">운영 중 탐지 · 자체 정정</span>
+  </div>
+  <div class="g21">
+    <div class="body">
+      <table>
+        <tr><th>항목</th><th>내용</th></tr>
+        <tr><td>결함</td><td>휴장일 보정 목록에 실제 거래일인 2026-09-28이 대체공휴일로 오기재되어 있었음</td></tr>
+        <tr><td>영향</td><td>보유 포지션의 청산 예정일이 실제보다 1일 늦게 산출됨</td></tr>
+        <tr><td>탐지</td><td>실제 시장 종가 데이터 대조 — 휴장일에는 신규 종가가 존재하지 않는데 당일 로그에 존재</td></tr>
+        <tr><td>처리</td><td>보정 목록에서 해당 일자 제거, 회귀 검증 추가, 배포</td></tr>
+        <tr><td>결과</td><td>청산 예정일 정상 정정. 이미 청산된 3건은 영향 없음 확인</td></tr>
+      </table>
+      <div class="callout ok" style="margin-top:14px">
+        <span class="ch">긍정적 요소</span>
+        보정 목록을 매 실행마다 재계산하도록 설계되어 있어, 오기재 수정 후 다음 실행에서 자동 정정되었다. 사람이 직접 값을 고칠 필요가 없었다.
+      </div>
+    </div>
+    <div class="dia">
+      <svg viewBox="0 0 380 210" role="img" aria-label="거래일 계산 비교">
+        <text x="10" y="18" font-family="monospace" font-size="11" fill="var(--ink-3)" letter-spacing="1">보유일 계산 — 수정 전 / 후</text>
+
+        <rect x="10" y="30" width="360" height="60" fill="var(--panel-2)" stroke="var(--neg)"/>
+        <text x="22" y="50" font-family="sans" font-size="12" fill="var(--neg)">수정 전 — 09-28을 휴장으로 간주</text>
+        <text x="22" y="70" font-family="monospace" font-size="13.5" fill="var(--neg)">D20 산출 = 10-20</text>
+        <text x="22" y="85" font-family="monospace" font-size="10.5" fill="var(--neg)">오류 1일</text>
+
+        <rect x="10" y="104" width="360" height="60" fill="var(--panel-2)" stroke="var(--pos)"/>
+        <text x="22" y="124" font-family="sans" font-size="12" fill="var(--pos)">수정 후 — 09-28 정상 거래일</text>
+        <text x="22" y="144" font-family="monospace" font-size="13.5" fill="var(--pos)">D20 산출 = 10-19</text>
+        <text x="22" y="159" font-family="monospace" font-size="10.5" fill="var(--pos)">정정</text>
+
+        <text x="10" y="190" font-family="monospace" font-size="10.5" fill="var(--ink-3)">탐지 방법: 휴장일엔 신규 종가가 없음.</text>
+        <text x="10" y="204" font-family="monospace" font-size="10.5" fill="var(--ink-3)">당일 로그에 신규 종가가 존재 → 거래일로 판정.</text>
+      </svg>
+      <div class="cap">그림 8-1 — 결함 정정 전후 비교.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══ 09 ═══ -->
+<section>
+  <div class="shead">
+    <span class="sno">09</span>
+    <span class="stitle">잔여 위험</span>
+    <span class="snote">심각도순</span>
+  </div>
+  <table>
+    <tr><th>심각도</th><th>위험</th><th>내용</th><th>완화</th></tr>
+    <tr>
+      <td><span class="tag neg">높음</span></td>
+      <td>검증 구간 성과 감쇠</td>
+      <td>샘플 내 대비 샘플 외 성과가 8.5% 수준</td>
+      <td>페이퍼 표본 누적 후 재판정</td>
+    </tr>
+    <tr>
+      <td><span class="tag neg">높음</span></td>
+      <td>수량 고정 규칙</td>
+      <td>종목당 10주 고정이 저가·고가 종목 간 7배 이상 금액 편차 발생</td>
+      <td>현행 유지 (변경 시 동결 해제 필요)</td>
+    </tr>
+    <tr>
+      <td><span class="tag neu">중간</span></td>
+      <td>실전 체결 가정</td>
+      <td>페이퍼 체결은 슬리피지 고정 가정. 실제 주문과 다를 수 있음</td>
+      <td>실전 전환 시 소액 선행 검증</td>
+    </tr>
+    <tr>
+      <td><span class="tag neu">중간</span></td>
+      <td>동시 실행 경합</td>
+      <td>실행 주기 5분 간격 대비 처리 시간이 짧으나, 겹칠 경우 한쪽 갱신 유실 가능</td>
+      <td>발생 기록 없음. 파일 잠금 미구축</td>
+    </tr>
+    <tr>
+      <td><span class="tag neu">중간</span></td>
+      <td>휴장일 추적 공백</td>
+      <td>휴장일 실행이 조용히 종료되어 이력이 남지 않음</td>
+      <td>무해하나 장애 분석 시 공백</td>
+    </tr>
+    <tr>
+      <td><span class="tag neu">낮음</span></td>
+      <td>잠정 신호 유입</td>
+      <td>장 마감 전 실행에서 판정이 뒤집힐 수 있음</td>
+      <td>발생 이력 없음</td>
+    </tr>
+    <tr>
+      <td><span class="tag neu">낮음</span></td>
+      <td>이중 엔진 중복</td>
+      <td>구축된 두 코드 트리의 포트폴리오·리스크 로직 중복</td>
+      <td>경계 문서로 통제</td>
+    </tr>
+    <tr>
+      <td><span class="tag neu">낮음</span></td>
+      <td>지수 재수송 미고려</td>
+      <td>지수·액면분할·배당이 비용 모델에 미반영</td>
+      <td>20일 보유 · 대형주 편입으로 영향 제한</td>
+    </tr>
+  </table>
+</section>
+
+<!-- ═══ 10 ═══ -->
+<section>
+  <div class="shead">
+    <span class="sno">10</span>
+    <span class="stitle">일정 및 판정 관문</span>
+    <span class="snote">종료일 없음 — 판단 시점으로 운영</span>
+  </div>
+  <div class="dia">
+    <svg viewBox="0 0 1000 180" role="img" aria-label="운영 일정 타임라인">
+      <line x1="50" y1="90" x2="944" y2="90" stroke="var(--ink)" stroke-width="1.5"/>
+      <path d="M950,90 L930,82 L930,98 z" fill="var(--ink)"/>
+
+      <circle cx="120" cy="90" r="6" fill="var(--pos)"/>
+      <text x="120" y="68" font-family="sans" font-size="13" fill="var(--ink)" text-anchor="middle">08-25</text>
+      <text x="120" y="114" font-family="sans" font-size="12.5" fill="var(--ink)" text-anchor="middle">첫 진입</text>
+      <text x="120" y="130" font-family="monospace" font-size="10.5" fill="var(--ink-3)" text-anchor="middle">3건</text>
+
+      <circle cx="330" cy="90" r="6" fill="var(--pos)"/>
+      <text x="330" y="68" font-family="sans" font-size="13" fill="var(--ink)" text-anchor="middle">09-22</text>
+      <text x="330" y="114" font-family="sans" font-size="12.5" fill="var(--ink)" text-anchor="middle">1차 청산</text>
+      <text x="330" y="130" font-family="monospace" font-size="10.5" fill="var(--ink-3)" text-anchor="middle">−499,723</text>
+
+      <circle cx="470" cy="90" r="6" fill="var(--pos)"/>
+      <text x="470" y="68" font-family="sans" font-size="13" fill="var(--ink)" text-anchor="middle">09-28</text>
+      <text x="470" y="114" font-family="sans" font-size="12.5" fill="var(--ink)" text-anchor="middle">일정 결함 정정</text>
+      <text x="470" y="130" font-family="monospace" font-size="10.5" fill="var(--ink-3)" text-anchor="middle">자동 반영</text>
+
+      <circle cx="680" cy="90" r="6" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.6"/>
+      <text x="680" y="68" font-family="sans" font-size="13" fill="var(--ink)" text-anchor="middle">10-19</text>
+      <text x="680" y="114" font-family="sans" font-size="12.5" fill="var(--ink)" text-anchor="middle">2차 청산</text>
+      <text x="680" y="130" font-family="monospace" font-size="10.5" fill="var(--ink-3)" text-anchor="middle">1건</text>
+
+      <circle cx="880" cy="90" r="7" fill="var(--neg)"/>
+      <text x="880" y="68" font-family="sans" font-size="13" font-weight="600" fill="var(--neg)" text-anchor="middle">10-20 이후</text>
+      <text x="880" y="114" font-family="sans" font-size="12.5" font-weight="600" fill="var(--neg)" text-anchor="middle">전환 판정</text>
+      <text x="880" y="130" font-family="monospace" font-size="10.5" fill="var(--neg)" text-anchor="middle">대비 검토</text>
+
+      <text x="50" y="160" font-family="monospace" font-size="10.5" fill="var(--ink-3)">검토 계획상 검증 구간은 60거래일이며, 현재는 표본 축적 단계에 해당한다.</text>
+    </svg>
+    <div class="cap">그림 10-1 — 운영 경과. 채색된 지점은 완료, 빈 점은 예정, 주황 점은 관문.</div>
+  </div>
+
+  <div class="g3" style="margin-top:18px">
+    <div class="callout info">
+      <span class="ch">전환 판정 요건</span>
+      2차 청산까지 누적된 실측 표본을 대상으로 백테스트 대비 괴리 분석을 수행하고, 괴리의 원인이 입·청산 가격 차이인지 규칙 민감도인지 규명되어야 한다.
+    </div>
+    <div class="callout ok">
+      <span class="ch">준비된 요소</span>
+      포지션 수명주기 · 비용 분리 · 거래일 계산 · 원자적 기록 · 장기 저널 구조가 검증되어 실전 전환의 기술적 기반은 갖춰져 있다.
+    </div>
+    <div class="callout warn">
+      <span class="ch">결정 요인</span>
+      기술적 준비도와 달리 전략 성과가 약하다. 전자의 완비가 후자를 대체하지 못하므로, 실전 투입 시 손실 한도 설정이 선행되어야 한다.
+    </div>
+  </div>
+</section>
+
+<div class="titleblock">
+  <div class="tb-row">
+    <div class="tb-cell"><span class="tb-k">문서번호</span><span class="tb-v">ARS-SR-001</span></div>
+    <div class="tb-cell"><span class="tb-k">개정</span><span class="tb-v">A</span></div>
+    <div class="tb-cell"><span class="tb-k">발행일</span><span class="tb-v">2026-09-30</span></div>
+    <div class="tb-cell"><span class="tb-k">상태</span><span class="tb-v">검토용</span></div>
+  </div>
+  <div class="tb-row">
+    <div class="tb-cell"><span class="tb-k">대상 시스템</span><span class="tb-v">AutoResearchStock v2</span></div>
+    <div class="tb-cell"><span class="tb-k">전략</span><span class="tb-v">S-003 v1.0 (동결)</span></div>
+    <div class="tb-cell"><span class="tb-k">데이터 기준</span><span class="tb-v">2026-09-30 장 마감</span></div>
+    <div class="tb-cell"><span class="tb-k">회로</span><span class="tb-v">38</span></div>
+  </div>
+  <div class="tb-row">
+    <div class="tb-cell" style="grid-column:span 4"><span class="tb-k">자료 출처</span><span class="tb-v">본 저장소 실행 기록, 검증 로그, 저널 데이터베이스 — 본문의 모든 수치는 해당 기록에서 직접 추출함</span></div>
+  </div>
+</div>
+
+</div>
+</body>
+</html>

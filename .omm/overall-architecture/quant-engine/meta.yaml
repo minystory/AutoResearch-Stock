@@ -1,0 +1,15 @@
+created: 2026-10-13T10:06:17.362Z
+updated: 2026-10-13T10:06:31.657Z
+update_count: 2
+last_field: diagram
+kind: nested-class
+title: quant-engine
+children:
+  - backtest-eng
+  - data-feat
+  - execution-sim
+  - portfolio-mgr
+  - risk-manager
+  - signal-eng
+  - strategy-eng
+parentPath: []

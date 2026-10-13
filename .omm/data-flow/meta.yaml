@@ -1,0 +1,14 @@
+created: 2026-10-13T10:08:00.911Z
+updated: 2026-10-13T10:08:00.911Z
+update_count: 1
+last_field: context
+git_commit: 0912fe5
+git_branch: main
+children:
+  - feature-signal
+  - ingest
+  - journal-db
+  - news-flow
+  - paper-reports
+  - price-store
+  - sentiment

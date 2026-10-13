@@ -1,0 +1,15 @@
+created: 2026-10-13T10:08:34.031Z
+updated: 2026-10-13T10:08:34.115Z
+update_count: 1
+last_field: todo
+kind: perspective
+title: external-integrations
+children:
+  - dart
+  - grafana
+  - kis-api
+  - krx-pykrx
+  - nas-ssh
+  - telegram
+git_commit: 0912fe5
+git_branch: main

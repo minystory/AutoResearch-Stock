@@ -1,0 +1,5 @@
+graph LR
+    sync-script["Sync Script\nscripts/sync_journal.py"]
+    sync-script -->|"?? ??"| journal-models["Journal Models\nsrc/database/models.py"]
+    migrations["Migrations\nalembic/versions/0001"]
+    migrations -->|"??? ??"| journal-models

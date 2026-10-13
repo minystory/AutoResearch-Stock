@@ -1,0 +1,11 @@
+created: 2026-10-13T10:07:45.886Z
+updated: 2026-10-13T10:07:45.941Z
+update_count: 1
+last_field: concern
+kind: perspective
+title: state-transitions
+children:
+  - closed
+  - expired
+git_commit: 0912fe5
+git_branch: main

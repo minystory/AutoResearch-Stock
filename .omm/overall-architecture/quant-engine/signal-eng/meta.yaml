@@ -1,0 +1,9 @@
+created: 2026-10-13T10:06:46.243Z
+updated: 2026-10-13T10:06:46.249Z
+update_count: 1
+last_field: description
+kind: nested-class
+title: signal-eng
+children: []
+parentPath:
+  - quant-engine

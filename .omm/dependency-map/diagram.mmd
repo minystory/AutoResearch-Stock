@@ -1,0 +1,8 @@
+graph LR
+    svc-core["Core\ncore/settings.py"]
+    svc-core -->|"?? ??"| svc-modules["Service Modules\nbroker + collector + executor + database + research"]
+    eng-chain["Engine Chain\nsignal - strategy - backtest - portfolio/execution/risk"]
+    ops-scripts["Ops Scripts\npaper_trade + scheduler"]
+    ops-scripts -.->|"??? ?? (?? ???)"| eng-chain
+    svc-journal["Sync Journal\nscripts/sync_journal.py"]
+    svc-journal -->|"?? ???"| svc-modules

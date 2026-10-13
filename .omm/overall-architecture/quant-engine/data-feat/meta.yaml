@@ -1,0 +1,9 @@
+created: 2026-10-13T10:06:59.078Z
+updated: 2026-10-13T10:06:59.080Z
+update_count: 1
+last_field: description
+kind: nested-class
+title: data-feat
+children: []
+parentPath:
+  - quant-engine

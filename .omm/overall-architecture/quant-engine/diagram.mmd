@@ -1,0 +1,9 @@
+graph LR
+    signal-eng["Signal Engine\nsignal/entry_signal.py + exit_signal.py"]
+    signal-eng -->|"??/?? ??"| strategy-eng["Strategy Engine\nstrategy/engine.py"]
+    strategy-eng -->|"?? ??"| backtest-eng["Backtest Engine\nbacktest/engine.py"]
+    backtest-eng -->|"Fill ??"| portfolio-mgr["Portfolio Manager\nportfolio/portfolio_manager.py"]
+    backtest-eng -->|"?? ?????"| execution-sim["Execution Simulator\nexecution/execution_simulator.py"]
+    backtest-eng -->|"?? ??"| risk-manager["Risk Manager\nrisk/risk_manager.py"]
+    data-feat["Data + Features\ndata/ + features/ + data_pipeline/"]
+    data-feat -->|"???? ??"| signal-eng

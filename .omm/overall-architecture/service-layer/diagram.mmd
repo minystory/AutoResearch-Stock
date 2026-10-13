@@ -1,0 +1,7 @@
+graph LR
+    api-entry["API Entry\nsrc/main.py + core/settings.py"]
+    api-entry -->|"?? ??"| broker-layer["Broker Layer\nsrc/broker/kis/ + paper/"]
+    api-entry -->|"?? ??"| collector-layer["Collector Layer\nsrc/collector/"]
+    api-entry -->|"?? ??"| executor-layer["Executor Layer\nsrc/executor/"]
+    collector-layer -->|"?????"| research-agent["Research Agent\nsrc/research/agent.py"]
+    api-entry -->|"ORM ??"| journal-models["Journal Models\nsrc/database/models.py"]

@@ -1,0 +1,13 @@
+created: 2026-10-13T10:08:47.888Z
+updated: 2026-10-13T10:08:47.888Z
+update_count: 1
+last_field: constraint
+git_commit: 0912fe5
+git_branch: main
+children:
+  - api-entry
+  - client
+  - config
+  - metrics
+  - postgres
+  - readiness

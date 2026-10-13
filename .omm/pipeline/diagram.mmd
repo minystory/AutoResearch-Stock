@@ -1,0 +1,8 @@
+graph LR
+    cron-trigger["Cron Trigger\ncrontab ?? 15-16?"]
+    cron-trigger -->|"5? ?? ??"| gate["Time Gate\nscheduler.py 15:45 KST"]
+    gate -->|"?? ? --execute"| fetch["Fetch\npykrx ?? 120?"]
+    fetch -->|"5?? ??"| decide["Decide\nS-003 ??"]
+    decide -->|"ENTRY????MTM"| settle["Settle\nposition_tracker"]
+    settle -->|"??? ??"| record["Record\nreports/*.json"]
+    record -.->|"?? ?? ? ???"| settle

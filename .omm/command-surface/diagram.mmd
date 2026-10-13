@@ -1,0 +1,10 @@
+graph LR
+    cli["Scripts CLI\nscripts/"]
+    cli -->|"?? ??"| sync-journal["sync_journal.py\n--reports-dir --db-url"]
+    cli -->|"??? ??"| verify-kis["verify_kis.py\nKIS ?? ??"]
+    cli -->|"????"| backtest-cmd["run_backtest.py\nrun_real_backtest.py"]
+    cli -->|"??"| wfo-cmd["run_wfo.py\n?????"]
+    cli -->|"???"| opt-cmd["optimize_params.py\noptuna_optimize.py"]
+    eng-cli["Engine Scripts\ntrading_engine/scripts/"]
+    eng-cli -->|"??? ??"| paper-cmd["paper_trade.py\n--execute"]
+    eng-cli -->|"??"| exp-cmd["exp_*.py + archive\n?? ??"]
