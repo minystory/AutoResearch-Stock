@@ -1,9 +1,9 @@
 graph LR
     signal-eng["Signal Engine\nsignal/entry_signal.py + exit_signal.py"]
-    signal-eng -->|"??/?? ??"| strategy-eng["Strategy Engine\nstrategy/engine.py"]
-    strategy-eng -->|"?? ??"| backtest-eng["Backtest Engine\nbacktest/engine.py"]
-    backtest-eng -->|"Fill ??"| portfolio-mgr["Portfolio Manager\nportfolio/portfolio_manager.py"]
-    backtest-eng -->|"?? ?????"| execution-sim["Execution Simulator\nexecution/execution_simulator.py"]
-    backtest-eng -->|"?? ??"| risk-manager["Risk Manager\nrisk/risk_manager.py"]
+    signal-eng -->|"진입/청산 판정"| strategy-eng["Strategy Engine\nstrategy/engine.py"]
+    strategy-eng -->|"주문 의도"| backtest-eng["Backtest Engine\nbacktest/engine.py"]
+    backtest-eng -->|"Fill 적용"| portfolio-mgr["Portfolio Manager\nportfolio/portfolio_manager.py"]
+    backtest-eng -->|"체결 시뮬레이션"| execution-sim["Execution Simulator\nexecution/execution_simulator.py"]
+    backtest-eng -->|"사전 검증"| risk-manager["Risk Manager\nrisk/risk_manager.py"]
     data-feat["Data + Features\ndata/ + features/ + data_pipeline/"]
-    data-feat -->|"???? ??"| signal-eng
+    data-feat -->|"봉·지표 공급"| signal-eng

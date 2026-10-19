@@ -1,9 +1,9 @@
 graph LR
     ingest["Ingest\ncollector + pykrx"]
-    ingest -->|"???????????"| price-store["Price Store\nprice_daily + universe"]
-    price-store -->|"?? ???"| feature-signal["Features + Signals\nfeature_daily + signals"]
-    feature-signal -->|"ENTRY ??"| paper-reports["Paper Reports\npositions + trades JSON"]
-    paper-reports -->|"?? ??"| journal-db["Journal DB\nsignal_daily + paper_trade"]
+    ingest -->|"일봉·종목·뉴스·재무"| price-store["Price Store\nprice_daily + universe"]
+    price-store -->|"종가 시계열"| feature-signal["Features + Signals\nfeature_daily + signals"]
+    feature-signal -->|"ENTRY 판정"| paper-reports["Paper Reports\npositions + trades JSON"]
+    paper-reports -->|"멱등 적재"| journal-db["Journal DB\nsignal_daily + paper_trade"]
     news-flow["News Flow\nnews_article"]
-    news-flow -->|"?? ??"| sentiment["Sentiment\nnews_label"]
-    sentiment -.->|"??? ??"| feature-signal
+    news-flow -->|"감성 라벨"| sentiment["Sentiment\nnews_label"]
+    sentiment -.->|"리서치 참조"| feature-signal

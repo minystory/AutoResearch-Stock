@@ -1,7 +1,7 @@
 created: 2026-10-13T10:08:34.031Z
-updated: 2026-10-13T10:08:34.115Z
-update_count: 1
-last_field: todo
+updated: 2026-10-13T10:19:42.543Z
+update_count: 3
+last_field: concern
 kind: perspective
 title: external-integrations
 children:
@@ -11,5 +11,5 @@ children:
   - krx-pykrx
   - nas-ssh
   - telegram
-git_commit: 0912fe5
+git_commit: e093c76
 git_branch: main

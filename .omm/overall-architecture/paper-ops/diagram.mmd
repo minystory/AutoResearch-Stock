@@ -1,6 +1,6 @@
 graph LR
     scheduler["Scheduler\nscheduler.py"]
-    scheduler -->|"15:45 ??? ?? ? --execute"| paper-trade["Paper Trade\npaper_trade.py"]
-    paper-trade -->|"PENDING ????????"| position-tracker["Position Tracker\nposition_tracker.py"]
-    position-tracker -->|"??? ??"| reports["Reports\nreports/*.json"]
-    paper-trade -->|"?? ??"| reports
+    scheduler -->|"15:45 게이트 통과 시 --execute"| paper-trade["Paper Trade\npaper_trade.py"]
+    paper-trade -->|"PENDING 등록·체결·청산"| position-tracker["Position Tracker\nposition_tracker.py"]
+    position-tracker -->|"원자적 기록"| reports["Reports\nreports/*.json"]
+    paper-trade -->|"신호 로그"| reports

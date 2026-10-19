@@ -1,10 +1,11 @@
 created: 2026-10-13T10:06:17.419Z
-updated: 2026-10-13T10:06:31.738Z
-update_count: 2
+updated: 2026-10-13T10:17:37.932Z
+update_count: 4
 last_field: diagram
 kind: nested-class
 title: journal-store
 children:
+  - journal-models
   - migrations
   - sync-script
 parentPath: []

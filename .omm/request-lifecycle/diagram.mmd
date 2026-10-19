@@ -1,9 +1,9 @@
 graph LR
     client["Client\nHTTP"]
     client -->|"GET"| api-entry["API Entry\nsrc/main.py"]
-    api-entry -->|"DB ?? ??"| readiness["Readiness\n/ready + _check_database"]
-    api-entry -->|"?? ??"| metrics["Metrics\n/metrics"]
-    api-entry -->|"?? ??"| config["Config\n/config"]
+    api-entry -->|"DB 연결 검증"| readiness["Readiness\n/ready + _check_database"]
+    api-entry -->|"지표 수집"| metrics["Metrics\n/metrics"]
+    api-entry -->|"설정 조회"| config["Config\n/config"]
     readiness -->|"asyncpg"| postgres["PostgreSQL\nexternal"]
     classDef entry fill:#89b4fa,stroke:#89b4fa,color:#1e1e2e
     classDef external fill:#585b70,stroke:#585b70,color:#cdd6f4

@@ -1,8 +1,8 @@
 created: 2026-10-13T10:09:59.152Z
-updated: 2026-10-13T10:10:20.212Z
-update_count: 2
-last_field: diagram
-git_commit: 0912fe5
+updated: 2026-10-13T10:20:54.918Z
+update_count: 4
+last_field: context
+git_commit: e093c76
 git_branch: main
 children:
   - eng-chain
@@ -10,36 +10,3 @@ children:
   - svc-core
   - svc-journal
   - svc-modules
-prev_diagram: "graph LR
-
-  \    svc-core[\"Core\\ncore/settings.py\"]
-
-  \    svc-core --> broker[\"broker/\"]
-
-  \    svc-core --> collector[\"collector/\"]
-
-  \    svc-core --> executor[\"executor/\"]
-
-  \    svc-core --> database[\"database/\"]
-
-  \    svc-core --> research[\"research/\"]
-
-  \    eng-signal[\"signal/\"]
-
-  \    eng-signal --> eng-strategy[\"strategy/\"]
-
-  \    eng-strategy --> eng-backtest[\"backtest/\"]
-
-  \    eng-backtest --> eng-portfolio[\"portfolio/\"]
-
-  \    eng-backtest --> eng-execution[\"execution/\"]
-
-  \    eng-backtest --> eng-risk[\"risk/\"]
-
-  \    ops-scripts[\"Ops Scripts\\npaper_trade + scheduler\"]
-
-  \    ops-scripts -.->|\"??? ?? (?? ???)\"| eng-signal
-
-  \    svc-journal[\"sync_journal.py\"]
-
-  \    svc-journal --> database\r\n"

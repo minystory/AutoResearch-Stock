@@ -1,5 +1,5 @@
 graph LR
     sync-script["Sync Script\nscripts/sync_journal.py"]
-    sync-script -->|"?? ??"| journal-models["Journal Models\nsrc/database/models.py"]
+    sync-script -->|"멱등 적재"| journal-models["Journal Models\nsrc/database/models.py"]
     migrations["Migrations\nalembic/versions/0001"]
-    migrations -->|"??? ??"| journal-models
+    migrations -->|"스키마 생성"| journal-models

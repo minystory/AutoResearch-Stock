@@ -1,8 +1,8 @@
 graph LR
-    cron-trigger["Cron Trigger\ncrontab ?? 15-16?"]
-    cron-trigger -->|"5? ?? ??"| gate["Time Gate\nscheduler.py 15:45 KST"]
-    gate -->|"?? ? --execute"| fetch["Fetch\npykrx ?? 120?"]
-    fetch -->|"5?? ??"| decide["Decide\nS-003 ??"]
-    decide -->|"ENTRY????MTM"| settle["Settle\nposition_tracker"]
-    settle -->|"??? ??"| record["Record\nreports/*.json"]
-    record -.->|"?? ?? ? ???"| settle
+    cron-trigger["Cron Trigger\ncrontab 평일 15-16시"]
+    cron-trigger -->|"5분 간격 기상"| gate["Time Gate\nscheduler.py 15:45 KST"]
+    gate -->|"통과 시 --execute"| fetch["Fetch\npykrx 일봉 120일"]
+    fetch -->|"5종목 스캔"| decide["Decide\nS-003 판정"]
+    decide -->|"ENTRY·청산·MTM"| settle["Settle\nposition_tracker"]
+    settle -->|"원자적 저장"| record["Record\nreports/*.json"]
+    record -.->|"다음 실행 시 재계산"| settle

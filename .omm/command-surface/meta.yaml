@@ -1,8 +1,9 @@
 created: 2026-10-13T10:09:30.379Z
-updated: 2026-10-13T10:09:44.459Z
-update_count: 2
+updated: 2026-10-13T10:20:40.974Z
+update_count: 4
 last_field: todo
-git_commit: 0912fe5
+git_commit: e093c76
 git_branch: main
 children:
   - exp-cmd
+  - sync-journal

@@ -1,7 +1,7 @@
 graph LR
     api-entry["API Entry\nsrc/main.py + core/settings.py"]
-    api-entry -->|"?? ??"| broker-layer["Broker Layer\nsrc/broker/kis/ + paper/"]
-    api-entry -->|"?? ??"| collector-layer["Collector Layer\nsrc/collector/"]
-    api-entry -->|"?? ??"| executor-layer["Executor Layer\nsrc/executor/"]
-    collector-layer -->|"?????"| research-agent["Research Agent\nsrc/research/agent.py"]
-    api-entry -->|"ORM ??"| journal-models["Journal Models\nsrc/database/models.py"]
+    api-entry -->|"설정 주입"| broker-layer["Broker Layer\nsrc/broker/kis/ + paper/"]
+    api-entry -->|"수집 위임"| collector-layer["Collector Layer\nsrc/collector/"]
+    api-entry -->|"실행 위임"| executor-layer["Executor Layer\nsrc/executor/"]
+    collector-layer -->|"뉴스·종목"| research-agent["Research Agent\nsrc/research/agent.py"]
+    api-entry -->|"ORM 세션"| journal-models["Journal Models\nsrc/database/models.py"]

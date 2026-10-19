@@ -1,13 +1,13 @@
 graph LR
     paper-ops["Paper Ops\ntrading_engine/scripts/"]
-    paper-ops -->|"??????"| krx-pykrx["KRX / pykrx\nexternal"]
+    paper-ops -->|"일봉·휴장일"| krx-pykrx["KRX / pykrx\nexternal"]
     broker-kis["Broker KIS\nsrc/broker/kis/"]
-    broker-kis -->|"REST ?????"| kis-api["KIS API\nexternal"]
-    paper-ops -->|"SSH?????"| nas-ssh["NAS SSH\nexternal"]
+    broker-kis -->|"REST 주문·잔고"| kis-api["KIS API\nexternal"]
+    paper-ops -->|"SSH·컨테이너"| nas-ssh["NAS SSH\nexternal"]
     app["FastAPI App\nsrc/main.py"]
-    app -->|"?? ??"| telegram["Telegram\nexternal"]
-    app -->|"?? ??"| grafana["Grafana\nexternal"]
+    app -->|"알림 발송"| telegram["Telegram\nexternal"]
+    app -->|"지표 노출"| grafana["Grafana\nexternal"]
     collector["Collector\nsrc/collector/fundamental.py"]
-    collector -->|"????"| dart["DART\nexternal"]
+    collector -->|"재무제표"| dart["DART\nexternal"]
     classDef external fill:#585b70,stroke:#585b70,color:#cdd6f4
     class krx-pykrx,kis-api,nas-ssh,telegram,grafana,dart external

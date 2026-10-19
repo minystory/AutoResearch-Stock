@@ -1,11 +1,13 @@
 created: 2026-10-13T10:07:45.886Z
-updated: 2026-10-13T10:07:45.941Z
-update_count: 1
-last_field: concern
+updated: 2026-10-13T10:18:54.614Z
+update_count: 2
+last_field: todo
 kind: perspective
 title: state-transitions
 children:
   - closed
   - expired
-git_commit: 0912fe5
+  - open
+  - pending
+git_commit: e093c76
 git_branch: main

@@ -1,11 +1,11 @@
 graph LR
     paper-ops["Paper Ops\ntrading_engine/scripts/"]
-    paper-ops -->|"?? ?? (pykrx)"| market-data["Market Data\nexternal pykrx/KRX"]
-    paper-ops -->|"cron ??"| nas-runtime["NAS Runtime\nexternal DS920+"]
+    paper-ops -->|"일봉 조회 (pykrx)"| market-data["Market Data\nexternal pykrx/KRX"]
+    paper-ops -->|"cron 실행"| nas-runtime["NAS Runtime\nexternal DS920+"]
     service-layer["Service Layer\nsrc/"]
-    service-layer -->|"ORM ??/??"| journal-store["Journal Store\nsrc/database/ + sync"]
-    paper-ops -->|"JSON ???"| journal-store
+    service-layer -->|"ORM 읽기/쓰기"| journal-store["Journal Store\nsrc/database/ + sync"]
+    paper-ops -->|"JSON 보고서"| journal-store
     quant-engine["Quant Engine\ntrading_engine/src/"]
-    quant-engine -.->|"S-003 ?? ?? (??)"| paper-ops
+    quant-engine -.->|"S-003 규격 공유 (동결)"| paper-ops
     classDef external fill:#585b70,stroke:#585b70,color:#cdd6f4
     class nas-runtime,market-data external

@@ -1,8 +1,8 @@
 graph LR
-    pending["Pending\n??? ??"]
-    pending -->|"?? ??? ??"| open["Open\n?? ?"]
-    open -->|"?? ?? ???"| open
-    open -->|"20??? ??"| closed["Closed\n?? ??"]
-    pending -->|"?? ????????2? ??"| expired["Expired\n??"]
+    pending["Pending\n신호일 등록"]
+    pending -->|"익일 개장가 체결"| open["Open\n보유 중"]
+    open -->|"매일 종가 재평가"| open
+    open -->|"20거래일 도달"| closed["Closed\n청산 완료"]
+    pending -->|"시가 누락·거래정지·2일 경과"| expired["Expired\n만료"]
     classDef store fill:#a6e3a1,stroke:#a6e3a1,color:#1e1e2e
     class closed store
