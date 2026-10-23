@@ -1,1 +1,49 @@
-{"current_state":{"git":"0912fe5 푸시 완료. SYSTEM_REPORT.html 미추적 1건 잔류. DEVLOG 미커밋 3건(10-06, 10-07, 10-12) — 지시 대기.","market":"BEAR 전환 (-7.99%), 전원 BEAR_SKIP, 신규 ENTRY 0","paper_trading":{"container":"s003-paper-trader","first_exit":"2026-09-22 완료 — 3건 CLOSED (실현 합계 -499,723원)","host":"NAS DS920+","last_mtm":"2026-10-08: 000660 OPEN @1,690,000, 미실현 -8,450 (진입 1,690,845 대비 -0.05%)","next_exit":"2026-10-19 (000660 D20)","status":"ACTIVE — OPEN 1건 (000660), CLOSED 3건"},"project":"AutoResearchStock","quality_gates":{"engine_tests":"143 passed","mypy":"19 (변동 없음)","root_tests":"251 passed, 1 skipped"},"strategy":"S-003 Deep Pullback Recovery v1.0 (FROZEN — 0줄 변경 유지)"},"failures":[],"key_decisions":["KRX_HOLIDAYS_EXTRA 2026-09-28 오류 제거 (실제 개장일 확인, D20 10-20→10-19 정정)","저널 저장소 ADR-031 확정: signal_daily/paper_trade/market_event 3테이블 + 멱등 동기화"],"last_updated":"2026-10-12T14:00:00+09:00","next_actions":["금일 15시 이후 실행 확인 → 10-19 D20 두 번째 EXIT 검증","Backtest ↔ Paper 비교 (expected/market_open/actual 갭 분석)","SYSTEM_REPORT.html 커밋 여부 판단"],"session_id":"ses_ops_20261012","what_was_done":["09-22 첫 D20 EXIT 확정: 005930 +266,610 / 005380 -626,572 / 000270 -139,761 (실현 합계 -499,723원)","신규 포지션 000660 OPEN 운영 중 (09-15 진입, D20 EXIT 10-19)","Paper Trading 일일 운영 관찰 (10-06~10-08, 10-12): NAS cron 정상, MTM 자동 갱신 확인","10-08 시장 BEAR 전환 (-7.99%), 전원 BEAR_SKIP 확인","KRX 장 운영시간 조사·확정 (애프터 20시 연장 확인, 영향 없음)","저널 저장소 ADR-031 구축 + 동기화 스크립트 (실데이터 검증 완료)","외부 컨설팅용 일장 보고서 SYSTEM_REPORT.html 작성 (미추적)"]}
+{
+  "session_id": "ses_ops_20261023",
+  "project": "AutoResearchStock",
+  "last_updated": "2026-10-23T14:10:00+09:00",
+  "current_state": {
+    "git": "main = origin/main = 72033d8. 미커밋: scheduler.py·crontab·test_scheduler.py·aftermarket 관측 일체·DEVLOG·설계문서. 커밋 지시 대기.",
+    "strategy": "S-003 Deep Pullback Recovery v1.0 (FROZEN — 임계값 0줄 변경)",
+    "market": "BEAR (10-22 bench -27.57%), 전 종목 BEAR_SKIP",
+    "paper_trading": {
+      "container": "s003-paper-trader",
+      "host": "NAS DS920+",
+      "status": "ACTIVE — 보유 0건, CLOSED 4건",
+      "realized_pnl": -4671983,
+      "last_exit": "2026-10-19 000660 D20 청산, 순손익 -4,172,260",
+      "schedule": "매 거래일 15:45 1회 (게이트 15:45~16:00, 봉 확정 가드 적용)"
+    },
+    "quality_gates": {
+      "engine_tests": "174 passed",
+      "root_tests": "251 passed, 1 skipped",
+      "ruff_new_files": "clean"
+    }
+  },
+  "key_decisions": [
+    "2026-10-21 '15:45 NXT 오염' 판정 철회 — 기준값이 16:20 미확정 수집분이었음. 확정 일봉 대조 결과 10-20~10-22 15/15 일치",
+    "15:39 이동안 철회, 15:45 유지. 대신 scheduler에 봉 날짜 가드 추가 (전일 봉이면 신호 생성 중단, exit 0)",
+    "관측 스크립트는 20:05 이후에만 유효 — KIS 일봉은 장중·장후 초기에 미확정값 반환",
+    "NAS .env 권한 775 → 600, KIS_BASE_URL 추가",
+    "관측 cron 20:05 등록 (KRX/NXT 병행 관측, 주문 없음)"
+  ],
+  "failures": [
+    "10-21 오염 오판: 미확정 KIS 값을 정규장 종가로 간주. 이후 판정 기준값은 확정 일봉만 사용"
+  ],
+  "next_actions": [
+    "15:45 실행 검증: [ABORT] 없음, exit 0, 5종목 close 기록",
+    "20:05 관측 cron 첫 실행 확인 + 21:00 수동 실행으로 V4(UN 확정 시점) 검증",
+    "커밋 분리: (1) scheduler 가드+테스트+crontab (2) 관측 스크립트+테스트+Dockerfile (3) 문서 3건",
+    "한국투자증권 수수료율 현재 유효성 재확인",
+    "KRX 로그 ID 노출 마스킹 (P0-3)",
+    "KRX_PW = NAS_SSH_PASSWORD 재사용 분리"
+  ],
+  "what_was_done": [
+    "15:45 오염 오판 철회 (확정 일봉 재수집·전수 대조)",
+    "scheduler 봉 확정 가드 + 테스트 7건 (174 passed)",
+    "NAS .env KIS_BASE_URL 추가, 600 적용",
+    "15:45 복귀 배포, 관측 스크립트 배포 + cron 20:05 등록",
+    "10-19~10-22 관측 재수집 (오류 0)",
+    "DEVLOG 10-21/22/23 기록, 설계문서 정정"
+  ]
+}
