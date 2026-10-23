@@ -31,6 +31,7 @@ ignore = ["ANN401", "D"]
 "scripts/archive/*" = ["T201", "F401", "F841", "E501", "E701", "E702", "PLR2004", "I001"]
 "scripts/paper_trade.py" = ["T201"]
 "scripts/scheduler.py" = ["T201"]
+"tests/*" = ["PLR2004"]
 
 [tool.mypy]
 python_version = "3.11"

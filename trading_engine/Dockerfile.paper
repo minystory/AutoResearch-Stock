@@ -13,6 +13,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY src/ /app/src/
 COPY scripts/paper_trade.py /app/scripts/
 COPY scripts/position_tracker.py /app/scripts/
+COPY scripts/aftermarket_snapshot.py /app/scripts/
 COPY data/processed/ /app/data/processed/
 
 RUN mkdir -p /app/reports/paper_trading /app/logs
