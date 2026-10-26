@@ -7,6 +7,13 @@
 - 로그에서 `로그인 ID: minystory` 노출과 5회 로그인 실패가 사라졌습니다(자격증명 제거 효과 확인).
 - 확정 종가 대조는 20:05 관측(`regular_close_match`)으로 판정합니다. 18:49 시점의 네이버 값은 시간외 마지막 체결가라 정규장 종가가 아닙니다.
 
+**이미지 재빌드 (배포본/저장소 불일치 해소)**:
+- 저장소 기준으로 이미지를 다시 빌드해 배포했습니다. `paper_trade.py`는 `e0c2e5a` 버전(예상 진입가 = 신호일 종가)으로 교체됐습니다.
+- 4개 스크립트 해시가 저장소와 일치합니다(`paper_trade` 54aa6e6a, `position_tracker` 194f76e1, `scheduler` cfe82c7c, `aftermarket_snapshot` 11aabb22).
+- `Dockerfile.paper`의 중복 스케줄 결함을 수정했습니다. 기존에는 crontab을 `/etc/cron.d/paper-trade`와 spool 양쪽에 설치해 cron이 하루 두 번 실행할 수 있었습니다. 이제 spool에만 설치합니다.
+- 스모크 테스트: `compute_exit_date("2026-09-15") = 2026-10-19`로 확정 이력과 일치, 수수료 상수·휴장 보정 불변.
+- 롤백 태그: `s003-paper-trader:prev-20261023`.
+
 ---
 ## [2026-10-23] 작업자: AI Agent — 15:45 "NXT 오염" 오판 철회 + 봉 확정 가드 추가 + 관측 배포.
 

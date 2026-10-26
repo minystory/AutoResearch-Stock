@@ -22,7 +22,8 @@ ENV PYTHONPATH=/app/src
 ENV TZ=Asia/Seoul
 
 COPY scripts/scheduler.py /app/scripts/
-COPY crontab /etc/cron.d/paper-trade
-RUN chmod 0644 /etc/cron.d/paper-trade && crontab /etc/cron.d/paper-trade
+# spool에만 설치한다. /etc/cron.d에도 두면 cron이 양쪽을 읽어 하루 두 번 실행된다.
+COPY crontab /app/crontab
+RUN crontab /app/crontab
 
 CMD ["cron", "-f"]
