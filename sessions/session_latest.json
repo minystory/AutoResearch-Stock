@@ -1,49 +1,51 @@
 {
-  "session_id": "ses_ops_20261023",
+  "session_id": "ses_ops_20261030",
   "project": "AutoResearchStock",
-  "last_updated": "2026-10-26T18:55:00+09:00",
+  "last_updated": "2026-10-30T13:55:00+09:00",
   "current_state": {
-    "git": "main = 680f8e8 + 문서 미커밋(10-26). 푸시 안 함.",
+    "git": "main = origin/main = 7540240. 재시도 변경 미커밋(승인 대기).",
     "strategy": "S-003 Deep Pullback Recovery v1.0 (FROZEN — 임계값 0줄 변경)",
-    "market": "BEAR (10-26 bench -26.61%), 전 종목 BEAR_SKIP",
+    "market": "BEAR (10-29 bench r20 -13.99%), 반등 진행 중이나 전 종목 BEAR_SKIP",
     "paper_trading": {
       "container": "s003-paper-trader",
       "host": "NAS DS920+",
+      "image": "s003-paper-trader:latest (20261030b), scheduler 65628cfb",
       "status": "ACTIVE — 보유 0건, CLOSED 4건",
       "realized_pnl": -4671983,
-      "last_exit": "2026-10-19 000660 D20 청산, 순손익 -4,172,260",
-      "schedule": "매 거래일 15:45 1회 (게이트 15:45~16:00, 봉 확정 가드)",
-      "last_run": "2026-10-26 15:45:03, exit 0, 가드 통과"
+      "last_exit": "2026-10-19 000660 D20 청산, 손익 -4,172,260",
+      "schedule": "매 거래일 15:45 1회 (게이트 15:45~16:00, 봉 확정 가드, 최대 3회 재시도)",
+      "last_run": "2026-10-29 15:45 실패(exit 1, DNS), 10-28 마지막 정상",
+      "dns": ["168.126.63.1", "168.126.63.2", "8.8.8.8"],
+      "rollback_tags": ["prev-20261030", "prev-20261023"]
     },
     "quality_gates": {
-      "engine_tests": "174 passed",
+      "engine_tests": "180 passed",
       "root_tests": "251 passed, 1 skipped",
       "ruff_new_files": "clean"
     }
   },
   "key_decisions": [
-    "15:39 이동안 철회, 15:45 유지 — 10-23 15:39 값이 확정 전임을 20:05 관측으로 확인",
-    "10-23 signals.json 종가 오차는 사후 수정하지 않고 기록만 남김 (원장 감사 추적 보존, 손익 영향 0)",
-    "관측은 20:05 이후에만 유효 — KIS 일봉은 장중·장후 초기에 미확정값 반환",
-    "KRX 자격증명을 compose/.env에서 제거하고 컨테이너 재생성 — ID 노출 소멸",
-    "배포 paper_trade.py가 저장소(e0c2e5a)보다 구버전임을 확인, 이미지 재빌드 전까지 현 동작 유지"
+    "재시도는 게이트(15:45~16:00) 안에서만, 최대 3회(60초·120초 대기). 16:00 이후는 시도하지 않음",
+    "stale bar는 재시도하지 않음 — 휴장·데이터 미확정이므로 즉시 ABORT",
+    "paper_trade.py는 동결 유지, 재시도는 scheduler 래퍼에서만 처리",
+    "컨테이너 DNS를 compose에 고정해 일시적 해석 실패 완화",
+    "10-29 signals.json 공백은 소급 기록하지 않음 (손실 진입 0건, 감사 추적 보존)"
   ],
   "failures": [
-    "10-23 15:39 실행값 미확정 — 날짜 가드로는 감지 불가한 유형. 15:45 복귀로 회피"
+    "10-29 15:45 실행 exit 1 — 컨테이너 DNS 일시 실패로 2/5 종목 수집 후 KeyError",
+    "첫 재시도 구현이 게이트 밖에서도 루프가 진행되는 버그 — 컨테이너 스모크에서 발견 후 수정"
   ],
   "next_actions": [
-    "20:05 관측으로 10-26 15:45 값 = 확정 정규장 종가 검증",
-    "paper_trade.py 배포본/저장소 불일치 해소: 이미지 재빌드 후 재배포 (승인 대기)",
-    "KRX_PW = NAS_SSH_PASSWORD 동일 값 → 두 비밀번호 교체",
-    "문서 커밋 및 origin/main 푸시 여부 결정",
-    "GitNexus 인덱스 갱신 (신규 파일 미반영)"
+    "15:45 실행 결과 확인 (재시도 계층 첫 운영)",
+    "20:05 관측으로 확정 종가 검증 (V1은 Yahoo 확정 종가 기준)",
+    "재시도 변경 커밋 여부 결정",
+    "GitNexus 인덱스 갱신 (scheduler.py 미반영)"
   ],
   "what_was_done": [
-    "15:45 오염 오판 철회 및 15:45 복귀",
-    "scheduler 봉 확정 가드 + 테스트 7건",
-    "관측 스크립트 배포 + cron 20:05 등록, 10-19~10-22 재수집",
-    "자격증명 제거(compose/.env) + 컨테이너 재생성 + position_tracker 복원",
-    "커밋 4건 (fc6c5a2, b869447, 85a9fc6, 680f8e8)",
-    "10-26 가드 첫 운영 확인"
+    "10-29 실패 원인 규명(DNS) 및 신호 손실 0건 확인",
+    "compose DNS 고정 + 컨테이너 재생성",
+    "scheduler 게이트 내 재시도 + 테스트 4건, 180 passed",
+    "이미지 재빌드·재배포(20261030b), 스모크 2경로 검증",
+    "10-26~10-29 운영 기록 정리"
   ]
 }
