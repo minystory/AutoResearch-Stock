@@ -13,6 +13,13 @@
 봉 확정 가드:
 - 실행 직전 5종목의 당일 봉 존재를 확인하고, 하나라도 당일 봉이 없으면 신호를 만들지
   않고 중단한다. 전일 종가로 조용히 판정하는 것을 막기 위함이다.
+
+재시도:
+- 2026-10-29 실행은 컨테이너 DNS 일시 실패로 5종목 중 2종목만 수집되어 KeyError로
+  끝났다(exit 1). 같은 실패가 신호를 통째로 날리지 않도록 게이트(15:45~16:00) 안에서
+  최대 3회까지 재시도한다.
+- 봉 자체가 전일이면(stale bar) 데이터 지연이 아니라 휴장·장애이므로 재시도하지 않고
+  즉시 중단한다. 재시도 대상은 수집 예외(transient)와 종료 코드 비정상뿐이다.
 """
 
 import os
@@ -21,6 +28,8 @@ import sys
 from collections.abc import Callable, Sequence
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from time import sleep
+from typing import TextIO
 from zoneinfo import ZoneInfo
 
 import holidays as py_holidays
@@ -37,6 +46,9 @@ GATE_OPEN = time(15, 45)
 GATE_CLOSE = time(16, 0)
 SATURDAY = 5
 BAR_LOOKBACK_DAYS = 10
+MAX_ATTEMPTS = 3
+RETRY_DELAY_SECONDS = 60
+PREFLIGHT_ERROR_PREFIX = "preflight error"
 
 _KOREAN_HOLIDAYS = py_holidays.KR(years=range(2026, 2030))
 
@@ -109,6 +121,49 @@ def _update_latest(log_file: Path) -> None:
         pass
 
 
+def retry_allowed(now: datetime, attempt: int) -> bool:
+    """다음 시도가 게이트 상한(16:00) 전에 시작될 수 있는지 확인한다."""
+    if attempt >= MAX_ATTEMPTS:
+        return False
+    nxt = now + timedelta(seconds=RETRY_DELAY_SECONDS * attempt)
+    return GATE_OPEN <= nxt.timetz().replace(tzinfo=None) < GATE_CLOSE
+
+
+def _run_with_retry(handle: TextIO, started: datetime, env: dict[str, str]) -> None:
+    """봉 확인 → 스크립트 실행을 게이트 안에서 최대 MAX_ATTEMPTS회 시도한다."""
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        bars_ok, bars_reason = verify_bars(started.date(), SYMBOLS, _fetch_bar)
+        if not bars_ok:
+            handle.write(f"[ATTEMPT {attempt}/{MAX_ATTEMPTS}] 봉 확정 실패: {bars_reason}\n")
+            transient = bars_reason.startswith(PREFLIGHT_ERROR_PREFIX)
+            if transient and retry_allowed(datetime.now(KST), attempt):
+                delay = RETRY_DELAY_SECONDS * attempt
+                handle.write(f"[RETRY] 수집 실패, {delay}초 후 재시도\n")
+                sleep(delay)
+                continue
+            handle.write(f"[ABORT] 봉 확정 실패, 신호 생성 건너뜀: {bars_reason}\n")
+            handle.write("Exit code: 0\n")
+            return
+
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--execute"],
+            capture_output=True, text=True, timeout=120, env=env, check=False,
+        )
+        handle.write(result.stdout)
+        if result.stderr:
+            handle.write("\n[STDERR]\n")
+            handle.write(result.stderr)
+        handle.write(f"\nExit code: {result.returncode}\n")
+        if result.returncode == 0:
+            return
+        if retry_allowed(datetime.now(KST), attempt):
+            delay = RETRY_DELAY_SECONDS * attempt
+            handle.write(f"[RETRY] exit {result.returncode}, {delay}초 후 재시도\n")
+            sleep(delay)
+            continue
+        return
+
+
 def main() -> None:
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
@@ -118,22 +173,9 @@ def main() -> None:
     now = datetime.now(KST)
     env = {**os.environ, **load_env_file(ENV_FILE)}
     log_file = LOG_DIR / f"paper_{now.strftime('%Y%m%d')}.log"
-    bars_ok, bars_reason = verify_bars(now.date(), SYMBOLS, _fetch_bar)
-    with log_file.open("a", encoding="utf-8") as f:
-        f.write(f"\n{'=' * 60}\n[Run {now.isoformat()}]\n")
-        if not bars_ok:
-            f.write(f"[ABORT] 봉 확정 실패, 신호 생성 건너뜀: {bars_reason}\n")
-            f.write("Exit code: 0\n")
-        else:
-            result = subprocess.run(
-                [sys.executable, str(SCRIPT), "--execute"],
-                capture_output=True, text=True, timeout=120, env=env, check=False,
-            )
-            f.write(result.stdout)
-            if result.stderr:
-                f.write("\n[STDERR]\n")
-                f.write(result.stderr)
-            f.write(f"\nExit code: {result.returncode}\n")
+    with log_file.open("a", encoding="utf-8") as handle:
+        handle.write(f"\n{'=' * 60}\n[Run {now.isoformat()}]\n")
+        _run_with_retry(handle, now, env)
 
     _update_latest(log_file)
 

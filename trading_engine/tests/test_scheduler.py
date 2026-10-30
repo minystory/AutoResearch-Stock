@@ -105,3 +105,120 @@ def test_main_aborts_before_running_script_when_bars_not_ready(
     text = logs[0].read_text(encoding="utf-8")
     assert "[ABORT]" in text
     assert "stale bar: 000660" in text
+
+
+def _completed(returncode: int, stdout: str = "", stderr: str = "") -> object:
+    return scheduler.subprocess.CompletedProcess(
+        args=[], returncode=returncode, stdout=stdout, stderr=stderr
+    )
+
+
+def _prepare_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(scheduler, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(scheduler, "REPORT_DIR", tmp_path)
+    monkeypatch.setattr(scheduler, "should_run", lambda *_a, **_k: True)
+    monkeypatch.setattr(scheduler, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(scheduler, "retry_allowed", lambda *_a, **_k: True)
+
+
+def _log_text(tmp_path: Path) -> str:
+    logs = [p for p in tmp_path.glob("paper_*.log") if "latest" not in p.name]
+    assert len(logs) == 1
+    return logs[0].read_text(encoding="utf-8")
+
+
+def testretry_allowed_respects_gate_close_and_attempt_limit() -> None:
+    ok_at = _at("2026-10-23", 15, 45, 0)
+    too_late = _at("2026-10-23", 15, 59, 30)
+
+    assert scheduler.retry_allowed(ok_at, 1) is True
+    assert scheduler.retry_allowed(too_late, 1) is False
+    assert scheduler.retry_allowed(ok_at, scheduler.MAX_ATTEMPTS) is False
+
+
+def test_script_failure_retries_then_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "verify_bars", lambda *_a, **_k: (True, "ok"))
+    codes = [1, 0]
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> object:
+        calls.append(cmd)
+        return _completed(codes[len(calls) - 1])
+
+    monkeypatch.setattr(scheduler.subprocess, "run", fake_run)
+
+    scheduler.main()
+
+    assert len(calls) == 2
+    text = _log_text(tmp_path)
+    assert "[RETRY] exit 1" in text
+    assert text.rstrip().endswith("Exit code: 0")
+
+
+def test_script_failure_stops_after_max_attempts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "verify_bars", lambda *_a, **_k: (True, "ok"))
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> object:
+        calls.append(cmd)
+        return _completed(1)
+
+    monkeypatch.setattr(scheduler.subprocess, "run", fake_run)
+
+    scheduler.main()
+
+    assert len(calls) == scheduler.MAX_ATTEMPTS
+
+
+def test_script_failure_outside_gate_is_not_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "retry_allowed", lambda *_a, **_k: False)
+    monkeypatch.setattr(scheduler, "verify_bars", lambda *_a, **_k: (True, "ok"))
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        scheduler.subprocess, "run", lambda cmd, **_kw: calls.append(cmd) or _completed(1)
+    )
+
+    scheduler.main()
+
+    assert len(calls) == 1
+    assert "[RETRY]" not in _log_text(tmp_path)
+
+
+def test_stale_bar_is_not_retried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "verify_bars", lambda *_a, **_k: (False, "stale bar: 000660"))
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        scheduler.subprocess, "run", lambda cmd, **_kw: calls.append(cmd) or _completed(0)
+    )
+
+    scheduler.main()
+
+    assert calls == []
+    text = _log_text(tmp_path)
+    assert text.count("[ATTEMPT") == 1
+    assert "[ABORT]" in text
+
+
+def test_preflight_error_retries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _prepare_main(tmp_path, monkeypatch)
+    results = [(False, "preflight error 005930: DNS"), (True, "ok")]
+    monkeypatch.setattr(scheduler, "verify_bars", lambda *_a, **_k: results.pop(0))
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        scheduler.subprocess, "run", lambda cmd, **_kw: calls.append(cmd) or _completed(0)
+    )
+
+    scheduler.main()
+
+    assert len(calls) == 1
+    assert "[RETRY] 수집 실패" in _log_text(tmp_path)
