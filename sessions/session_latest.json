@@ -1,7 +1,7 @@
 {
   "session_id": "ses_ops_20261030",
   "project": "AutoResearchStock",
-  "last_updated": "2026-10-30T13:55:00+09:00",
+  "last_updated": "2026-11-03T12:30:00+09:00",
   "current_state": {
     "git": "main = origin/main = 7540240. 재시도 변경 미커밋(승인 대기).",
     "strategy": "S-003 Deep Pullback Recovery v1.0 (FROZEN — 임계값 0줄 변경)",
@@ -9,7 +9,7 @@
     "paper_trading": {
       "container": "s003-paper-trader",
       "host": "NAS DS920+",
-      "image": "s003-paper-trader:latest (20261030b), scheduler 65628cfb",
+      "image": "s003-paper-trader:latest (20261103), scheduler 99696c4f",
       "status": "ACTIVE — 보유 0건, CLOSED 4건",
       "realized_pnl": -4671983,
       "last_exit": "2026-10-19 000660 D20 청산, 손익 -4,172,260",
@@ -19,7 +19,7 @@
       "rollback_tags": ["prev-20261030", "prev-20261023"]
     },
     "quality_gates": {
-      "engine_tests": "180 passed",
+      "engine_tests": "182 passed",
       "root_tests": "251 passed, 1 skipped",
       "ruff_new_files": "clean"
     }
@@ -36,16 +36,16 @@
     "첫 재시도 구현이 게이트 밖에서도 루프가 진행되는 버그 — 컨테이너 스모크에서 발견 후 수정"
   ],
   "next_actions": [
-    "15:45 실행 결과 확인 (재시도 계층 첫 운영)",
+    "15:45 실행 결과 확인 (로그 노이즈 제거 반영 후 첫 운영)",
     "20:05 관측으로 확정 종가 검증 (V1은 Yahoo 확정 종가 기준)",
-    "재시도 변경 커밋 여부 결정",
-    "GitNexus 인덱스 갱신 (scheduler.py 미반영)"
+    "문서·코드 커밋 여부 결정"
   ],
   "what_was_done": [
     "10-29 실패 원인 규명(DNS) 및 신호 손실 0건 확인",
     "compose DNS 고정 + 컨테이너 재생성",
     "scheduler 게이트 내 재시도 + 테스트 4건, 180 passed",
     "이미지 재빌드·재배포(20261030b), 스모크 2경로 검증",
-    "10-26~10-29 운영 기록 정리"
+    "GitNexus 인덱스 갱신 (8,722 노드, 196 플로우)",
+    "pykrx 로그인 경고 필터 + 테스트 2건, 이미지 20261103 재배포"
   ]
 }

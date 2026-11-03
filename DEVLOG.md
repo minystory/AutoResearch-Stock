@@ -1,6 +1,29 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-11-03] 작업자: AI Agent — GitNexus 인덱스 갱신 + pykrx 로그인 경고 정리.
+
+**인덱스 갱신**:
+- `node .gitnexus/run.cjs analyze` 실행. 8,722 노드 / 11,667 엣지 / 154 클러스터 / 196 플로우.
+- 그동안 미반영이던 `scheduler.py`(가드·재시도), `aftermarket_snapshot.py`가 인덱스에 포함됐습니다.
+- LadybugDB FTS 확장이 없어 전문검색(BM25)은 비활성입니다. 그래프 탐색·영향 분석은 정상 동작합니다.
+
+**로그 경고 정리**:
+- `KRX 로그인 실패: KRX_ID 또는 KRX_PW ...`는 우리 코드가 아니라 pykrx의 `website/comm/webio.py`가 import 시 `build_krx_session()`을 호출하며 남기는 `print()`입니다.
+- 실행마다 cron.log 1줄, `paper_YYYYMMDD.log` 1줄씩 쌓였습니다. 자격증명을 제거한 구성에서는 항상 실패가 정상이므로 로그 신호를 흐립니다.
+- `scheduler.py`에서 두 지점만 처리했습니다.
+  - `_fetch_bar`의 pykrx import를 `contextlib.redirect_stdout`으로 감싸 cron.log 유입 차단.
+  - `strip_noise()`로 캡처한 하위 프로세스 출력에서 `KRX 로그인`·`로그인 ID:`·`로그인 시간:`·`만료 시간:` 줄 제거.
+- `paper_trade.py`는 동결 유지. 경고 문구는 라이브러리 출력이므로 우리 로그에서만 걸러냅니다.
+- 테스트 2건 추가(노이즈 제거 단위, main 출력 필터), 총 15건. 엔진 **182 passed**, 루트 251 passed / 1 skipped, ruff clean.
+- mypy는 기존 1건(`holidays` 모듈 `KR` 속성)만 남아 있습니다.
+
+**배포 검증**:
+- 새 이미지 `20261103` 태그 `latest`, `scheduler.py` 해시 `99696c4f` 저장소 일치.
+- 컨테이너에서 `_fetch_bar` 호출 시 stdout 캡처 결과 `''`(경고 0건), 일봉 7행 정상 수신.
+- 롤백 태그 `prev-20261103`(10-30 이미지). 12:28 배포로 15:45 실행 전 적용 완료.
+
+---
 ## [2026-10-30] 작업자: AI Agent — 10-29 실행 실패(컨테이너 DNS) 대응 + 게이트 내 재시도.
 
 **10-29 15:45 실행 실패**:
