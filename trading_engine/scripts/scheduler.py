@@ -22,6 +22,8 @@
   즉시 중단한다. 재시도 대상은 수집 예외(transient)와 종료 코드 비정상뿐이다.
 """
 
+import contextlib
+import io
 import os
 import subprocess
 import sys
@@ -49,6 +51,9 @@ BAR_LOOKBACK_DAYS = 10
 MAX_ATTEMPTS = 3
 RETRY_DELAY_SECONDS = 60
 PREFLIGHT_ERROR_PREFIX = "preflight error"
+# pykrx는 import 시 KRX 로그인을 시도하고 결과를 print 로 남긴다. 자격증명을 쓰지 않는
+# 구성에서는 매 실행마다 경고·ID가 로그에 쌓이므로 해당 줄만 걸러낸다.
+NOISE_PREFIXES = ("KRX 로그인", "로그인 ID:", "로그인 시간:", "만료 시간:")
 
 _KOREAN_HOLIDAYS = py_holidays.KR(years=range(2026, 2030))
 
@@ -102,12 +107,23 @@ def verify_bars(today: date, symbols: Sequence[str], fetch: BarFetcher) -> tuple
 
 
 def _fetch_bar(symbol: str, ymd: str) -> pd.DataFrame:
-    from pykrx import stock  # noqa: PLC0415 — 테스트에서 pykrx import 부작용을 피한다
+    # pykrx import 시 KRX 로그인 경고가 stdout으로 나온다. cron.log로 흘러가지 않게 막는다.
+    with contextlib.redirect_stdout(io.StringIO()):
+        from pykrx import stock  # noqa: PLC0415 — 테스트에서 pykrx import 부작용을 피한다
 
     day = date(int(ymd[:4]), int(ymd[4:6]), int(ymd[6:8]))
     start = (day - timedelta(days=BAR_LOOKBACK_DAYS)).strftime("%Y%m%d")
     # paper_trade.py와 동일하게 기간 조회를 쓴다. 단일일 조회는 빈 값을 줄 수 있다.
     return stock.get_market_ohlcv(start, ymd, symbol)
+
+
+def strip_noise(text: str) -> str:
+    """pykrx 로그인 관련 print 줄을 제거한다."""
+    return "".join(
+        line
+        for line in text.splitlines(keepends=True)
+        if not line.strip().startswith(NOISE_PREFIXES)
+    )
 
 
 def _update_latest(log_file: Path) -> None:
@@ -149,10 +165,11 @@ def _run_with_retry(handle: TextIO, started: datetime, env: dict[str, str]) -> N
             [sys.executable, str(SCRIPT), "--execute"],
             capture_output=True, text=True, timeout=120, env=env, check=False,
         )
-        handle.write(result.stdout)
-        if result.stderr:
+        handle.write(strip_noise(result.stdout))
+        stderr = strip_noise(result.stderr)
+        if stderr.strip():
             handle.write("\n[STDERR]\n")
-            handle.write(result.stderr)
+            handle.write(stderr)
         handle.write(f"\nExit code: {result.returncode}\n")
         if result.returncode == 0:
             return

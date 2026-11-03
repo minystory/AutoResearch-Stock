@@ -222,3 +222,37 @@ def test_preflight_error_retries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
     assert len(calls) == 1
     assert "[RETRY] 수집 실패" in _log_text(tmp_path)
+
+
+def test_strip_noise_removes_login_lines_only() -> None:
+    text = (
+        "KRX 로그인 실패: KRX_ID 또는 KRX_PW 환경 변수가 설정되지 않았습니다.\n"
+        "  로그인 ID: someone\n"
+        "KRX 로그인 시도...\n"
+        "  로그인 시간: 2026-10-30 15:45:00\n"
+        "  만료 시간: 2026-10-30 17:45:00\n"
+        "  Benchmark close: 451,820\n"
+        "Exit code: 0\n"
+    )
+
+    assert scheduler.strip_noise(text) == "  Benchmark close: 451,820\nExit code: 0\n"
+
+
+def test_main_filters_pykrx_login_noise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "verify_bars", lambda *_a, **_k: (True, "ok"))
+    noisy = (
+        "KRX 로그인 실패: KRX_ID 또는 KRX_PW 환경 변수가 설정되지 않았습니다.\n"
+        "  로그인 ID: someone\n"
+        "  S-003 Paper Trading (Execute)\n"
+    )
+    monkeypatch.setattr(scheduler.subprocess, "run", lambda *_a, **_k: _completed(0, noisy))
+
+    scheduler.main()
+
+    text = _log_text(tmp_path)
+    assert "로그인 ID" not in text
+    assert "KRX 로그인 실패" not in text
+    assert "S-003 Paper Trading (Execute)" in text
