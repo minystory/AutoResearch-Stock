@@ -18,6 +18,7 @@ from datetime import UTC, date, datetime
 import pandas as pd
 
 from src.broker.base import BrokerAdapter, OrderResult, OrderSide
+from src.executor.circuit_breaker import CircuitBreaker
 from src.portfolio.manager import PortfolioManager
 from src.rule_engine.entry import evaluate_entry
 from src.rule_engine.exit import Position as RulePosition
@@ -77,9 +78,12 @@ class ExecutionScheduler:
         self,
         portfolio: PortfolioManager,
         broker: BrokerAdapter,
+        *,
+        breaker: CircuitBreaker | None = None,
     ) -> None:
         self._portfolio = portfolio
         self._broker = broker
+        self._breaker = breaker
         self._queue = SignalQueue()
         self._execution_log: list[OrderResult] = []
 
@@ -181,6 +185,14 @@ class ExecutionScheduler:
         # Execute buys
         for sig in self._queue.all():
             if sig.side != OrderSide.BUY:
+                continue
+            if self._breaker is not None and self._breaker.triggered:
+                logger.warning(
+                    "buy skipped for %s: circuit breaker tripped (%s)",
+                    sig.code,
+                    self._breaker.last_reason.name,
+                )
+                self._queue.remove(sig.code)
                 continue
             if sig.price is None or sig.price <= 0:
                 logger.warning("skip %s: non-positive price", sig.code)

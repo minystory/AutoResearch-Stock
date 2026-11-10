@@ -12,6 +12,7 @@ import pytest
 
 from src.broker.base import OrderSide
 from src.broker.paper import PaperBroker
+from src.executor.circuit_breaker import CircuitBreaker, HaltingReason
 from src.executor.scheduler import (
     ExecutionScheduler,
     Signal,
@@ -215,4 +216,26 @@ class TestSkipNonPositivePrice:
         sched.queue.add(Signal("A", OrderSide.SELL, 0))
         results = await sched.execute_queued()
         assert len(results) == 1
+        assert sched.queue.get("A") is None
+
+
+class TestCircuitBreakerGating:
+    """Task 11 (RT-07): tripped breaker skips buys, sells proceed."""
+
+    @pytest.mark.asyncio
+    async def test_tripped_breaker_skips_buys_sells_proceed(
+        self, broker: PaperBroker
+    ) -> None:
+        await broker.place_buy_order("A", 100, 10000)
+        pm = PortfolioManager(broker, max_positions=5)
+        pm._sectors["A"] = "IT"
+        cb = CircuitBreaker()
+        cb.trip(HaltingReason.DAILY_LOSS_LIMIT)
+        sched = ExecutionScheduler(pm, broker, breaker=cb)
+        sched.queue.add(Signal("A", OrderSide.SELL, 10000))
+        sched.queue.add(Signal("B", OrderSide.BUY, 20000, sector="IT", stop_loss=18600))
+        results = await sched.execute_queued()
+        assert any(r.side == OrderSide.SELL for r in results)
+        assert all(r.side != OrderSide.BUY for r in results)
+        assert sched.queue.get("B") is None  # removed, no silent backlog
         assert sched.queue.get("A") is None

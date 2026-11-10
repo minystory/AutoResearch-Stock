@@ -16,8 +16,10 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import sqlite3
 from dataclasses import dataclass, field
 from datetime import date
+from pathlib import Path
 
 from src.broker.base import BrokerAdapter, OrderResult, OrderSide
 
@@ -47,9 +49,8 @@ class OrderKey:
 class IdempotencyGuard:
     """Tracks processed order keys to prevent duplicates.
 
-    In production, this should be backed by a DB table with a unique
-    constraint on (signal_date, code, side). For MVP, in-memory storage
-    is sufficient.
+    In-memory by default (`db_path=None`, MVP behavior). Pass a `db_path`
+    to persist keys in a sqlite file so a restart reloads them.
 
     Usage:
         guard = IdempotencyGuard()
@@ -60,8 +61,23 @@ class IdempotencyGuard:
         guard.record(key, result.order_id)
     """
 
+    db_path: Path | None = None
     _processed: dict[str, str] = field(default_factory=dict)
     _order_ids: set[str] = field(default_factory=set)
+
+    def __post_init__(self) -> None:
+        if self.db_path is not None:
+            self._init_db()
+
+    def _connect(self) -> sqlite3.Connection:
+        assert self.db_path is not None
+        return sqlite3.connect(str(self.db_path))
+
+    def _init_db(self) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS processed(key TEXT PRIMARY KEY, order_id TEXT)"
+            )
 
     def make_key(self, signal_date: date, code: str, side: OrderSide) -> OrderKey:
         """Create an idempotency key from signal metadata."""
@@ -69,7 +85,19 @@ class IdempotencyGuard:
 
     def is_duplicate(self, key: OrderKey) -> bool:
         """Check if this signal has already been processed."""
-        return key.to_hash() in self._processed
+        hashed = key.to_hash()
+        if hashed in self._processed:
+            return True
+        if self.db_path is not None:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT order_id FROM processed WHERE key = ?", (hashed,)
+                ).fetchone()
+            if row is not None:
+                self._processed[hashed] = row[0]
+                self._order_ids.add(row[0])
+                return True
+        return False
 
     def is_order_duplicate(self, order_id: str) -> bool:
         """Check if an order ID was already seen (broker-level dedup)."""
@@ -77,8 +105,15 @@ class IdempotencyGuard:
 
     def record(self, key: OrderKey, order_id: str) -> None:
         """Record a successfully processed order key."""
-        self._processed[key.to_hash()] = order_id
+        hashed = key.to_hash()
+        self._processed[hashed] = order_id
         self._order_ids.add(order_id)
+        if self.db_path is not None:
+            with self._connect() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO processed(key, order_id) VALUES (?, ?)",
+                    (hashed, order_id),
+                )
         if len(self._processed) > MAX_KEYS:
             self._cleanup_oldest()
 
@@ -86,6 +121,9 @@ class IdempotencyGuard:
         """Clear all stored keys (use with caution)."""
         self._processed.clear()
         self._order_ids.clear()
+        if self.db_path is not None:
+            with self._connect() as conn:
+                conn.execute("DELETE FROM processed")
 
     def _cleanup_oldest(self) -> None:
         """Remove oldest 20% of keys to prevent unbounded growth."""
@@ -94,6 +132,12 @@ class IdempotencyGuard:
         for k in keys_to_remove:
             order_id = self._processed.pop(k, "")
             self._order_ids.discard(order_id)
+        if self.db_path is not None and keys_to_remove:
+            with self._connect() as conn:
+                conn.executemany(
+                    "DELETE FROM processed WHERE key = ?",
+                    [(k,) for k in keys_to_remove],
+                )
         logger.info("Cleaned up %d old idempotency keys", remove_count)
 
     async def safe_place_order(

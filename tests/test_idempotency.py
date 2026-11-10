@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -100,3 +101,16 @@ class TestSafePlaceOrder:
         await guard.safe_place_order(broker, date(2024,1,15), "005930", OrderSide.BUY, 10, 50000)
         r = await guard.safe_place_order(broker, date(2024,1,15), "005930", OrderSide.SELL, 10, 50000)
         assert r is not None  # sell is separate key from buy
+
+
+class TestSqlitePersistence:
+    """Task 11 (RT-07): sqlite-backed restart persistence."""
+
+    def test_restart_blocks_previously_recorded_key(self, tmp_path: Path) -> None:
+        db_path = tmp_path / "idem.db"
+        guard = IdempotencyGuard(db_path)
+        key = guard.make_key(date.today(), "005930", OrderSide.BUY)
+        guard.record(key, "ord-1")
+
+        restarted = IdempotencyGuard(db_path)
+        assert restarted.is_duplicate(key) is True

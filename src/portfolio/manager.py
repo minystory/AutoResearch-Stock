@@ -9,9 +9,14 @@ allow it.
 from __future__ import annotations
 
 import logging
+from datetime import date
+from typing import TYPE_CHECKING
 
-from src.broker.base import BrokerAdapter, OrderResult
+from src.broker.base import BrokerAdapter, OrderResult, OrderSide, OrderStatusKind
 from src.broker.kis.client import KISApiError
+
+if TYPE_CHECKING:
+    from src.executor.idempotency import IdempotencyGuard
 
 logger = logging.getLogger("autoresearchstock.portfolio")
 
@@ -32,11 +37,13 @@ class PortfolioManager:
         max_positions: int = 5,
         max_sector_pct: float = 0.3,
         position_size_pct: float = 0.2,
+        guard: IdempotencyGuard | None = None,
     ) -> None:
         self._broker = broker
         self._max_positions = max_positions
         self._max_sector_pct = max_sector_pct
         self._position_size_pct = position_size_pct
+        self._guard = guard
 
         # code → sector mapping
         self._sectors: dict[str, str] = {}
@@ -131,22 +138,55 @@ class PortfolioManager:
             logger.exception("Entry blocked for %s: broker lookup failed", code)
             return None
 
+        key = None
+        if self._guard is not None:
+            key = self._guard.make_key(date.today(), code, OrderSide.BUY)
+            if self._guard.is_duplicate(key):
+                logger.info("Entry blocked for %s: duplicate order", code)
+                return None
+
         self._sectors[code] = sector
-        return await self._broker.place_buy_order(code, qty, entry_price)
+        result = await self._broker.place_buy_order(code, qty, entry_price)
+        if (
+            key is not None
+            and result is not None
+            and self._guard is not None
+            and result.status
+            not in (OrderStatusKind.REJECTED, OrderStatusKind.CANCELLED)
+        ):
+            self._guard.record(key, result.order_id)
+        return result
 
     async def exit(self, code: str) -> OrderResult | None:
         """Exit a position. Returns None if no position exists."""
         try:
             positions = await self._broker.get_positions()
         except KISApiError:
-            logger.exception("Exit blocked for %s: positions unavailable", code)
+            logger.exception("exit lookup failed for %s — position state unknown", code)
             return None
         pos = next((p for p in positions if p.code == code), None)
         if pos is None:
+            logger.info("exit skipped for %s: no open position", code)
             return None
 
+        key = None
+        if self._guard is not None:
+            key = self._guard.make_key(date.today(), code, OrderSide.SELL)
+            if self._guard.is_duplicate(key):
+                logger.info("Exit blocked for %s: duplicate order", code)
+                return None
+
         self._sectors.pop(code, None)
-        return await self._broker.place_sell_order(code, pos.quantity)
+        result = await self._broker.place_sell_order(code, pos.quantity)
+        if (
+            key is not None
+            and result is not None
+            and self._guard is not None
+            and result.status
+            not in (OrderStatusKind.REJECTED, OrderStatusKind.CANCELLED)
+        ):
+            self._guard.record(key, result.order_id)
+        return result
 
     async def _sector_exposure(self, sector: str) -> float:
         """Compute current equity exposure to a sector (0.0-1.0)."""

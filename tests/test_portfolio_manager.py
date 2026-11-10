@@ -3,17 +3,22 @@ Tests for src.portfolio.manager — PortfolioManager with PaperBroker.
 """
 from __future__ import annotations
 
+import logging
+from datetime import date
+
 import pytest
 
 from src.broker.base import (
     Balance,
     Order,
     OrderResult,
+    OrderSide,
     OrderStatusKind,
     Position,
 )
 from src.broker.kis.client import KISApiError
 from src.broker.paper import PaperBroker
+from src.executor.idempotency import IdempotencyGuard
 from src.portfolio import PortfolioManager
 
 
@@ -228,3 +233,40 @@ class TestFailClosedOnBrokerErrors:
         allowed, reason = await pm.can_enter("005930", "IT")
         assert allowed is False
         assert reason == "exposure unknown"
+
+
+class TestGuardBlocksBrokerCall:
+    """Task 11 (RT-07): guard duplicate blocks enter before broker call."""
+
+    @pytest.mark.asyncio
+    async def test_enter_guard_duplicate_does_not_call_broker(
+        self, broker: PaperBroker
+    ) -> None:
+        guard = IdempotencyGuard()
+        guard.record(guard.make_key(date.today(), "005930", OrderSide.BUY), "ord-prev")
+        pm = PortfolioManager(broker, guard=guard)
+        result = await pm.enter("005930", "IT", 50000, 47000)
+        assert result is None
+        assert await broker.get_positions() == []
+
+
+class TestExitLogLines:
+    """Task 11 carry-over: lookup-failure vs verified-absent log lines differ."""
+
+    @pytest.mark.asyncio
+    async def test_exit_lookup_failure_log_differs_from_absent(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.INFO, logger="autoresearchstock.portfolio"):
+            pm_fail = PortfolioManager(_FailingBroker(fail_positions=True))
+            assert await pm_fail.exit("005930") is None
+        failure_text = caplog.text
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger="autoresearchstock.portfolio"):
+            pm_ok = PortfolioManager(PaperBroker(initial_capital=10_000_000))
+            assert await pm_ok.exit("005930") is None
+        absent_text = caplog.text
+        assert "position state unknown" in failure_text
+        assert "position state unknown" not in absent_text
+        assert absent_text != ""
+        assert failure_text != absent_text
