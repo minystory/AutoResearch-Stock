@@ -12,11 +12,10 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
-import holidays as py_holidays
+from trading_calendar import next_trading_day_str
 
 QUANTITY = 10  # ponytail: 고정 10주. 자본 기반 사이징은 별도 작업.
 FEE_RATE = 0.00015  # 0.015%
@@ -24,22 +23,12 @@ TAX_RATE = 0.0018  # 0.18% (매도만)
 SLIPPAGE_RATE = 0.0005  # 0.05%
 HOLD_DAYS = 20  # S-003 Hold 20 Trading Days
 
-# holidays 라이브러리 누락분 수동 보정용. 2026-09-28은 대체공휴일로 오기재되어 제거됨
-# (당일 정상 개장 확인 — 09-28 로그 신규 종가로 입증). 향후 임시공휴일 발생 시 추가.
-KRX_HOLIDAYS_EXTRA: set[str] = set()
-_KOREAN_HOLIDAYS = py_holidays.KR(years=range(2026, 2030))
-
 NextTradingDayFn = Callable[[str], str]
 
 
 def next_trading_day(date_str: str) -> str:
-    d = datetime.strptime(date_str, "%Y-%m-%d").date()
-    for _ in range(30):
-        d += timedelta(days=1)
-        if d.weekday() >= 5 or d.isoformat() in _KOREAN_HOLIDAYS or d.isoformat() in KRX_HOLIDAYS_EXTRA:
-            continue
-        return d.isoformat()
-    raise RuntimeError(f"no next trading day from {date_str}")
+    """다음 거래일. trading_calendar.next_trading_day_str로 위임 (RT-09)."""
+    return next_trading_day_str(date_str)
 
 
 def compute_exit_date(entry_date: str, next_trading_day: NextTradingDayFn) -> str:

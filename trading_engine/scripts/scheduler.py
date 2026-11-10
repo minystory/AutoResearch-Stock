@@ -35,8 +35,8 @@ from time import sleep
 from typing import TextIO
 from zoneinfo import ZoneInfo
 
-import holidays as py_holidays
 import pandas as pd
+from trading_calendar import is_trading_day
 
 LOG_DIR = Path("/app/logs")
 REPORT_DIR = Path("/app/reports/paper_trading")
@@ -47,7 +47,6 @@ SYMBOLS: tuple[str, ...] = ("005930", "000660", "005380", "000270", "035420")
 KST = ZoneInfo("Asia/Seoul")
 GATE_OPEN = time(15, 45)
 GATE_CLOSE = time(16, 0)
-SATURDAY = 5
 BAR_LOOKBACK_DAYS = 10
 MAX_ATTEMPTS = 3
 RETRY_DELAY_SECONDS = 60
@@ -55,8 +54,6 @@ PREFLIGHT_ERROR_PREFIX = "preflight error"
 # pykrx는 import 시 KRX 로그인을 시도하고 결과를 print 로 남긴다. 자격증명을 쓰지 않는
 # 구성에서는 매 실행마다 경고·ID가 로그에 쌓이므로 해당 줄만 걸러낸다.
 NOISE_PREFIXES = ("KRX 로그인", "로그인 ID:", "로그인 시간:", "만료 시간:")
-
-_KOREAN_HOLIDAYS = py_holidays.KR(years=range(2026, 2030))
 
 BarFetcher = Callable[[str, str], pd.DataFrame]
 
@@ -79,9 +76,7 @@ def should_run(now: datetime | None = None) -> bool:
     if "--force" in sys.argv:
         return True
     current = now or datetime.now(KST)
-    if current.weekday() >= SATURDAY:
-        return False
-    if current.date().isoformat() in _KOREAN_HOLIDAYS:
+    if not is_trading_day(current.date()):
         return False
     # 15:45: 15:30 종가 발표 후 버퍼. 16:00: 상한(16:05부터 시간외단일가 혼입).
     local_time = current.timetz().replace(tzinfo=None)
