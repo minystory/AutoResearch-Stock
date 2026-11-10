@@ -18,9 +18,12 @@ from typing import Callable, Optional
 from trading_calendar import EXTRA_HOLIDAYS, POSITION_YEARS, next_trading_day_str
 
 QUANTITY = 10  # ponytail: 고정 10주. 자본 기반 사이징은 별도 작업.
-FEE_RATE = 0.00015  # 0.015%
+# ADR-032 §(c) + RT-12: KRX Taker 합산율 0.0140527% + 0.0036396% (2026-10-23 검증 확정값).
+# Paper fill은 정규장 시가 체결이므로 KRX율이 적용된다.
+FEE_RATE = 0.000176923  # 0.0176923%
 TAX_RATE = 0.0018  # 0.18% (매도만)
 SLIPPAGE_RATE = 0.0005  # 0.05%
+STOP_LOSS_PCT = 0.07  # 7% 손절 (사용자 승인 2026-11-10). 종가 기준.
 HOLD_DAYS = 20  # S-003 Hold 20 Trading Days
 
 NextTradingDayFn = Callable[[str], str]
@@ -64,11 +67,16 @@ def compute_pnl(
     return {"gross_pnl": gross, "total_cost": total_cost, "net_pnl": round(gross - total_cost, 2)}
 
 
+def hit_stop_loss(actual_entry_price: float, current_price: float) -> bool:
+    """종가 기준 -STOP_LOSS_PCT 도달 여부. 순수 함수 (I/O·날짜 없음)."""
+    return (current_price - actual_entry_price) / actual_entry_price <= -STOP_LOSS_PCT
+
+
 def _position_to_trade(pos: dict) -> dict:
     keys = [
         "signal_date", "symbol", "expected_entry_price", "entry_date",
         "market_open_price", "actual_entry_price", "quantity", "expected_exit_date",
-        "exit_date", "exit_price", "gross_pnl", "buy_slippage_cost",
+        "exit_date", "exit_price", "exit_reason", "gross_pnl", "buy_slippage_cost",
         "sell_slippage_cost", "buy_fee", "sell_fee", "tax", "total_cost", "net_pnl",
     ]
     return {k: pos.get(k) for k in keys}
@@ -148,6 +156,7 @@ class PositionTracker:
             "status": "PENDING",
             "exit_date": None,
             "exit_price": None,
+            "exit_reason": None,
             "gross_pnl": None,
             "buy_slippage_cost": None,
             "sell_slippage_cost": None,
@@ -220,8 +229,14 @@ class PositionTracker:
         pos["unrealized_pnl"] = round((price - pos["actual_entry_price"]) * pos["quantity"], 2)
         return pos
 
-    def close_position(self, symbol: str, market_close: float, trade_date: str) -> Optional[dict]:
-        """OPEN → CLOSED: D20 종가 청산 + P&L 계산 + trades.json 기록."""
+    def close_position(
+        self, symbol: str, market_close: float, trade_date: str, reason: str = "D20"
+    ) -> Optional[dict]:
+        """OPEN → CLOSED: D20 종가 청산 + P&L 계산 + trades.json 기록.
+
+        손절 분기는 호출자가 reason="STOP"으로 전달 — 청산 방식은 동일하고
+        WHEN만 다르다 (S-003 진입 임계값·D20 계산은 변경 없음).
+        """
         pos = next(
             (p for p in self.positions if p["symbol"] == symbol and p["status"] == "OPEN"),
             None,
@@ -241,6 +256,7 @@ class PositionTracker:
         pos["status"] = "CLOSED"
         pos["exit_date"] = trade_date
         pos["exit_price"] = actual_exit
+        pos["exit_reason"] = reason
         pos["sell_fee"] = sell_fee
         pos["tax"] = tax
         pos["sell_slippage_cost"] = sell_slippage

@@ -38,6 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from position_tracker import (  # noqa: E402
     PositionTracker,
     compute_exit_date,
+    hit_stop_loss,
     next_trading_day,
 )
 
@@ -232,6 +233,11 @@ def _execute_positions(tracker, signals, data, today):
                 print(f"  [EXPIRED] {sym} (open={today_open:,.0f})")
         elif p["status"] == "OPEN":
             p["expected_exit_date"] = compute_exit_date(p["entry_date"], next_trading_day)
+            entry = p.get("actual_entry_price")
+            if entry is not None and hit_stop_loss(entry, today_close):
+                tracker.close_position(sym, today_close, today, reason="STOP")
+                print(f"  [STOP] {sym} close={today_close:,.0f} net_pnl={p['net_pnl']:,.0f}")
+                continue
             if p["expected_exit_date"] <= today:
                 if p["expected_exit_date"] < today:
                     print(f"  [WARN] late exit {sym}: target={p['expected_exit_date']} closed={today}")
