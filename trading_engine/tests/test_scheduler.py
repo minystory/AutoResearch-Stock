@@ -330,3 +330,143 @@ def test_main_returns_1_and_records_traceback_on_unexpected_error(
     text = _log_text(tmp_path)
     assert "[ERROR]" in text
     assert "TimeoutExpired" in text
+
+
+def _notify_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    calls: list[str] = []
+
+    def fake_notify(message: str, **_kwargs: object) -> bool:
+        calls.append(message)
+        return True
+
+    monkeypatch.setattr(scheduler, "notify", fake_notify)
+    return calls
+
+
+def _notify_env_calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, object]]:
+    calls: list[tuple[str, object]] = []
+
+    def fake_notify(message: str, **kwargs: object) -> bool:
+        calls.append((message, kwargs.get("env")))
+        return True
+
+    monkeypatch.setattr(scheduler, "notify", fake_notify)
+    return calls
+
+
+def test_main_notifies_and_returns_1_on_script_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "should_run", lambda *_a, **_k: True)
+    monkeypatch.setattr(scheduler, "retry_allowed", lambda *_a, **_k: False)
+    monkeypatch.setattr(scheduler, "verify_bars", lambda *_a, **_k: (True, "ok"))
+    monkeypatch.setattr(scheduler.subprocess, "run", lambda *_a, **_k: _completed(1))
+    calls = _notify_calls(monkeypatch)
+
+    assert scheduler.main() == 1
+
+    assert len(calls) == 1
+    assert "paper scheduler failed exit=1" in calls[0]
+    assert "Traceback" not in calls[0]
+
+
+def test_main_notifies_on_stale_bar_abort(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "should_run", lambda *_a, **_k: True)
+    monkeypatch.setattr(scheduler, "verify_bars", lambda *_a, **_k: (False, "stale bar: 000660"))
+    monkeypatch.setattr(
+        scheduler.subprocess, "run", lambda *_a, **_k: _completed(0)
+    )
+    calls = _notify_calls(monkeypatch)
+
+    assert scheduler.main() == 2
+
+    assert len(calls) == 1
+    assert "scheduler aborted:" in calls[0]
+    assert "000660" in calls[0]
+
+
+def test_main_notifies_on_expired_pendings_with_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "should_run", lambda *_a, **_k: True)
+    monkeypatch.setattr(scheduler, "verify_bars", lambda *_a, **_k: (True, "ok"))
+    monkeypatch.setattr(
+        scheduler.subprocess,
+        "run",
+        lambda *_a, **_k: _completed(0, stdout="  [EXPIRED] 005930 (open=70,000)\n"),
+    )
+    calls = _notify_calls(monkeypatch)
+
+    assert scheduler.main() == 0
+
+    assert len(calls) == 1
+    assert "expired" in calls[0].lower()
+
+
+def test_main_silent_on_gate_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(scheduler, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(scheduler, "REPORT_DIR", tmp_path)
+    monkeypatch.setattr(scheduler, "should_run", lambda *_a, **_k: False)
+
+    def boom(message: str, **_kwargs: object) -> bool:
+        raise AssertionError(f"notify must not fire on gate-closed skip: {message}")
+
+    monkeypatch.setattr(scheduler, "notify", boom)
+
+    assert scheduler.main() == 2
+    assert list(tmp_path.glob("paper_*.log")) == []
+
+
+def test_main_silent_on_clean_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "should_run", lambda *_a, **_k: True)
+    monkeypatch.setattr(scheduler, "verify_bars", lambda *_a, **_k: (True, "ok"))
+    monkeypatch.setattr(scheduler.subprocess, "run", lambda *_a, **_k: _completed(0, "ok\n"))
+    calls = _notify_calls(monkeypatch)
+
+    assert scheduler.main() == 0
+
+    assert calls == []
+
+
+def test_main_notifies_failure_on_preflight_exhausted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "should_run", lambda *_a, **_k: True)
+    monkeypatch.setattr(scheduler, "retry_allowed", lambda *_a, **_k: False)
+    monkeypatch.setattr(
+        scheduler, "verify_bars", lambda *_a, **_k: (False, "preflight error 005930: DNS")
+    )
+    monkeypatch.setattr(scheduler.subprocess, "run", lambda *_a, **_k: _completed(0))
+    calls = _notify_calls(monkeypatch)
+
+    assert scheduler.main() == 1
+
+    assert len(calls) == 1
+    assert "paper scheduler failed exit=1" in calls[0]
+
+
+def test_main_passes_loaded_env_to_notify(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "should_run", lambda *_a, **_k: True)
+    monkeypatch.setattr(scheduler, "retry_allowed", lambda *_a, **_k: False)
+    monkeypatch.setattr(scheduler, "verify_bars", lambda *_a, **_k: (True, "ok"))
+    monkeypatch.setattr(scheduler.subprocess, "run", lambda *_a, **_k: _completed(1))
+    calls = _notify_env_calls(monkeypatch)
+
+    assert scheduler.main() == 1
+
+    assert len(calls) == 1
+    assert isinstance(calls[0][1], dict)

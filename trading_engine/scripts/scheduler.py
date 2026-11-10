@@ -36,6 +36,7 @@ from typing import TextIO
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+from notify import notify
 from trading_calendar import POSITION_YEARS, is_trading_day
 
 LOG_DIR = Path("/app/logs")
@@ -143,6 +144,8 @@ def retry_allowed(now: datetime, attempt: int) -> bool:
 
 def _run_with_retry(handle: TextIO, started: datetime, env: dict[str, str]) -> int:
     """봉 확인 → 스크립트 실행을 게이트 안에서 최대 MAX_ATTEMPTS회 시도한다."""
+    day = started.date().isoformat()
+    expired_alerted = False
     for attempt in range(1, MAX_ATTEMPTS + 1):
         bars_ok, bars_reason = verify_bars(started.date(), SYMBOLS, _fetch_bar)
         if not bars_ok:
@@ -156,6 +159,10 @@ def _run_with_retry(handle: TextIO, started: datetime, env: dict[str, str]) -> i
             handle.write(f"[ABORT] 봉 확정 실패, 신호 생성 건너뜀: {bars_reason}\n")
             code = 1 if transient else 2
             handle.write(f"Exit code: {code}\n")
+            if transient:
+                notify(f"paper scheduler failed exit=1 {day}", env=env)
+            else:
+                notify(f"scheduler aborted: {bars_reason[:80]}", env=env)
             return code
 
         result = subprocess.run(
@@ -168,6 +175,9 @@ def _run_with_retry(handle: TextIO, started: datetime, env: dict[str, str]) -> i
             handle.write("\n[STDERR]\n")
             handle.write(stderr)
         handle.write(f"\nExit code: {result.returncode}\n")
+        if "[EXPIRED]" in result.stdout and not expired_alerted:
+            expired_alerted = True
+            notify(f"paper expired pendings on {day}", env=env)
         if result.returncode == 0:
             return 0
         if retry_allowed(datetime.now(KST), attempt):
@@ -175,7 +185,9 @@ def _run_with_retry(handle: TextIO, started: datetime, env: dict[str, str]) -> i
             handle.write(f"[RETRY] exit {result.returncode}, {delay}초 후 재시도\n")
             sleep(delay)
             continue
+        notify(f"paper scheduler failed exit=1 {day}", env=env)
         return 1
+    notify(f"paper scheduler failed exit=1 {day}", env=env)
     return 1
 
 

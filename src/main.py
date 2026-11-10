@@ -9,15 +9,18 @@ import logging
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import asyncpg
+import holidays
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from pydantic import BaseModel
 from starlette.responses import Response
 
-from src.core.settings import get_settings
+from src.core.settings import Settings, get_settings
 
 HTTP_REQUESTS_TOTAL = Counter(
     "http_requests_total",
@@ -29,6 +32,8 @@ HTTP_REQUEST_DURATION = Histogram(
     "HTTP request duration in seconds",
     ["method", "endpoint"],
 )
+
+WEEKDAY_COUNT = 5
 
 # ── Logging setup ──
 logging.basicConfig(
@@ -50,6 +55,7 @@ class HealthResponse(BaseModel):
 class ReadinessResponse(BaseModel):
     status: str
     checks: dict[str, str]
+    trading: dict[str, bool]
 
 
 class ConfigResponse(BaseModel):
@@ -138,7 +144,22 @@ async def ready() -> ReadinessResponse:
 
     db_ok = checks.get("db_url_set") == "ok" and checks.get("db_reachable") == "ok"
     overall = "ready" if db_ok else "not_ready"
-    return ReadinessResponse(status=overall, checks=checks)
+    return ReadinessResponse(status=overall, checks=checks, trading=_trading_status(settings))
+
+
+def _trading_status(settings: Settings) -> dict[str, bool]:
+    """Informational trading readiness. Never drives the overall ready status."""
+    try:
+        today = datetime.now(ZoneInfo(settings.tz)).date()
+        kr_holidays = holidays.KR(years=today.year)
+        today_is_trading_day = today.weekday() < WEEKDAY_COUNT and today not in kr_holidays
+    except Exception:
+        today_is_trading_day = False
+    return {
+        "paper_mode": settings.kis_account_type != "real",
+        "today_is_trading_day": today_is_trading_day,
+        "kis_base_configured": bool(settings.kis_base_url),
+    }
 
 
 async def _check_database(db_url: str) -> str:
