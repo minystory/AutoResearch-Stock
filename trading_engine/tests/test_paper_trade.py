@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import paper_trade
 from paper_trade import SYMBOLS, DataGapError, compute_signals
+from position_tracker import PositionTracker
 
 
 def _frame(symbol: str, closes: list[float]) -> pd.DataFrame:
@@ -113,3 +114,64 @@ def test_main_gap_does_not_overwrite_signals_and_positions(
     log_after_gap = json.loads(log_file.read_text(encoding="utf-8"))
     assert log_after_gap == log
     assert json.loads(pos_file.read_text(encoding="utf-8")) == positions_after_ok
+
+
+def _single_bar(symbol: str, open_: float, close: float) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "timestamp": [pd.Timestamp("2026-08-26")],
+            "symbol": [symbol],
+            "open": [open_],
+            "high": [open_],
+            "low": [close],
+            "close": [close],
+            "volume": [1000],
+        }
+    )
+
+
+def _open_position(
+    tracker: PositionTracker, symbol: str, market_open: float, entry_date: str = "2026-08-25"
+) -> None:
+    tracker.create_entry(
+        {
+            "strategy_id": "S-003",
+            "strategy_version": "1.0",
+            "symbol": symbol,
+            "signal_date": "2026-08-24",
+            "signal_close": market_open,
+            "signal": "ENTRY",
+            "expected_entry_price": market_open,
+            "execution_date": entry_date,
+            "expected_exit_date": "2026-09-22",
+        },
+        entry_date,
+    )
+    tracker.fill_pending(symbol, market_open, entry_date)
+
+
+def test_execute_positions_stop_preempts_d20_and_mtm(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """RT-12 회귀 잠금: -7% 도달 OPEN 포지션은 D20 이전 날짜에 STOP 청산되고 D20/MTM을 스킵한다."""
+    tracker = PositionTracker(str(tmp_path / "positions.json"), str(tmp_path / "trades.json"))
+    _open_position(tracker, "005930", 270000.0)  # actual_entry = 270135.0
+    _open_position(tracker, "005380", 270000.0)
+    data = {
+        # (250000 - 270135) / 270135 = 약 -7.45% → STOP. 2026-08-26은 D20(09-22) 이전.
+        "005930": _single_bar("005930", 270000.0, 250000.0),
+        "005380": _single_bar("005380", 270000.0, 275000.0),  # 약 +1.8% → 유지, MTM.
+    }
+    paper_trade._execute_positions(tracker, [], data, "2026-08-26")  # noqa: SLF001 — STOP 분기 순서 회귀 잠금이 목적
+
+    stopped = tracker.positions[0]
+    held = tracker.positions[1]
+    assert stopped["status"] == "CLOSED"
+    assert stopped["exit_reason"] == "STOP"
+    assert stopped["exit_date"] == "2026-08-26"
+    assert held["status"] == "OPEN"  # 손절 미발동 종목은 MTM 경로 유지
+    out = capsys.readouterr().out
+    assert "[STOP] 005930" in out
+    assert "[MTM] 005380" in out
+    assert "[EXIT] 005930" not in out
+    assert "[MTM] 005930" not in out

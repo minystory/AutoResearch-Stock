@@ -68,7 +68,12 @@ def compute_pnl(
 
 
 def hit_stop_loss(actual_entry_price: float, current_price: float) -> bool:
-    """종가 기준 -STOP_LOSS_PCT 도달 여부. 순수 함수 (I/O·날짜 없음)."""
+    """종가 기준 -STOP_LOSS_PCT 도달 여부. 순수 함수 (I/O·날짜 없음).
+
+    진입가가 0/무효이면 판단 불가 → False (손상 입력에 발동하지 않음. D20이 백스톱).
+    """
+    if not actual_entry_price:
+        return False
     return (current_price - actual_entry_price) / actual_entry_price <= -STOP_LOSS_PCT
 
 

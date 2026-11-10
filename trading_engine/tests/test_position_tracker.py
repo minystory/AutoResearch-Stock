@@ -422,6 +422,11 @@ class TestPT020StopLossBoundary:
     def test_deeper_loss_triggers(self) -> None:
         assert hit_stop_loss(100000.0, 90000.0) is True  # -10%
 
+    def test_zero_entry_price_no_decision(self) -> None:
+        # 손상 입력(0/무효 진입가)에는 발동하지 않음 — D20이 백스톱.
+        assert hit_stop_loss(0.0, 250000.0) is False
+        assert hit_stop_loss(0, 0) is False
+
 
 # ── TEST-PT-021 RT-12 청산 사유 기록 ─────────────────────────
 
