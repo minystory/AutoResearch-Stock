@@ -27,6 +27,7 @@ import io
 import os
 import subprocess
 import sys
+import traceback
 from collections.abc import Callable, Sequence
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -34,8 +35,9 @@ from time import sleep
 from typing import TextIO
 from zoneinfo import ZoneInfo
 
-import holidays as py_holidays
 import pandas as pd
+from notify import notify
+from trading_calendar import POSITION_YEARS, is_trading_day
 
 LOG_DIR = Path("/app/logs")
 REPORT_DIR = Path("/app/reports/paper_trading")
@@ -46,7 +48,6 @@ SYMBOLS: tuple[str, ...] = ("005930", "000660", "005380", "000270", "035420")
 KST = ZoneInfo("Asia/Seoul")
 GATE_OPEN = time(15, 45)
 GATE_CLOSE = time(16, 0)
-SATURDAY = 5
 BAR_LOOKBACK_DAYS = 10
 MAX_ATTEMPTS = 3
 RETRY_DELAY_SECONDS = 60
@@ -54,8 +55,6 @@ PREFLIGHT_ERROR_PREFIX = "preflight error"
 # pykrx는 import 시 KRX 로그인을 시도하고 결과를 print 로 남긴다. 자격증명을 쓰지 않는
 # 구성에서는 매 실행마다 경고·ID가 로그에 쌓이므로 해당 줄만 걸러낸다.
 NOISE_PREFIXES = ("KRX 로그인", "로그인 ID:", "로그인 시간:", "만료 시간:")
-
-_KOREAN_HOLIDAYS = py_holidays.KR(years=range(2026, 2030))
 
 BarFetcher = Callable[[str, str], pd.DataFrame]
 
@@ -78,9 +77,7 @@ def should_run(now: datetime | None = None) -> bool:
     if "--force" in sys.argv:
         return True
     current = now or datetime.now(KST)
-    if current.weekday() >= SATURDAY:
-        return False
-    if current.date().isoformat() in _KOREAN_HOLIDAYS:
+    if not is_trading_day(current.date(), POSITION_YEARS):
         return False
     # 15:45: 15:30 종가 발표 후 버퍼. 16:00: 상한(16:05부터 시간외단일가 혼입).
     local_time = current.timetz().replace(tzinfo=None)
@@ -145,8 +142,10 @@ def retry_allowed(now: datetime, attempt: int) -> bool:
     return GATE_OPEN <= nxt.timetz().replace(tzinfo=None) < GATE_CLOSE
 
 
-def _run_with_retry(handle: TextIO, started: datetime, env: dict[str, str]) -> None:
+def _run_with_retry(handle: TextIO, started: datetime, env: dict[str, str]) -> int:
     """봉 확인 → 스크립트 실행을 게이트 안에서 최대 MAX_ATTEMPTS회 시도한다."""
+    day = started.date().isoformat()
+    expired_alerted = False
     for attempt in range(1, MAX_ATTEMPTS + 1):
         bars_ok, bars_reason = verify_bars(started.date(), SYMBOLS, _fetch_bar)
         if not bars_ok:
@@ -158,8 +157,13 @@ def _run_with_retry(handle: TextIO, started: datetime, env: dict[str, str]) -> N
                 sleep(delay)
                 continue
             handle.write(f"[ABORT] 봉 확정 실패, 신호 생성 건너뜀: {bars_reason}\n")
-            handle.write("Exit code: 0\n")
-            return
+            code = 1 if transient else 2
+            handle.write(f"Exit code: {code}\n")
+            if transient:
+                notify(f"paper scheduler failed exit=1 {day}", env=env)
+            else:
+                notify(f"scheduler aborted: {bars_reason[:80]}", env=env)
+            return code
 
         result = subprocess.run(
             [sys.executable, str(SCRIPT), "--execute"],
@@ -171,31 +175,49 @@ def _run_with_retry(handle: TextIO, started: datetime, env: dict[str, str]) -> N
             handle.write("\n[STDERR]\n")
             handle.write(stderr)
         handle.write(f"\nExit code: {result.returncode}\n")
+        if "[EXPIRED]" in result.stdout and not expired_alerted:
+            expired_alerted = True
+            notify(f"paper expired pendings on {day}", env=env)
         if result.returncode == 0:
-            return
+            return 0
         if retry_allowed(datetime.now(KST), attempt):
             delay = RETRY_DELAY_SECONDS * attempt
             handle.write(f"[RETRY] exit {result.returncode}, {delay}초 후 재시도\n")
             sleep(delay)
             continue
-        return
+        notify(f"paper scheduler failed exit=1 {day}", env=env)
+        return 1
+    notify(f"paper scheduler failed exit=1 {day}", env=env)
+    return 1
 
 
-def main() -> None:
+def main() -> int:
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     if not should_run():
-        return
+        return 2
 
     now = datetime.now(KST)
     env = {**os.environ, **load_env_file(ENV_FILE)}
     log_file = LOG_DIR / f"paper_{now.strftime('%Y%m%d')}.log"
-    with log_file.open("a", encoding="utf-8") as handle:
-        handle.write(f"\n{'=' * 60}\n[Run {now.isoformat()}]\n")
-        _run_with_retry(handle, now, env)
+    try:
+        with log_file.open("a", encoding="utf-8") as handle:
+            handle.write(f"\n{'=' * 60}\n[Run {now.isoformat()}]\n")
+            code = _run_with_retry(handle, now, env)
+    except Exception:
+        try:
+            with log_file.open("a", encoding="utf-8") as handle:
+                handle.write(f"[ERROR] unexpected failure:\n{traceback.format_exc()}")
+        except OSError:
+            traceback.print_exc()
+        # now/env/log_file are bound on every path that reaches this handler:
+        # mkdir/should_run/env-load failures raise before the try block.
+        notify(f"paper scheduler unexpected error, exit=1 {now.date().isoformat()}", env=env)
+        return 1
 
     _update_latest(log_file)
+    return code
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

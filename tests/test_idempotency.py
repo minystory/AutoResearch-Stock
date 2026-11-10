@@ -1,8 +1,11 @@
 """Tests for src.executor.idempotency."""
 from __future__ import annotations
 
+import logging
+import sqlite3
 from datetime import date
-from unittest.mock import AsyncMock
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -100,3 +103,55 @@ class TestSafePlaceOrder:
         await guard.safe_place_order(broker, date(2024,1,15), "005930", OrderSide.BUY, 10, 50000)
         r = await guard.safe_place_order(broker, date(2024,1,15), "005930", OrderSide.SELL, 10, 50000)
         assert r is not None  # sell is separate key from buy
+
+
+class TestSqlitePersistence:
+    """Task 11 (RT-07): sqlite-backed restart persistence."""
+
+    def test_restart_blocks_previously_recorded_key(self, tmp_path: Path) -> None:
+        db_path = tmp_path / "idem.db"
+        guard = IdempotencyGuard(db_path)
+        key = guard.make_key(date.today(), "005930", OrderSide.BUY)
+        guard.record(key, "ord-1")
+
+        restarted = IdempotencyGuard(db_path)
+        assert restarted.is_duplicate(key) is True
+
+
+class TestSqliteFailureFallback:
+    """Fix review: sqlite errors are logged, never mask broker orders."""
+
+    def test_record_with_broken_db_stays_memory_effective(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with (
+            patch(
+                "src.executor.idempotency.sqlite3.connect",
+                side_effect=OSError("disk full"),
+            ),
+            caplog.at_level(
+                logging.ERROR, logger="autoresearchstock.executor.idempotency"
+            ),
+        ):
+            guard = IdempotencyGuard(tmp_path / "idem.db")  # init fails → logged
+            key = guard.make_key(date(2024, 1, 15), "005930", OrderSide.BUY)
+            guard.record(key, "ord-1")  # must not raise
+            assert guard.is_duplicate(key) is True  # dict hit, in-process dedup intact
+        assert "sqlite" in caplog.text.lower()
+
+    def test_is_duplicate_select_failure_falls_back_to_dict(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        guard = IdempotencyGuard(tmp_path / "idem.db")
+        key = guard.make_key(date(2024, 1, 15), "005930", OrderSide.BUY)
+        with (
+            patch(
+                "src.executor.idempotency.sqlite3.connect",
+                side_effect=sqlite3.Error("db locked"),
+            ),
+            caplog.at_level(
+                logging.ERROR, logger="autoresearchstock.executor.idempotency"
+            ),
+        ):
+            assert guard.is_duplicate(key) is False  # dict miss + SELECT fail → False
+        assert "sqlite" in caplog.text.lower()

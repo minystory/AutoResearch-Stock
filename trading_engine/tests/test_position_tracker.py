@@ -14,11 +14,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from position_tracker import (
     FEE_RATE,
     SLIPPAGE_RATE,
+    STOP_LOSS_PCT,
     TAX_RATE,
     PositionTracker,
     compute_exit_date,
     compute_fill,
     compute_pnl,
+    hit_stop_loss,
     next_trading_day,
 )
 
@@ -112,6 +114,8 @@ class TestPT003Slippage:
 
 
 # ── TEST-PT-004 Fee 계산 ─────────────────────────────────────
+# FEE_RATE는 RT-12에서 KRX 합산율 0.000176923으로 변경 (ADR-032 §(c)).
+# 아래 기대값은 상수를 그대로 참조하므로 신율로 자동 검증된다.
 
 class TestPT004Fee:
     def test_buy_fee(self):
@@ -368,3 +372,79 @@ class TestPT018EarlyFillBlocked:
         assert pos is None
         assert t.positions[0]["status"] == "PENDING"
         assert t.positions[0]["actual_entry_price"] is None
+
+
+# ── TEST-PT-019 RT-12 KRX 비용율 (ADR-032 §(c)) ──────────────
+
+class TestPT019KrxFeeRate:
+    """FEE_RATE는 KRX Taker 합산율 0.0140527% + 0.0036396% = 0.000176923.
+
+    ADR-032 §(c), 2026-10-23 검증 확정값. Paper fill은 정규장 시가 체결이므로
+    KRX율이 적용된다 (Task 12). SLIPPAGE_RATE·TAX_RATE는 변경 없음.
+    """
+
+    def test_fee_rate_value(self) -> None:
+        assert FEE_RATE == 0.000176923
+
+    def test_buy_fee_krx_rate(self) -> None:
+        actual, fee, _ = compute_fill(270000.0, 10)
+        assert actual == 270135.0  # 슬리피지만 반영 (fee 변경과 무관)
+        assert fee == 477.93  # round(270135.0 * 10 * 0.000176923, 2). 구율(0.00015)이면 405.20.
+
+    def test_sell_fee_krx_rate(self, tmp_path: Path) -> None:
+        t = make_tracker(tmp_path)
+        t.create_entry(make_signal(), "2026-08-25")
+        t.fill_pending("005930", 270000.0, "2026-08-25")
+        t.close_position("005930", 280000.0, "2026-09-22")
+        pos = t.positions[0]
+        assert pos["sell_fee"] == round(pos["exit_price"] * 10 * 0.000176923, 2)
+
+
+# ── TEST-PT-020 RT-12 7% 손절 경계 ───────────────────────────
+
+class TestPT020StopLossBoundary:
+    """hit_stop_loss는 종가 기준 순수 함수. -7.00%에서 발동, -6.99%에서 유지."""
+
+    def test_stop_constant(self) -> None:
+        # 사용자 승인값 (2026-11-10). 종가 기준, 익일 시가 집행 가정.
+        assert STOP_LOSS_PCT == 0.07
+
+    def test_exact_minus_7pct_triggers(self) -> None:
+        assert hit_stop_loss(100000.0, 93000.0) is True  # 정확히 -7.00%
+
+    def test_minus_699pct_holds(self) -> None:
+        assert hit_stop_loss(100000.0, 93010.0) is False  # -6.99%
+
+    def test_above_entry_holds(self) -> None:
+        assert hit_stop_loss(100000.0, 100000.0) is False
+        assert hit_stop_loss(100000.0, 110000.0) is False
+
+    def test_deeper_loss_triggers(self) -> None:
+        assert hit_stop_loss(100000.0, 90000.0) is True  # -10%
+
+    def test_zero_entry_price_no_decision(self) -> None:
+        # 손상 입력(0/무효 진입가)에는 발동하지 않음 — D20이 백스톱.
+        assert hit_stop_loss(0.0, 250000.0) is False
+        assert hit_stop_loss(0, 0) is False
+
+
+# ── TEST-PT-021 RT-12 청산 사유 기록 ─────────────────────────
+
+class TestPT021ExitReason:
+    """close_position 기본 사유는 D20, 손절 분기는 STOP. trades.json에 한 컬럼 추가."""
+
+    def test_default_reason_d20(self, tmp_path: Path) -> None:
+        t = make_tracker(tmp_path)
+        t.create_entry(make_signal(), "2026-08-25")
+        t.fill_pending("005930", 270000.0, "2026-08-25")
+        t.close_position("005930", 280000.0, "2026-09-22")
+        assert t.positions[0]["exit_reason"] == "D20"
+        assert t.trades[0]["exit_reason"] == "D20"
+
+    def test_stop_reason(self, tmp_path: Path) -> None:
+        t = make_tracker(tmp_path)
+        t.create_entry(make_signal(), "2026-08-25")
+        t.fill_pending("005930", 270000.0, "2026-08-25")
+        t.close_position("005930", 240000.0, "2026-09-01", reason="STOP")
+        assert t.positions[0]["exit_reason"] == "STOP"
+        assert t.trades[0]["exit_reason"] == "STOP"

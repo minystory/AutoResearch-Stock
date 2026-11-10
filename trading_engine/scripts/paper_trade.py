@@ -38,6 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from position_tracker import (  # noqa: E402
     PositionTracker,
     compute_exit_date,
+    hit_stop_loss,
     next_trading_day,
 )
 
@@ -47,6 +48,12 @@ POSITIONS_FILE = "/app/reports/paper_trading/positions.json"
 TRADES_FILE = "/app/reports/paper_trading/trades.json"
 HOLD_DAYS = 20
 INITIAL_CAPITAL = Decimal("10000000")
+
+CORPORATE_ACTION_EXCLUSIONS: set[str] = set()
+
+
+class DataGapError(Exception):
+    """수집 종목이 5종목 고정 벤치마크와 불일치할 때 발생. 조용한 벤치마크 변경 방지."""
 
 
 def fetch_data(symbols, days_back=120):
@@ -79,6 +86,9 @@ def compute_benchmark_20d(data):
 
 
 def compute_signals(data):
+    if set(data) != set(SYMBOLS):
+        missing = sorted(set(SYMBOLS) - set(data))
+        raise DataGapError(f"partial fetch: missing symbols {','.join(missing)}")
     closes_arr = np.column_stack([np.array(d["close"]) for d in data.values()])
     bench = np.mean(closes_arr, axis=1)
     signals = []
@@ -95,6 +105,10 @@ def compute_signals(data):
         is_bear = br20 <= -5
         is_entry = not is_bear and r20 > 0 and r5 <= -5
         regime = "BEAR" if is_bear else ("BULL" if br20 > 5 else "NEUTRAL")
+        is_excluded = sym in CORPORATE_ACTION_EXCLUSIONS
+        if is_excluded:
+            print(f"  [EXCLUDED corp-action] {sym}")
+            is_entry = False
         signal_date = str(d["timestamp"].iloc[t].date())
         exec_date = next_trading_day(signal_date) if is_entry else None
         expected_exit_date = compute_exit_date(exec_date, next_trading_day) if is_entry else None
@@ -110,7 +124,9 @@ def compute_signals(data):
             "benchmark_20d_return": br20,
             "symbol_20d_return": r20,
             "symbol_5d_return": r5,
-            "signal": "ENTRY" if is_entry else ("BEAR_SKIP" if is_bear else "HOLD"),
+            "signal": "HOLD"
+            if is_excluded
+            else ("ENTRY" if is_entry else ("BEAR_SKIP" if is_bear else "HOLD")),
             "execution_date": exec_date,
             "expected_entry_price": round(float(c[-1]), 0) if is_entry else None,
             "expected_exit_date": expected_exit_date,
@@ -121,17 +137,21 @@ def compute_signals(data):
     return signals
 
 
-def main():
+def main() -> int:
     execute = "--execute" in sys.argv
     print(f"\n  S-003 Paper Trading {'(Execute)' if execute else '(Check Only)'}")
     print(f"  {date.today()}")
 
     data = fetch_data(SYMBOLS, days_back=120)
     if not data:
-        print("  No data available")
-        return
+        print("  [DATA_GAP] no data available — signals.json not updated")
+        return 1
 
-    signals = compute_signals(data)
+    try:
+        signals = compute_signals(data)
+    except DataGapError as e:
+        print(f"  [DATA_GAP] {e} — signals.json not updated")
+        return 1
     entries = [s for s in signals if s["signal"] == "ENTRY"]
     _, bench_close = compute_benchmark_20d(data)
     print(f"  Benchmark close: {bench_close:>,.0f}")
@@ -170,6 +190,7 @@ def main():
     tracker.save()
     print(f"  Positions: {len(tracker.positions)} ({sum(1 for p in tracker.positions if p['status'] == 'OPEN')} OPEN)")
     print(f"  Trades: {len(tracker.trades)}")
+    return 0
 
 
 def _observe_positions(tracker, signals, data, today):
@@ -212,6 +233,11 @@ def _execute_positions(tracker, signals, data, today):
                 print(f"  [EXPIRED] {sym} (open={today_open:,.0f})")
         elif p["status"] == "OPEN":
             p["expected_exit_date"] = compute_exit_date(p["entry_date"], next_trading_day)
+            entry = p.get("actual_entry_price")
+            if entry is not None and hit_stop_loss(entry, today_close):
+                tracker.close_position(sym, today_close, today, reason="STOP")
+                print(f"  [STOP] {sym} close={today_close:,.0f} net_pnl={p['net_pnl']:,.0f}")
+                continue
             if p["expected_exit_date"] <= today:
                 if p["expected_exit_date"] < today:
                     print(f"  [WARN] late exit {sym}: target={p['expected_exit_date']} closed={today}")
@@ -223,4 +249,4 @@ def _execute_positions(tracker, signals, data, today):
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

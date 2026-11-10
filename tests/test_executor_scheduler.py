@@ -3,6 +3,7 @@ Tests for src.executor.scheduler — ExecutionScheduler and SignalQueue.
 """
 from __future__ import annotations
 
+import logging
 from datetime import date, timedelta
 
 import numpy as np
@@ -11,6 +12,7 @@ import pytest
 
 from src.broker.base import OrderSide
 from src.broker.paper import PaperBroker
+from src.executor.circuit_breaker import CircuitBreaker, HaltingReason
 from src.executor.scheduler import (
     ExecutionScheduler,
     Signal,
@@ -167,3 +169,72 @@ class TestExecuteQueued:
         """Executing an empty queue returns empty list."""
         results = await scheduler.execute_queued()
         assert results == []
+
+
+class TestSkipNonPositivePrice:
+    """Task 10 (RT-08): buys with missing/non-positive price are skipped + removed."""
+
+    @pytest.mark.asyncio
+    async def test_buy_zero_price_skipped_and_removed(
+        self, scheduler: ExecutionScheduler, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        scheduler.queue.add(Signal("005930", OrderSide.BUY, 0, stop_loss=0))
+        with caplog.at_level(logging.WARNING, logger="autoresearchstock.executor"):
+            results = await scheduler.execute_queued()
+        assert results == []
+        assert len(scheduler.queue) == 0
+        assert "non-positive price" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_buy_negative_price_skipped_and_removed(
+        self, scheduler: ExecutionScheduler, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        scheduler.queue.add(Signal("005930", OrderSide.BUY, -100, stop_loss=0))
+        with caplog.at_level(logging.WARNING, logger="autoresearchstock.executor"):
+            results = await scheduler.execute_queued()
+        assert results == []
+        assert len(scheduler.queue) == 0
+        assert "non-positive price" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_buy_none_price_skipped_and_removed(
+        self, scheduler: ExecutionScheduler, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        scheduler.queue.add(Signal("005930", OrderSide.BUY, None, stop_loss=0))
+        with caplog.at_level(logging.WARNING, logger="autoresearchstock.executor"):
+            results = await scheduler.execute_queued()
+        assert results == []
+        assert len(scheduler.queue) == 0
+        assert "non-positive price" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_sell_non_positive_price_still_executed(self, broker: PaperBroker) -> None:
+        """Sell path untouched: portfolio.exit uses broker quantity, not sig.price."""
+        await broker.place_buy_order("A", 100, 10000)
+        pm = PortfolioManager(broker, max_positions=5)
+        sched = ExecutionScheduler(pm, broker)
+        sched.queue.add(Signal("A", OrderSide.SELL, 0))
+        results = await sched.execute_queued()
+        assert len(results) == 1
+        assert sched.queue.get("A") is None
+
+
+class TestCircuitBreakerGating:
+    """Task 11 (RT-07): tripped breaker skips buys, sells proceed."""
+
+    @pytest.mark.asyncio
+    async def test_tripped_breaker_skips_buys_sells_proceed(
+        self, broker: PaperBroker
+    ) -> None:
+        await broker.place_buy_order("A", 100, 10000)
+        pm = PortfolioManager(broker, max_positions=5)
+        cb = CircuitBreaker()
+        cb.trip(HaltingReason.DAILY_LOSS_LIMIT)
+        sched = ExecutionScheduler(pm, broker, breaker=cb)
+        sched.queue.add(Signal("A", OrderSide.SELL, 10000))
+        sched.queue.add(Signal("B", OrderSide.BUY, 20000, sector="IT", stop_loss=18600))
+        results = await sched.execute_queued()
+        assert any(r.side == OrderSide.SELL for r in results)
+        assert all(r.side != OrderSide.BUY for r in results)
+        assert sched.queue.get("B") is None  # removed, no silent backlog
+        assert sched.queue.get("A") is None

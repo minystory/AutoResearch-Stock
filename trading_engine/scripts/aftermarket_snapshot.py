@@ -29,7 +29,8 @@ from pathlib import Path
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
-import holidays as py_holidays
+from trading_calendar import SNAPSHOT_YEARS
+from trading_calendar import is_trading_day as calendar_is_trading_day
 
 KST = ZoneInfo("Asia/Seoul")
 LOGGER = logging.getLogger("aftermarket")
@@ -57,13 +58,9 @@ FEE_SCHEDULE: dict[str, Any] = {
 
 GATE_OPEN = (20, 5)
 GATE_CLOSE = (20, 30)
-WEEKDAY_COUNT = 5
 CLOSE_MATCH_TOLERANCE = 0.5
 
 _LAST_REQUEST_AT = 0.0
-_KOREAN_HOLIDAYS = py_holidays.country_holidays("KR", years=range(2026, 2031))
-# position_tracker와 동일한 보정. 라이브러리가 정상 개장일을 휴장으로 오기재하는 경우를 차단.
-EXCLUDED_HOLIDAYS = {date(2026, 9, 28)}
 
 
 @dataclass(frozen=True)
@@ -137,9 +134,8 @@ def now_kst() -> datetime:
 
 
 def is_trading_day(day: date) -> bool:
-    if day in EXCLUDED_HOLIDAYS:
-        return True
-    return day.weekday() < WEEKDAY_COUNT and day.isoformat() not in _KOREAN_HOLIDAYS
+    """거래일 판정. trading_calendar.is_trading_day로 위임 (RT-09)."""
+    return calendar_is_trading_day(day, SNAPSHOT_YEARS)
 
 
 def in_time_gate(moment: datetime) -> bool:
