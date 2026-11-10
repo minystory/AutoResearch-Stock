@@ -551,3 +551,27 @@ class TestBalancePositionErrorPropagation:
             pytest.raises(KISApiError),
         ):
             await broker.get_positions()
+
+
+class TestRaiseOnErrorNonJsonBody:
+    """Item 2 (I2a): HTTP error with a non-JSON body raises KISApiError."""
+
+    @staticmethod
+    def _http_error_non_json() -> AsyncMock:
+        mock_resp = AsyncMock()
+        mock_resp.is_success = False
+        mock_resp.status_code = 503
+        mock_resp.content = b"<html>Service Unavailable</html>"
+        mock_resp.text = "<html>Service Unavailable</html>"
+        mock_resp.reason_phrase = "Service Unavailable"
+
+        def _boom() -> dict:
+            raise ValueError("No JSON object could be decoded")
+
+        mock_resp.json = _boom
+        return mock_resp
+
+    def test_non_json_body_raises_kis_api_error(self) -> None:
+        client = KISClient("k", "s", "paper")
+        with pytest.raises(KISApiError, match="503"):
+            client._raise_on_error(self._http_error_non_json(), "balance")

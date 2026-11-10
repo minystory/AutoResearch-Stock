@@ -144,7 +144,7 @@ def main() -> int:
 
     data = fetch_data(SYMBOLS, days_back=120)
     if not data:
-        print("  No data available")
+        print("  [DATA_GAP] no data available — signals.json not updated")
         return 1
 
     try:

@@ -175,3 +175,13 @@ def test_execute_positions_stop_preempts_d20_and_mtm(
     assert "[MTM] 005380" in out
     assert "[EXIT] 005930" not in out
     assert "[MTM] 005930" not in out
+
+
+def test_main_empty_fetch_tags_data_gap(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Item 4: empty fetch exits 1 with a [DATA_GAP] tag on stdout."""
+    monkeypatch.setattr(paper_trade, "fetch_data", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(sys, "argv", ["paper_trade.py"])
+    assert paper_trade.main() == 1
+    assert "[DATA_GAP]" in capsys.readouterr().out

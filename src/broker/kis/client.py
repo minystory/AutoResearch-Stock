@@ -212,5 +212,14 @@ class KISClient:
                     f"KIS {context} rejected [rt_cd={data.get('rt_cd')}]: {data.get('msg1', '')}"
                 )
             return
-        msg = resp.json().get("msg1", resp.text) if resp.content else resp.reason_phrase
+        try:
+            body = resp.json()
+        except (ValueError, AttributeError):
+            body = None
+        if not isinstance(body, dict):
+            body = {}
+        if resp.content:
+            msg = body.get("msg1", getattr(resp, "text", ""))
+        else:
+            msg = getattr(resp, "reason_phrase", "")
         raise KISApiError(f"KIS {context} failed [{resp.status_code}]: {msg}")

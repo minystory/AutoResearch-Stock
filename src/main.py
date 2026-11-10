@@ -154,6 +154,7 @@ def _trading_status(settings: Settings) -> dict[str, bool]:
         kr_holidays = holidays.KR(years=today.year)
         today_is_trading_day = today.weekday() < WEEKDAY_COUNT and today not in kr_holidays
     except Exception:
+        logger.debug("trading-day check failed; assuming non-trading day", exc_info=True)
         today_is_trading_day = False
     return {
         "paper_mode": settings.kis_account_type != "real",

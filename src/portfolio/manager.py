@@ -12,6 +12,8 @@ import logging
 from datetime import date
 from typing import TYPE_CHECKING
 
+import httpx
+
 from src.broker.base import BrokerAdapter, OrderResult, OrderSide, OrderStatusKind
 from src.broker.kis.client import KISApiError
 
@@ -56,7 +58,7 @@ class PortfolioManager:
         """
         try:
             positions = await self._broker.get_positions()
-        except KISApiError:
+        except (KISApiError, httpx.HTTPError):
             logger.exception("Entry check blocked for %s: positions unavailable", code)
             return False, "positions unavailable"
 
@@ -69,7 +71,7 @@ class PortfolioManager:
         if sector:
             try:
                 sector_exposure = await self._sector_exposure(sector)
-            except KISApiError:
+            except (KISApiError, httpx.HTTPError):
                 logger.exception("Entry check blocked for %s: exposure unknown", code)
                 return False, "exposure unknown"
             if sector_exposure >= self._max_sector_pct:
@@ -134,7 +136,7 @@ class PortfolioManager:
             qty = await self.calculate_size(entry_price, stop_loss, atr)
             if qty <= 0:
                 return None
-        except KISApiError:
+        except (KISApiError, httpx.HTTPError):
             logger.exception("Entry blocked for %s: broker lookup failed", code)
             return None
 
@@ -161,7 +163,7 @@ class PortfolioManager:
         """Exit a position. Returns None if no position exists."""
         try:
             positions = await self._broker.get_positions()
-        except KISApiError:
+        except (KISApiError, httpx.HTTPError):
             logger.exception("exit lookup failed for %s — position state unknown", code)
             return None
         pos = next((p for p in positions if p.code == code), None)
@@ -177,7 +179,9 @@ class PortfolioManager:
                 return None
 
         self._sectors.pop(code, None)
-        result = await self._broker.place_sell_order(code, pos.quantity)
+        result = await self._broker.place_sell_order(
+            code, pos.quantity, pos.current_price or pos.avg_price
+        )
         if (
             key is not None
             and result is not None
