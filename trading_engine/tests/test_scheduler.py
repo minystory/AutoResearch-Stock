@@ -456,6 +456,27 @@ def test_main_notifies_failure_on_preflight_exhausted(
     assert "paper scheduler failed exit=1" in calls[0]
 
 
+def test_main_notifies_on_unexpected_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "should_run", lambda *_a, **_k: True)
+
+    def boom(*_a: object, **_k: object) -> int:
+        raise scheduler.subprocess.TimeoutExpired(cmd=["paper_trade", "--execute"], timeout=120)
+
+    monkeypatch.setattr(scheduler, "_run_with_retry", boom)
+    calls = _notify_calls(monkeypatch)
+
+    assert scheduler.main() == 1
+
+    assert len(calls) == 1
+    assert "paper scheduler unexpected error" in calls[0]
+    assert "exit=1" in calls[0]
+    assert "Traceback" not in calls[0]
+    assert "TimeoutExpired" not in calls[0]
+
+
 def test_main_passes_loaded_env_to_notify(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

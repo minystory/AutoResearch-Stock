@@ -210,6 +210,9 @@ def main() -> int:
                 handle.write(f"[ERROR] unexpected failure:\n{traceback.format_exc()}")
         except OSError:
             traceback.print_exc()
+        # now/env/log_file are bound on every path that reaches this handler:
+        # mkdir/should_run/env-load failures raise before the try block.
+        notify(f"paper scheduler unexpected error, exit=1 {now.date().isoformat()}", env=env)
         return 1
 
     _update_latest(log_file)
