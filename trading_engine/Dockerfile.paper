@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
 
 WORKDIR /app
 
@@ -14,7 +14,8 @@ COPY src/ /app/src/
 COPY scripts/paper_trade.py /app/scripts/
 COPY scripts/position_tracker.py /app/scripts/
 COPY scripts/aftermarket_snapshot.py /app/scripts/
-COPY data/processed/ /app/data/processed/
+# data/processed/ COPY removed: paper runtime collects live via pykrx (Naver),
+# no image-copied script reads data/processed/; backtest CSVs stay out of image.
 
 RUN mkdir -p /app/reports/paper_trading /app/logs
 

@@ -8,8 +8,10 @@ version = "0.1.0"
 description = "AI-driven quantitative trading strategy engine for Korean markets"
 requires-python = ">=3.11"
 dependencies = [
-    "numpy>=1.26",
-    "pandas>=2.1",
+    "numpy==2.4.6",
+    "pandas==2.3.3",
+    "pykrx==1.2.8",
+    "holidays==0.103",
 ]
 
 [project.optional-dependencies]
