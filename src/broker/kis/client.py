@@ -37,6 +37,10 @@ _TR_IDS: dict[str, dict[str, str]] = {
 # Allowed EXCG_ID_DVSN_CD values (KIS order-cash spec: KRX/NXT/SOR).
 _EXCHANGES = frozenset({"KRX", "NXT", "SOR"})
 
+# ORD_DVSN for order-cash: "00" = 지정가 (limit). Phase 1 is limit-only —
+# "01" (시장가/market) is never sent, so a missing price is a caller error.
+_ORD_DVSN_LIMIT = "00"
+
 
 class KISApiError(RuntimeError):
     """Raised when the KIS API returns an error."""
@@ -121,11 +125,13 @@ class KISClient:
         token: str,
         code: str,
         qty: int,
-        price: int,
+        price: int | None,
         is_buy: bool,
         exch: str = "KRX",
     ) -> dict[str, Any]:
         """POST /uapi/domestic-stock/v1/trading/order-cash"""
+        if price is None:
+            raise ValueError("price required: market orders not supported")
         if exch not in _EXCHANGES:
             raise ValueError(f"unknown exchange: {exch!r}")
         tr_id = self._tr_ids["buy"] if is_buy else self._tr_ids["sell"]
@@ -135,7 +141,7 @@ class KISClient:
                 "CANO": account[:8],
                 "ACNT_PRDT_CD": account[8:],
                 "PDNO": code,
-                "ORD_DVSN": "00",  # 지정가
+                "ORD_DVSN": _ORD_DVSN_LIMIT,  # 지정가 (limit-only; "01" 시장가 미지원)
                 "ORD_QTY": str(qty),
                 "ORD_UNPR": str(price),
                 "EXCG_ID_DVSN_CD": exch,
@@ -173,7 +179,7 @@ class KISClient:
                 "ACNT_PRDT_CD": account[8:],
                 "KRX_FWDG_ORD_ORGNO": krx_fwdg_ord_orgno,
                 "ORGN_ODNO": orgn_odno,
-                "ORD_DVSN": "00",  # 지정가 (matches place_order)
+                "ORD_DVSN": _ORD_DVSN_LIMIT,  # 지정가 (matches place_order)
                 "RVSE_CNCL_DVSN_CD": "02",  # 취소
                 "ORD_QTY": str(qty),
                 "ORD_UNPR": str(price or 0),

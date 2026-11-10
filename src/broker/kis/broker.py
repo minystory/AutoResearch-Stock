@@ -108,8 +108,10 @@ class KISBroker:
     async def place_buy_order(
         self, code: str, qty: int, price: int | None = None
     ) -> OrderResult:
+        if price is None:
+            raise ValueError("price required: market orders not supported")
         token = await self._client.ensure_token()
-        order_price = price or 0
+        order_price = price
         try:
             raw = await self._client.place_order(
                 self._account, token, code, qty, order_price, is_buy=True
@@ -140,8 +142,10 @@ class KISBroker:
     async def place_sell_order(
         self, code: str, qty: int, price: int | None = None
     ) -> OrderResult:
+        if price is None:
+            raise ValueError("price required: market orders not supported")
         token = await self._client.ensure_token()
-        order_price = price or 0
+        order_price = price
         try:
             raw = await self._client.place_order(
                 self._account, token, code, qty, order_price, is_buy=False

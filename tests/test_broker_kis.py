@@ -11,6 +11,7 @@ import pytest
 from src.broker.base import OrderStatusKind
 from src.broker.kis.broker import KISBroker, _parse_balance, _parse_position
 from src.broker.kis.client import (
+    _ORD_DVSN_LIMIT,
     _TR_IDS,
     KISApiError,
     KISClient,
@@ -456,6 +457,64 @@ class TestCancelOrder:
             await broker.place_buy_order("005930", 10, 50000)
             with pytest.raises(ValueError, match="unknown exchange"):
                 await broker.cancel_order("0001234567", exch="XXX")
+
+
+class TestPricelessOrderRejected:
+    """Task 10 (RT-08): priceless orders raise before any HTTP call (limit-only)."""
+
+    @staticmethod
+    def _ok_response() -> AsyncMock:
+        mock_resp = AsyncMock()
+        mock_resp.is_success = True
+        mock_resp.json = lambda: {}
+        return mock_resp
+
+    @pytest.mark.asyncio
+    async def test_place_order_price_none_raises_without_http(self) -> None:
+        client = KISClient("k", "s", "paper")
+        with (
+            patch.object(
+                httpx.AsyncClient, "post", new=AsyncMock(return_value=self._ok_response())
+            ) as mock_post,
+            pytest.raises(ValueError, match="price required"),
+        ):
+            await client.place_order("1234567801", "tok", "005930", 10, None, is_buy=True)
+        assert mock_post.call_count == 0
+
+    @pytest.mark.asyncio
+    async def test_place_order_sends_limit_dvsn(self) -> None:
+        client = KISClient("k", "s", "paper")
+        with patch.object(
+            httpx.AsyncClient, "post", new=AsyncMock(return_value=self._ok_response())
+        ) as mock_post:
+            await client.place_order("1234567801", "tok", "005930", 10, 50000, is_buy=True)
+        assert mock_post.call_args.kwargs["json"]["ORD_DVSN"] == _ORD_DVSN_LIMIT == "00"
+
+    @pytest.mark.asyncio
+    async def test_place_buy_order_price_none_raises(self) -> None:
+        broker = KISBroker("k", "s", "1234567801", "paper")
+        with (
+            patch(
+                "src.broker.kis.client.KISClient.ensure_token",
+                new=AsyncMock(return_value="tok"),
+            ) as mock_token,
+            pytest.raises(ValueError, match="price required"),
+        ):
+            await broker.place_buy_order("005930", 10, None)
+        assert mock_token.call_count == 0
+
+    @pytest.mark.asyncio
+    async def test_place_sell_order_price_none_raises(self) -> None:
+        broker = KISBroker("k", "s", "1234567801", "paper")
+        with (
+            patch(
+                "src.broker.kis.client.KISClient.ensure_token",
+                new=AsyncMock(return_value="tok"),
+            ) as mock_token,
+            pytest.raises(ValueError, match="price required"),
+        ):
+            await broker.place_sell_order("005930", 10, None)
+        assert mock_token.call_count == 0
 
 
 class TestBalancePositionErrorPropagation:

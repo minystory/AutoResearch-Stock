@@ -182,6 +182,10 @@ class ExecutionScheduler:
         for sig in self._queue.all():
             if sig.side != OrderSide.BUY:
                 continue
+            if sig.price is None or sig.price <= 0:
+                logger.warning("skip %s: non-positive price", sig.code)
+                self._queue.remove(sig.code)
+                continue
             sector = sig.sector or "Unknown"
             result = await self._portfolio.enter(
                 code=sig.code,
