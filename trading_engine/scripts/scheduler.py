@@ -145,7 +145,7 @@ def retry_allowed(now: datetime, attempt: int) -> bool:
     return GATE_OPEN <= nxt.timetz().replace(tzinfo=None) < GATE_CLOSE
 
 
-def _run_with_retry(handle: TextIO, started: datetime, env: dict[str, str]) -> None:
+def _run_with_retry(handle: TextIO, started: datetime, env: dict[str, str]) -> int:
     """봉 확인 → 스크립트 실행을 게이트 안에서 최대 MAX_ATTEMPTS회 시도한다."""
     for attempt in range(1, MAX_ATTEMPTS + 1):
         bars_ok, bars_reason = verify_bars(started.date(), SYMBOLS, _fetch_bar)
@@ -158,8 +158,9 @@ def _run_with_retry(handle: TextIO, started: datetime, env: dict[str, str]) -> N
                 sleep(delay)
                 continue
             handle.write(f"[ABORT] 봉 확정 실패, 신호 생성 건너뜀: {bars_reason}\n")
-            handle.write("Exit code: 0\n")
-            return
+            code = 1 if transient else 2
+            handle.write(f"Exit code: {code}\n")
+            return code
 
         result = subprocess.run(
             [sys.executable, str(SCRIPT), "--execute"],
@@ -172,30 +173,35 @@ def _run_with_retry(handle: TextIO, started: datetime, env: dict[str, str]) -> N
             handle.write(stderr)
         handle.write(f"\nExit code: {result.returncode}\n")
         if result.returncode == 0:
-            return
+            return 0
         if retry_allowed(datetime.now(KST), attempt):
             delay = RETRY_DELAY_SECONDS * attempt
             handle.write(f"[RETRY] exit {result.returncode}, {delay}초 후 재시도\n")
             sleep(delay)
             continue
-        return
+        return 1
+    return 1
 
 
-def main() -> None:
+def main() -> int:
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     if not should_run():
-        return
+        return 2
 
     now = datetime.now(KST)
     env = {**os.environ, **load_env_file(ENV_FILE)}
     log_file = LOG_DIR / f"paper_{now.strftime('%Y%m%d')}.log"
-    with log_file.open("a", encoding="utf-8") as handle:
-        handle.write(f"\n{'=' * 60}\n[Run {now.isoformat()}]\n")
-        _run_with_retry(handle, now, env)
+    try:
+        with log_file.open("a", encoding="utf-8") as handle:
+            handle.write(f"\n{'=' * 60}\n[Run {now.isoformat()}]\n")
+            code = _run_with_retry(handle, now, env)
+    except Exception:
+        return 1
 
     _update_latest(log_file)
+    return code
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

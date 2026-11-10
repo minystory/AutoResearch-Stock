@@ -256,3 +256,56 @@ def test_main_filters_pykrx_login_noise(
     assert "로그인 ID" not in text
     assert "KRX 로그인 실패" not in text
     assert "S-003 Paper Trading (Execute)" in text
+
+
+def test_main_returns_2_and_writes_no_log_when_gate_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(scheduler, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(scheduler, "REPORT_DIR", tmp_path)
+    monkeypatch.setattr(scheduler, "should_run", lambda *_a, **_k: False)
+
+    assert scheduler.main() == 2
+    assert list(tmp_path.glob("paper_*.log")) == []
+
+
+def test_main_returns_0_on_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "verify_bars", lambda *_a, **_k: (True, "ok"))
+    monkeypatch.setattr(scheduler.subprocess, "run", lambda *_a, **_k: _completed(0))
+
+    assert scheduler.main() == 0
+
+
+def test_main_returns_1_when_script_fails_after_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "retry_allowed", lambda *_a, **_k: False)
+    monkeypatch.setattr(scheduler, "verify_bars", lambda *_a, **_k: (True, "ok"))
+    monkeypatch.setattr(scheduler.subprocess, "run", lambda *_a, **_k: _completed(1))
+
+    assert scheduler.main() == 1
+
+
+def test_main_returns_2_on_stale_bar_abort(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "verify_bars", lambda *_a, **_k: (False, "stale bar: 000660"))
+    monkeypatch.setattr(scheduler.subprocess, "run", lambda *_a, **_k: _completed(0))
+
+    assert scheduler.main() == 2
+
+
+def test_main_returns_1_on_preflight_error_exhausted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "retry_allowed", lambda *_a, **_k: False)
+    monkeypatch.setattr(
+        scheduler, "verify_bars", lambda *_a, **_k: (False, "preflight error 005930: DNS")
+    )
+    monkeypatch.setattr(scheduler.subprocess, "run", lambda *_a, **_k: _completed(0))
+
+    assert scheduler.main() == 1
