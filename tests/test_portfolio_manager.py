@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date
+from unittest.mock import patch
 
 import pytest
 
@@ -245,9 +246,29 @@ class TestGuardBlocksBrokerCall:
         guard = IdempotencyGuard()
         guard.record(guard.make_key(date.today(), "005930", OrderSide.BUY), "ord-prev")
         pm = PortfolioManager(broker, guard=guard)
-        result = await pm.enter("005930", "IT", 50000, 47000)
+        with patch.object(
+            broker, "place_buy_order", wraps=broker.place_buy_order
+        ) as spy:
+            result = await pm.enter("005930", "IT", 50000, 47000)
         assert result is None
+        spy.assert_not_called()
         assert await broker.get_positions() == []
+
+    @pytest.mark.asyncio
+    async def test_exit_guard_duplicate_does_not_call_broker(
+        self, broker: PaperBroker
+    ) -> None:
+        await broker.place_buy_order("005930", 10, 50000)
+        guard = IdempotencyGuard()
+        guard.record(guard.make_key(date.today(), "005930", OrderSide.SELL), "ord-prev")
+        pm = PortfolioManager(broker, guard=guard)
+        with patch.object(
+            broker, "place_sell_order", wraps=broker.place_sell_order
+        ) as spy:
+            result = await pm.exit("005930")
+        assert result is None
+        spy.assert_not_called()
+        assert len(await broker.get_positions()) == 1
 
 
 class TestExitLogLines:

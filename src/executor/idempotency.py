@@ -51,6 +51,8 @@ class IdempotencyGuard:
 
     In-memory by default (`db_path=None`, MVP behavior). Pass a `db_path`
     to persist keys in a sqlite file so a restart reloads them.
+    Sqlite failures never mask broker orders: they are logged and the
+    guard degrades to memory-only for the session.
 
     Usage:
         guard = IdempotencyGuard()
@@ -67,7 +69,13 @@ class IdempotencyGuard:
 
     def __post_init__(self) -> None:
         if self.db_path is not None:
-            self._init_db()
+            try:
+                self._init_db()
+            except (OSError, sqlite3.Error):
+                logger.exception(
+                    "idempotency sqlite init failed for %s — memory-only",
+                    self.db_path,
+                )
 
     def _connect(self) -> sqlite3.Connection:
         assert self.db_path is not None
@@ -89,10 +97,16 @@ class IdempotencyGuard:
         if hashed in self._processed:
             return True
         if self.db_path is not None:
-            with self._connect() as conn:
-                row = conn.execute(
-                    "SELECT order_id FROM processed WHERE key = ?", (hashed,)
-                ).fetchone()
+            try:
+                with self._connect() as conn:
+                    row = conn.execute(
+                        "SELECT order_id FROM processed WHERE key = ?", (hashed,)
+                    ).fetchone()
+            except (OSError, sqlite3.Error):
+                logger.exception(
+                    "idempotency sqlite lookup failed — dict fallback"
+                )
+                return False
             if row is not None:
                 self._processed[hashed] = row[0]
                 self._order_ids.add(row[0])
@@ -109,10 +123,15 @@ class IdempotencyGuard:
         self._processed[hashed] = order_id
         self._order_ids.add(order_id)
         if self.db_path is not None:
-            with self._connect() as conn:
-                conn.execute(
-                    "INSERT OR REPLACE INTO processed(key, order_id) VALUES (?, ?)",
-                    (hashed, order_id),
+            try:
+                with self._connect() as conn:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO processed(key, order_id) VALUES (?, ?)",
+                        (hashed, order_id),
+                    )
+            except (OSError, sqlite3.Error):
+                logger.exception(
+                    "idempotency sqlite write failed — memory-only"
                 )
         if len(self._processed) > MAX_KEYS:
             self._cleanup_oldest()
@@ -122,8 +141,13 @@ class IdempotencyGuard:
         self._processed.clear()
         self._order_ids.clear()
         if self.db_path is not None:
-            with self._connect() as conn:
-                conn.execute("DELETE FROM processed")
+            try:
+                with self._connect() as conn:
+                    conn.execute("DELETE FROM processed")
+            except (OSError, sqlite3.Error):
+                logger.exception(
+                    "idempotency sqlite clear failed — memory cleared"
+                )
 
     def _cleanup_oldest(self) -> None:
         """Remove oldest 20% of keys to prevent unbounded growth."""
@@ -133,10 +157,15 @@ class IdempotencyGuard:
             order_id = self._processed.pop(k, "")
             self._order_ids.discard(order_id)
         if self.db_path is not None and keys_to_remove:
-            with self._connect() as conn:
-                conn.executemany(
-                    "DELETE FROM processed WHERE key = ?",
-                    [(k,) for k in keys_to_remove],
+            try:
+                with self._connect() as conn:
+                    conn.executemany(
+                        "DELETE FROM processed WHERE key = ?",
+                        [(k,) for k in keys_to_remove],
+                    )
+            except (OSError, sqlite3.Error):
+                logger.exception(
+                    "idempotency sqlite cleanup failed — memory cleaned"
                 )
         logger.info("Cleaned up %d old idempotency keys", remove_count)
 

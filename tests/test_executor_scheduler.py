@@ -228,7 +228,6 @@ class TestCircuitBreakerGating:
     ) -> None:
         await broker.place_buy_order("A", 100, 10000)
         pm = PortfolioManager(broker, max_positions=5)
-        pm._sectors["A"] = "IT"
         cb = CircuitBreaker()
         cb.trip(HaltingReason.DAILY_LOSS_LIMIT)
         sched = ExecutionScheduler(pm, broker, breaker=cb)
