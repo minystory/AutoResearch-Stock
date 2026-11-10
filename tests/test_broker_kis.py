@@ -5,10 +5,14 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 
 from src.broker.kis.broker import KISBroker, _parse_balance, _parse_position
-from src.broker.kis.client import KISClient
+from src.broker.kis.client import (
+    _TR_IDS,
+    KISClient,
+)
 
 
 class TestKISClient:
@@ -41,6 +45,100 @@ class TestKISClient:
         token = await client.ensure_token()
         assert mock_http.post.call_count == 1
         assert token == "tok-first"
+
+
+class TestKISClientTrRouting:
+    """Task 6 (RT-02): per-account-type TR routing (신TR generation)."""
+
+    @staticmethod
+    def _ok_response() -> AsyncMock:
+        mock_resp = AsyncMock()
+        mock_resp.is_success = True
+        mock_resp.json = lambda: {}
+        return mock_resp
+
+    @pytest.mark.asyncio
+    async def test_place_order_real_buy_uses_tttc0012u(self) -> None:
+        client = KISClient("k", "s", "real")
+        with patch.object(
+            httpx.AsyncClient, "post", new=AsyncMock(return_value=self._ok_response())
+        ) as mock_post:
+            await client.place_order("1234567801", "tok", "005930", 10, 50000, is_buy=True)
+        kwargs = mock_post.call_args.kwargs
+        assert kwargs["headers"]["tr_id"] == "TTTC0012U"
+        assert kwargs["json"]["EXCG_ID_DVSN_CD"] == "KRX"
+
+    @pytest.mark.asyncio
+    async def test_place_order_real_sell_uses_tttc0011u(self) -> None:
+        client = KISClient("k", "s", "real")
+        with patch.object(
+            httpx.AsyncClient, "post", new=AsyncMock(return_value=self._ok_response())
+        ) as mock_post:
+            await client.place_order("1234567801", "tok", "005930", 10, 50000, is_buy=False)
+        kwargs = mock_post.call_args.kwargs
+        assert kwargs["headers"]["tr_id"] == "TTTC0011U"
+
+    @pytest.mark.asyncio
+    async def test_place_order_paper_uses_vttc_new_tr(self) -> None:
+        client = KISClient("k", "s", "paper")
+        with patch.object(
+            httpx.AsyncClient, "post", new=AsyncMock(return_value=self._ok_response())
+        ) as mock_post:
+            await client.place_order("1234567801", "tok", "005930", 10, 50000, is_buy=True)
+        buy_kwargs = mock_post.call_args.kwargs
+        assert buy_kwargs["headers"]["tr_id"] == "VTTC0012U"
+        assert buy_kwargs["json"]["EXCG_ID_DVSN_CD"] == "KRX"
+        with patch.object(
+            httpx.AsyncClient, "post", new=AsyncMock(return_value=self._ok_response())
+        ) as mock_post:
+            await client.place_order("1234567801", "tok", "005930", 10, 50000, is_buy=False)
+        sell_kwargs = mock_post.call_args.kwargs
+        assert sell_kwargs["headers"]["tr_id"] == "VTTC0011U"
+
+    @pytest.mark.asyncio
+    async def test_place_order_exch_override(self) -> None:
+        client = KISClient("k", "s", "real")
+        with patch.object(
+            httpx.AsyncClient, "post", new=AsyncMock(return_value=self._ok_response())
+        ) as mock_post:
+            await client.place_order(
+                "1234567801", "tok", "005930", 10, 50000, is_buy=True, exch="NXT"
+            )
+        kwargs = mock_post.call_args.kwargs
+        assert kwargs["json"]["EXCG_ID_DVSN_CD"] == "NXT"
+        assert kwargs["headers"]["tr_id"] == "TTTC0012U"
+
+    @pytest.mark.asyncio
+    async def test_place_order_invalid_exch_rejected(self) -> None:
+        client = KISClient("k", "s", "real")
+        with pytest.raises(ValueError, match="unknown exchange"):
+            await client.place_order(
+                "1234567801", "tok", "005930", 10, 50000, is_buy=True, exch="XXX"
+            )
+
+    @pytest.mark.asyncio
+    async def test_get_balance_tr_id_per_account_type(self) -> None:
+        real = KISClient("k", "s", "real")
+        with patch.object(
+            httpx.AsyncClient, "get", new=AsyncMock(return_value=self._ok_response())
+        ) as mock_get:
+            await real.get_balance("1234567801", "tok")
+        assert mock_get.call_args.kwargs["headers"]["tr_id"] == "TTTC8434R"
+
+        paper = KISClient("k", "s", "paper")
+        with patch.object(
+            httpx.AsyncClient, "get", new=AsyncMock(return_value=self._ok_response())
+        ) as mock_get:
+            await paper.get_balance("1234567801", "tok")
+        assert mock_get.call_args.kwargs["headers"]["tr_id"] == "VTTC8434R"
+
+    def test_invalid_account_type_rejected(self) -> None:
+        with pytest.raises(ValueError, match="unknown account_type"):
+            KISClient("k", "s", "demo")
+
+    def test_tr_ids_map_holds_cancel_entries_for_task8(self) -> None:
+        assert _TR_IDS["real"]["cancel"] == "TTTC0013U"
+        assert _TR_IDS["paper"]["cancel"] == "VTTC0013U"
 
 
 class TestParseBalance:

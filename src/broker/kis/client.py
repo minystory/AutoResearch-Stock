@@ -16,6 +16,26 @@ logger = logging.getLogger("autoresearchstock.broker.kis")
 KIS_REAL_BASE = "https://openapi.koreainvestment.com:9443"
 KIS_PAPER_BASE = "https://openapivts.koreainvestment.com:29443"
 
+# Per-account-type TR IDs (신TR generation; 구TRs deprecated per KIS portal).
+# Task 8 consumes the "cancel" entry.
+_TR_IDS: dict[str, dict[str, str]] = {
+    "paper": {
+        "balance": "VTTC8434R",
+        "buy": "VTTC0012U",
+        "sell": "VTTC0011U",
+        "cancel": "VTTC0013U",
+    },
+    "real": {
+        "balance": "TTTC8434R",
+        "buy": "TTTC0012U",
+        "sell": "TTTC0011U",
+        "cancel": "TTTC0013U",
+    },
+}
+
+# Allowed EXCG_ID_DVSN_CD values (KIS order-cash spec: KRX/NXT/SOR).
+_EXCHANGES = frozenset({"KRX", "NXT", "SOR"})
+
 
 class KISApiError(RuntimeError):
     """Raised when the KIS API returns an error."""
@@ -36,9 +56,12 @@ class KISClient:
         app_secret: str,
         account_type: str = "paper",
     ) -> None:
+        if account_type not in _TR_IDS:
+            raise ValueError(f"unknown account_type: {account_type!r}")
         self._app_key = app_key
         self._app_secret = app_secret
         self._base = KIS_PAPER_BASE if account_type == "paper" else KIS_REAL_BASE
+        self._tr_ids = _TR_IDS[account_type]
         self._http = httpx.AsyncClient(timeout=15.0)
         self._token: _Token | None = None
 
@@ -84,17 +107,26 @@ class KISClient:
                 "authorization": f"Bearer {token}",
                 "appkey": self._app_key,
                 "appsecret": self._app_secret,
-                "tr_id": "VTTC8434R",
+                "tr_id": self._tr_ids["balance"],
             },
         )
         self._raise_on_error(resp, "balance")
         return resp.json()
 
     async def place_order(
-        self, account: str, token: str, code: str, qty: int, price: int, is_buy: bool
+        self,
+        account: str,
+        token: str,
+        code: str,
+        qty: int,
+        price: int,
+        is_buy: bool,
+        exch: str = "KRX",
     ) -> dict:
         """POST /uapi/domestic-stock/v1/trading/order-cash"""
-        tr_id = "VTTC0802U" if is_buy else "VTTC0801U"
+        if exch not in _EXCHANGES:
+            raise ValueError(f"unknown exchange: {exch!r}")
+        tr_id = self._tr_ids["buy"] if is_buy else self._tr_ids["sell"]
         resp = await self._http.post(
             f"{self._base}/uapi/domestic-stock/v1/trading/order-cash",
             json={
@@ -104,6 +136,7 @@ class KISClient:
                 "ORD_DVSN": "00",  # 지정가
                 "ORD_QTY": str(qty),
                 "ORD_UNPR": str(price),
+                "EXCG_ID_DVSN_CD": exch,
             },
             headers={
                 "authorization": f"Bearer {token}",
