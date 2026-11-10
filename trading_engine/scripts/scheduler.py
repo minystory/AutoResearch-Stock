@@ -27,6 +27,7 @@ import io
 import os
 import subprocess
 import sys
+import traceback
 from collections.abc import Callable, Sequence
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -197,6 +198,11 @@ def main() -> int:
             handle.write(f"\n{'=' * 60}\n[Run {now.isoformat()}]\n")
             code = _run_with_retry(handle, now, env)
     except Exception:
+        try:
+            with log_file.open("a", encoding="utf-8") as handle:
+                handle.write(f"[ERROR] unexpected failure:\n{traceback.format_exc()}")
+        except OSError:
+            traceback.print_exc()
         return 1
 
     _update_latest(log_file)

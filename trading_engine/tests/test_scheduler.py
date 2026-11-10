@@ -271,6 +271,7 @@ def test_main_returns_2_and_writes_no_log_when_gate_closed(
 
 def test_main_returns_0_on_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "should_run", lambda *_a, **_k: True)
     monkeypatch.setattr(scheduler, "verify_bars", lambda *_a, **_k: (True, "ok"))
     monkeypatch.setattr(scheduler.subprocess, "run", lambda *_a, **_k: _completed(0))
 
@@ -281,6 +282,7 @@ def test_main_returns_1_when_script_fails_after_retries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "should_run", lambda *_a, **_k: True)
     monkeypatch.setattr(scheduler, "retry_allowed", lambda *_a, **_k: False)
     monkeypatch.setattr(scheduler, "verify_bars", lambda *_a, **_k: (True, "ok"))
     monkeypatch.setattr(scheduler.subprocess, "run", lambda *_a, **_k: _completed(1))
@@ -292,6 +294,7 @@ def test_main_returns_2_on_stale_bar_abort(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "should_run", lambda *_a, **_k: True)
     monkeypatch.setattr(scheduler, "verify_bars", lambda *_a, **_k: (False, "stale bar: 000660"))
     monkeypatch.setattr(scheduler.subprocess, "run", lambda *_a, **_k: _completed(0))
 
@@ -302,6 +305,7 @@ def test_main_returns_1_on_preflight_error_exhausted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "should_run", lambda *_a, **_k: True)
     monkeypatch.setattr(scheduler, "retry_allowed", lambda *_a, **_k: False)
     monkeypatch.setattr(
         scheduler, "verify_bars", lambda *_a, **_k: (False, "preflight error 005930: DNS")
@@ -309,3 +313,20 @@ def test_main_returns_1_on_preflight_error_exhausted(
     monkeypatch.setattr(scheduler.subprocess, "run", lambda *_a, **_k: _completed(0))
 
     assert scheduler.main() == 1
+
+
+def test_main_returns_1_and_records_traceback_on_unexpected_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduler, "should_run", lambda *_a, **_k: True)
+
+    def boom(*_a: object, **_k: object) -> int:
+        raise scheduler.subprocess.TimeoutExpired(cmd=["paper_trade", "--execute"], timeout=120)
+
+    monkeypatch.setattr(scheduler, "_run_with_retry", boom)
+
+    assert scheduler.main() == 1
+    text = _log_text(tmp_path)
+    assert "[ERROR]" in text
+    assert "TimeoutExpired" in text
