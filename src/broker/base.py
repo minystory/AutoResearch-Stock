@@ -74,6 +74,9 @@ class Order:
     filled_quantity: int
     status: OrderStatusKind
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    # KIS 한국거래소전송주문조직번호 from the order-cash response output.
+    # Needed as KRX_FWDG_ORD_ORGNO when cancelling via order-rvsecncl.
+    krx_fwdg_ord_orgno: str = ""
 
 
 class BrokerAdapter(Protocol):

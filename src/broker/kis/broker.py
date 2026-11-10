@@ -118,6 +118,9 @@ class KISBroker:
                 self._account, token, code, qty, order_price, is_buy=True
             )
             result = _parse_order_result(raw, OrderSide.BUY)
+            output = raw.get("output", {})
+            if not isinstance(output, dict):
+                output = {}
             self._orders.append(
                 Order(
                     order_id=result.order_id,
@@ -128,6 +131,7 @@ class KISBroker:
                     filled_quantity=0,
                     status=OrderStatusKind.PENDING,
                     created_at=datetime.now(UTC),
+                    krx_fwdg_ord_orgno=str(output.get("KRX_FWDG_ORD_ORGNO") or ""),
                 )
             )
             return result
@@ -146,6 +150,9 @@ class KISBroker:
                 self._account, token, code, qty, order_price, is_buy=False
             )
             result = _parse_order_result(raw, OrderSide.SELL)
+            output = raw.get("output", {})
+            if not isinstance(output, dict):
+                output = {}
             self._orders.append(
                 Order(
                     order_id=result.order_id,
@@ -156,6 +163,7 @@ class KISBroker:
                     filled_quantity=0,
                     status=OrderStatusKind.PENDING,
                     created_at=datetime.now(UTC),
+                    krx_fwdg_ord_orgno=str(output.get("KRX_FWDG_ORD_ORGNO") or ""),
                 )
             )
             return result
@@ -164,10 +172,44 @@ class KISBroker:
                 "", code, OrderSide.SELL, qty, price, OrderStatusKind.REJECTED, str(e)
             )
 
-    async def cancel_order(self, order_id: str) -> bool:
-        # KIS cancel order requires separate API; stub for now
-        logger.warning("KIS cancel_order not yet implemented")
-        return False
+    async def cancel_order(self, order_id: str, exch: str = "KRX") -> bool:
+        pos = next(
+            (
+                i
+                for i, o in enumerate(self._orders)
+                if o.order_id == order_id and o.status == OrderStatusKind.PENDING
+            ),
+            None,
+        )
+        if pos is None:
+            return False
+        o = self._orders[pos]
+        token = await self._client.ensure_token()
+        try:
+            await self._client.cancel_order(
+                self._account,
+                token,
+                o.krx_fwdg_ord_orgno,
+                o.order_id,
+                o.quantity,
+                o.price,
+                exch=exch,
+            )
+        except KISApiError:
+            logger.exception("Failed to cancel KIS order %s", order_id)
+            return False
+        self._orders[pos] = Order(
+            order_id=o.order_id,
+            code=o.code,
+            side=o.side,
+            quantity=o.quantity,
+            price=o.price,
+            filled_quantity=o.filled_quantity,
+            status=OrderStatusKind.CANCELLED,
+            created_at=o.created_at,
+            krx_fwdg_ord_orgno=o.krx_fwdg_ord_orgno,
+        )
+        return True
 
     async def get_order_status(self, order_id: str) -> OrderStatusKind:
         for o in self._orders:

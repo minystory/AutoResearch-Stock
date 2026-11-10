@@ -314,3 +314,145 @@ class TestRtCdAndOrderTracking:
             result = await broker.place_buy_order("005930", 10, 50000)
         assert result.status == OrderStatusKind.REJECTED
         assert await broker.get_today_orders() == []
+
+
+class TestCancelOrder:
+    """Task 8 (RT-03): cancel via POST order-rvsecncl."""
+
+    @staticmethod
+    def _http_ok(payload: dict) -> AsyncMock:
+        mock_resp = AsyncMock()
+        mock_resp.is_success = True
+        mock_resp.json = lambda: payload
+        return mock_resp
+
+    @staticmethod
+    def _place_payload() -> dict:
+        return {
+            "rt_cd": "0",
+            "msg_cd": "APBK0013",
+            "msg1": "주문 성공",
+            "output": {
+                "KRX_FWDG_ORD_ORGNO": "00950",
+                "ODNO": "0001234567",
+                "ORD_TMD": "123456",
+            },
+        }
+
+    @staticmethod
+    def _cancel_payload() -> dict:
+        return {
+            "rt_cd": "0",
+            "msg_cd": "APBK0013",
+            "msg1": "취소 성공",
+            "output": {"KRX_FWDG_ORD_ORGNO": "00950", "ODNO": "0001234568"},
+        }
+
+    @pytest.mark.asyncio
+    async def test_cancel_pending_order_marks_cancelled(self) -> None:
+        broker = KISBroker("k", "s", "1234567801", "paper")
+        place_resp = self._http_ok(self._place_payload())
+        cancel_resp = self._http_ok(self._cancel_payload())
+        with (
+            patch(
+                "src.broker.kis.client.KISClient.ensure_token",
+                new=AsyncMock(return_value="tok"),
+            ),
+            patch.object(
+                httpx.AsyncClient,
+                "post",
+                new=AsyncMock(side_effect=[place_resp, cancel_resp]),
+            ) as mock_post,
+        ):
+            result = await broker.place_buy_order("005930", 10, 50000)
+            assert result.status == OrderStatusKind.PENDING
+            assert await broker.cancel_order("0001234567") is True
+        assert await broker.get_order_status("0001234567") == OrderStatusKind.CANCELLED
+        cancel_kwargs = mock_post.call_args.kwargs
+        cancel_url = mock_post.call_args.args[0]
+        assert cancel_url.endswith("/uapi/domestic-stock/v1/trading/order-rvsecncl")
+        assert cancel_kwargs["headers"]["tr_id"] == "VTTC0013U"
+        body = cancel_kwargs["json"]
+        assert body["KRX_FWDG_ORD_ORGNO"] == "00950"
+        assert body["ORGN_ODNO"] == "0001234567"
+        assert body["RVSE_CNCL_DVSN_CD"] == "02"
+        assert body["QTY_ALL_ORD_YN"] == "Y"
+        assert body["ORD_DVSN"] == "00"
+        assert body["ORD_QTY"] == "10"
+        assert body["EXCG_ID_DVSN_CD"] == "KRX"
+
+    @pytest.mark.asyncio
+    async def test_cancel_unknown_order_returns_false_without_api_call(self) -> None:
+        broker = KISBroker("k", "s", "1234567801", "paper")
+        with (
+            patch(
+                "src.broker.kis.client.KISClient.ensure_token",
+                new=AsyncMock(return_value="tok"),
+            ),
+            patch.object(
+                httpx.AsyncClient,
+                "post",
+                new=AsyncMock(return_value=self._http_ok(self._cancel_payload())),
+            ) as mock_post,
+        ):
+            assert await broker.cancel_order("0009999999") is False
+        assert mock_post.call_count == 0
+
+    @pytest.mark.asyncio
+    async def test_cancel_rejected_on_rt_cd_nonzero(self) -> None:
+        broker = KISBroker("k", "s", "1234567801", "paper")
+        rejected = {"rt_cd": "1", "msg_cd": "APBK0910", "msg1": "취소 실패", "output": {}}
+        with (
+            patch(
+                "src.broker.kis.client.KISClient.ensure_token",
+                new=AsyncMock(return_value="tok"),
+            ),
+            patch.object(
+                httpx.AsyncClient,
+                "post",
+                new=AsyncMock(
+                    side_effect=[self._http_ok(self._place_payload()), self._http_ok(rejected)]
+                ),
+            ),
+        ):
+            await broker.place_buy_order("005930", 10, 50000)
+            assert await broker.cancel_order("0001234567") is False
+        assert await broker.get_order_status("0001234567") == OrderStatusKind.PENDING
+
+    @pytest.mark.asyncio
+    async def test_cancel_real_account_uses_tttc0013u(self) -> None:
+        broker = KISBroker("k", "s", "1234567801", "real")
+        place_resp = self._http_ok(self._place_payload())
+        cancel_resp = self._http_ok(self._cancel_payload())
+        with (
+            patch(
+                "src.broker.kis.client.KISClient.ensure_token",
+                new=AsyncMock(return_value="tok"),
+            ),
+            patch.object(
+                httpx.AsyncClient,
+                "post",
+                new=AsyncMock(side_effect=[place_resp, cancel_resp]),
+            ) as mock_post,
+        ):
+            await broker.place_buy_order("005930", 10, 50000)
+            assert await broker.cancel_order("0001234567") is True
+        assert mock_post.call_args.kwargs["headers"]["tr_id"] == "TTTC0013U"
+
+    @pytest.mark.asyncio
+    async def test_cancel_invalid_exch_rejected(self) -> None:
+        broker = KISBroker("k", "s", "1234567801", "paper")
+        with (
+            patch(
+                "src.broker.kis.client.KISClient.ensure_token",
+                new=AsyncMock(return_value="tok"),
+            ),
+            patch.object(
+                httpx.AsyncClient,
+                "post",
+                new=AsyncMock(return_value=self._http_ok(self._place_payload())),
+            ),
+        ):
+            await broker.place_buy_order("005930", 10, 50000)
+            with pytest.raises(ValueError, match="unknown exchange"):
+                await broker.cancel_order("0001234567", exch="XXX")

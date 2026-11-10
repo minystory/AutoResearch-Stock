@@ -153,6 +153,46 @@ class KISClient:
         order_data: dict[str, Any] = resp.json()
         return order_data
 
+    async def cancel_order(
+        self,
+        account: str,
+        token: str,
+        krx_fwdg_ord_orgno: str,
+        orgn_odno: str,
+        qty: int,
+        price: int | None,
+        exch: str = "KRX",
+    ) -> dict[str, Any]:
+        """POST /uapi/domestic-stock/v1/trading/order-rvsecncl (full cancel)."""
+        if exch not in _EXCHANGES:
+            raise ValueError(f"unknown exchange: {exch!r}")
+        resp = await self._http.post(
+            f"{self._base}/uapi/domestic-stock/v1/trading/order-rvsecncl",
+            json={
+                "CANO": account[:8],
+                "ACNT_PRDT_CD": account[8:],
+                "KRX_FWDG_ORD_ORGNO": krx_fwdg_ord_orgno,
+                "ORGN_ODNO": orgn_odno,
+                "ORD_DVSN": "00",  # 지정가 (matches place_order)
+                "RVSE_CNCL_DVSN_CD": "02",  # 취소
+                "ORD_QTY": str(qty),
+                "ORD_UNPR": str(price or 0),
+                "QTY_ALL_ORD_YN": "Y",  # 전량 취소
+                "EXCG_ID_DVSN_CD": exch,
+            },
+            headers={
+                "authorization": f"Bearer {token}",
+                "appkey": self._app_key,
+                "appsecret": self._app_secret,
+                "tr_id": self._tr_ids["cancel"],
+                # NOTE: hashkey header intentionally omitted — KIS lists it
+                # as optional (orders accepted without it; Task 7 verdict).
+            },
+        )
+        self._raise_on_error(resp, "cancel")
+        cancel_data: dict[str, Any] = resp.json()
+        return cancel_data
+
     async def close(self) -> None:
         await self._http.aclose()
 
