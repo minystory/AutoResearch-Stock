@@ -36,7 +36,7 @@ from typing import TextIO
 from zoneinfo import ZoneInfo
 
 import pandas as pd
-from trading_calendar import is_trading_day
+from trading_calendar import POSITION_YEARS, is_trading_day
 
 LOG_DIR = Path("/app/logs")
 REPORT_DIR = Path("/app/reports/paper_trading")
@@ -76,7 +76,7 @@ def should_run(now: datetime | None = None) -> bool:
     if "--force" in sys.argv:
         return True
     current = now or datetime.now(KST)
-    if not is_trading_day(current.date()):
+    if not is_trading_day(current.date(), POSITION_YEARS):
         return False
     # 15:45: 15:30 종가 발표 후 버퍼. 16:00: 상한(16:05부터 시간외단일가 혼입).
     local_time = current.timetz().replace(tzinfo=None)

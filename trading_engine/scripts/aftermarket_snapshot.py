@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
+from trading_calendar import SNAPSHOT_YEARS
 from trading_calendar import is_trading_day as calendar_is_trading_day
 
 KST = ZoneInfo("Asia/Seoul")
@@ -134,7 +135,7 @@ def now_kst() -> datetime:
 
 def is_trading_day(day: date) -> bool:
     """거래일 판정. trading_calendar.is_trading_day로 위임 (RT-09)."""
-    return calendar_is_trading_day(day)
+    return calendar_is_trading_day(day, SNAPSHOT_YEARS)
 
 
 def in_time_gate(moment: datetime) -> bool:

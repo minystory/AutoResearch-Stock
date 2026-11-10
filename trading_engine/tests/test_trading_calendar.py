@@ -3,12 +3,26 @@
 from __future__ import annotations
 
 import sys
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from trading_calendar import TEMP_HOLIDAYS, is_trading_day, next_trading_day_str
+import holidays as py_holidays
+import scheduler
+from aftermarket_snapshot import is_trading_day as snapshot_is_trading_day
+from position_tracker import next_trading_day as position_next_trading_day
+from trading_calendar import (
+    EXTRA_HOLIDAYS,
+    POSITION_YEARS,
+    SNAPSHOT_YEARS,
+    TEMP_HOLIDAYS,
+    is_trading_day,
+    next_trading_day_str,
+)
+
+KST = ZoneInfo("Asia/Seoul")
 
 
 def test_temp_holidays_keeps_verified_sep28_correction() -> None:
@@ -26,7 +40,7 @@ def test_next_trading_day_includes_sep28() -> None:
     assert next_trading_day_str("2026-09-27") == "2026-09-28"
 
 
-def test_temp_holidays_addition_corrects_unregistered_holiday() -> None:
+def test_temp_holidays_overrides_library_holiday_as_trading() -> None:
     # 라이브러리가 휴일로 아는 날짜(한글날)를 TEMP_HOLIDAYS에 추가하면 거래일로 보정.
     assert is_trading_day(date(2026, 10, 9)) is False
     TEMP_HOLIDAYS.add(date(2026, 10, 9))
@@ -35,3 +49,46 @@ def test_temp_holidays_addition_corrects_unregistered_holiday() -> None:
     finally:
         TEMP_HOLIDAYS.discard(date(2026, 10, 9))
     assert is_trading_day(date(2026, 10, 9)) is False
+
+
+def test_extra_holidays_skip_and_win_over_temp() -> None:
+    EXTRA_HOLIDAYS.add(date(2026, 9, 28))
+    try:
+        assert is_trading_day(date(2026, 9, 28)) is False
+        assert next_trading_day_str("2026-09-25") == "2026-09-29"
+    finally:
+        EXTRA_HOLIDAYS.discard(date(2026, 9, 28))
+    assert is_trading_day(date(2026, 9, 28)) is True
+
+
+def test_2030_holiday_range_matches_base_per_caller() -> None:
+    # 2030-10-03(목, 개천절)은 설치 라이브러리의 진짜 2030 KR 휴일.
+    # 설치 라이브러리는 조회 시 연도를 확장하므로 BASE range(2026, 2030)도
+    # 2030 휴일을 인식한다. 양 경로 모두 BASE 테이블과 바이트 동일해야 한다.
+    base_position = py_holidays.KR(years=range(2026, 2030))
+    base_snapshot = py_holidays.country_holidays("KR", years=range(2026, 2031))
+    sample = [
+        date(2026, 9, 25),
+        date(2026, 9, 28),
+        date(2026, 10, 9),
+        date(2029, 12, 31),
+        date(2030, 1, 1),
+        date(2030, 10, 2),
+        date(2030, 10, 3),
+        date(2030, 12, 25),
+    ]
+    for day in sample:
+        assert is_trading_day(day, POSITION_YEARS) == _base_is_trading(day, base_position, set())
+        assert is_trading_day(day, SNAPSHOT_YEARS) == _base_is_trading(
+            day, base_snapshot, {date(2026, 9, 28)}
+        )
+    assert position_next_trading_day("2030-10-02") == "2030-10-04"
+    assert snapshot_is_trading_day(date(2030, 10, 3)) is False
+    assert scheduler.should_run(datetime(2030, 10, 3, 15, 45, tzinfo=KST)) is False
+
+
+def _base_is_trading(day: date, table: py_holidays.HolidayBase, excluded: set[date]) -> bool:
+    """BASE 3파일의 기존 판정식을 독립 테이블로 재현한다."""
+    if day in excluded:
+        return True
+    return day.weekday() < 5 and day.isoformat() not in table

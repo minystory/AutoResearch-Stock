@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 from typing import Callable, Optional
 
-from trading_calendar import next_trading_day_str
+from trading_calendar import EXTRA_HOLIDAYS, POSITION_YEARS, next_trading_day_str
 
 QUANTITY = 10  # ponytail: 고정 10주. 자본 기반 사이징은 별도 작업.
 FEE_RATE = 0.00015  # 0.015%
@@ -25,10 +25,13 @@ HOLD_DAYS = 20  # S-003 Hold 20 Trading Days
 
 NextTradingDayFn = Callable[[str], str]
 
+# 호환 핸들: 구 KRX_HOLIDAYS_EXTRA. 모듈 EXTRA_HOLIDAYS와 동일 객체.
+KRX_HOLIDAYS_EXTRA = EXTRA_HOLIDAYS
+
 
 def next_trading_day(date_str: str) -> str:
     """다음 거래일. trading_calendar.next_trading_day_str로 위임 (RT-09)."""
-    return next_trading_day_str(date_str)
+    return next_trading_day_str(date_str, POSITION_YEARS)
 
 
 def compute_exit_date(entry_date: str, next_trading_day: NextTradingDayFn) -> str:
