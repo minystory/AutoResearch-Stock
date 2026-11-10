@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 
 from src.broker.base import BrokerAdapter, OrderResult
+from src.broker.kis.client import KISApiError
 
 logger = logging.getLogger("autoresearchstock.portfolio")
 
@@ -46,7 +47,11 @@ class PortfolioManager:
         Returns:
             (allowed, reason) — reason is empty if allowed.
         """
-        positions = await self._broker.get_positions()
+        try:
+            positions = await self._broker.get_positions()
+        except KISApiError:
+            logger.exception("Entry check blocked for %s: positions unavailable", code)
+            return False, "positions unavailable"
 
         if len(positions) >= self._max_positions:
             return False, f"Max positions ({self._max_positions}) reached"
@@ -55,7 +60,11 @@ class PortfolioManager:
             return False, f"Already holding {code}"
 
         if sector:
-            sector_exposure = await self._sector_exposure(sector)
+            try:
+                sector_exposure = await self._sector_exposure(sector)
+            except KISApiError:
+                logger.exception("Entry check blocked for %s: exposure unknown", code)
+                return False, "exposure unknown"
             if sector_exposure >= self._max_sector_pct:
                 return (
                     False,
@@ -109,13 +118,17 @@ class PortfolioManager:
         Returns:
             OrderResult if successful, None if rejected by constraints.
         """
-        allowed, reason = await self.can_enter(code, sector)
-        if not allowed:
-            logger.info("Entry blocked for %s: %s", code, reason)
-            return None
+        try:
+            allowed, reason = await self.can_enter(code, sector)
+            if not allowed:
+                logger.info("Entry blocked for %s: %s", code, reason)
+                return None
 
-        qty = await self.calculate_size(entry_price, stop_loss, atr)
-        if qty <= 0:
+            qty = await self.calculate_size(entry_price, stop_loss, atr)
+            if qty <= 0:
+                return None
+        except KISApiError:
+            logger.exception("Entry blocked for %s: broker lookup failed", code)
             return None
 
         self._sectors[code] = sector
@@ -123,7 +136,11 @@ class PortfolioManager:
 
     async def exit(self, code: str) -> OrderResult | None:
         """Exit a position. Returns None if no position exists."""
-        positions = await self._broker.get_positions()
+        try:
+            positions = await self._broker.get_positions()
+        except KISApiError:
+            logger.exception("Exit blocked for %s: positions unavailable", code)
+            return None
         pos = next((p for p in positions if p.code == code), None)
         if pos is None:
             return None

@@ -456,3 +456,39 @@ class TestCancelOrder:
             await broker.place_buy_order("005930", 10, 50000)
             with pytest.raises(ValueError, match="unknown exchange"):
                 await broker.cancel_order("0001234567", exch="XXX")
+
+
+class TestBalancePositionErrorPropagation:
+    """Task 9 (RT-04): balance/position lookup failures propagate (fail closed)."""
+
+    @pytest.mark.asyncio
+    async def test_get_balance_propagates_kis_api_error(self) -> None:
+        broker = KISBroker("k", "s", "1234567801", "paper")
+        with (
+            patch(
+                "src.broker.kis.client.KISClient.ensure_token",
+                new=AsyncMock(return_value="tok"),
+            ),
+            patch(
+                "src.broker.kis.client.KISClient.get_balance",
+                new=AsyncMock(side_effect=KISApiError("balance boom")),
+            ),
+            pytest.raises(KISApiError),
+        ):
+            await broker.get_balance()
+
+    @pytest.mark.asyncio
+    async def test_get_positions_propagates_kis_api_error(self) -> None:
+        broker = KISBroker("k", "s", "1234567801", "paper")
+        with (
+            patch(
+                "src.broker.kis.client.KISClient.ensure_token",
+                new=AsyncMock(return_value="tok"),
+            ),
+            patch(
+                "src.broker.kis.client.KISClient.get_balance",
+                new=AsyncMock(side_effect=KISApiError("positions boom")),
+            ),
+            pytest.raises(KISApiError),
+        ):
+            await broker.get_positions()

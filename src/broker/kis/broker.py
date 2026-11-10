@@ -95,14 +95,11 @@ class KISBroker:
             return _parse_balance(raw)
         except KISApiError:
             logger.exception("Failed to fetch KIS balance")
-            return Balance(0, 0, 0)
+            raise
 
     async def get_positions(self) -> list[Position]:
         token = await self._client.ensure_token()
-        try:
-            raw = await self._client.get_balance(self._account, token)
-        except KISApiError:
-            return []
+        raw = await self._client.get_balance(self._account, token)
         output1 = raw.get("output1", [])
         if isinstance(output1, dict):
             output1 = [output1]

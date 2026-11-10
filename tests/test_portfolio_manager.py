@@ -5,6 +5,14 @@ from __future__ import annotations
 
 import pytest
 
+from src.broker.base import (
+    Balance,
+    Order,
+    OrderResult,
+    OrderStatusKind,
+    Position,
+)
+from src.broker.kis.client import KISApiError
 from src.broker.paper import PaperBroker
 from src.portfolio import PortfolioManager
 
@@ -128,3 +136,95 @@ class TestSectorExposure:
         await pm.exit("005930")
         exposure = await pm._sector_exposure("IT")
         assert exposure == 0.0
+
+
+class _FailingBroker:
+    """Minimal BrokerAdapter stub with configurable KISApiError failures."""
+
+    def __init__(
+        self,
+        *,
+        fail_balance: bool = False,
+        fail_positions: bool = False,
+        balance: Balance | None = None,
+    ) -> None:
+        self._fail_balance = fail_balance
+        self._fail_positions = fail_positions
+        self._balance = balance or Balance(10_000_000, 10_000_000, 10_000_000)
+        self.buy_called = False
+
+    @property
+    def is_paper(self) -> bool:
+        return True
+
+    async def get_balance(self) -> Balance:
+        if self._fail_balance:
+            raise KISApiError("balance unavailable")
+        return self._balance
+
+    async def get_positions(self) -> list[Position]:
+        if self._fail_positions:
+            raise KISApiError("positions unavailable")
+        return []
+
+    async def place_buy_order(
+        self, code: str, qty: int, price: int | None = None
+    ) -> OrderResult:
+        self.buy_called = True
+        raise AssertionError(f"must not place order when lookups fail ({code} x{qty} @ {price})")
+
+    async def place_sell_order(
+        self, code: str, qty: int, price: int | None = None
+    ) -> OrderResult:
+        raise AssertionError(f"must not place order when lookups fail ({code} x{qty} @ {price})")
+
+    async def cancel_order(self, order_id: str) -> bool:  # noqa: ARG002
+        return False
+
+    async def get_order_status(self, order_id: str) -> OrderStatusKind:  # noqa: ARG002
+        return OrderStatusKind.REJECTED
+
+    async def get_today_orders(self) -> list[Order]:
+        return []
+
+
+class TestFailClosedOnBrokerErrors:
+    """Task 9 (RT-04): lookup failure blocks entry/exit (fail closed)."""
+
+    @pytest.mark.asyncio
+    async def test_enter_returns_none_when_balance_unavailable(self) -> None:
+        broker = _FailingBroker(fail_balance=True)
+        pm = PortfolioManager(broker)
+        result = await pm.enter("005930", "", 50000, 47000)
+        assert result is None
+        assert broker.buy_called is False
+
+    @pytest.mark.asyncio
+    async def test_can_enter_blocked_when_positions_unavailable(self) -> None:
+        broker = _FailingBroker(fail_positions=True)
+        pm = PortfolioManager(broker)
+        allowed, reason = await pm.can_enter("005930", "")
+        assert allowed is False
+        assert reason == "positions unavailable"
+
+    @pytest.mark.asyncio
+    async def test_calculate_size_raises_on_balance_error(self) -> None:
+        broker = _FailingBroker(fail_balance=True)
+        pm = PortfolioManager(broker)
+        with pytest.raises(KISApiError):
+            await pm.calculate_size(50000, 47000)
+
+    @pytest.mark.asyncio
+    async def test_exit_returns_none_when_positions_unavailable(self) -> None:
+        broker = _FailingBroker(fail_positions=True)
+        pm = PortfolioManager(broker)
+        result = await pm.exit("005930")
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_can_enter_blocked_when_exposure_unknown(self) -> None:
+        broker = _FailingBroker(fail_balance=True)
+        pm = PortfolioManager(broker)
+        allowed, reason = await pm.can_enter("005930", "IT")
+        assert allowed is False
+        assert reason == "exposure unknown"
