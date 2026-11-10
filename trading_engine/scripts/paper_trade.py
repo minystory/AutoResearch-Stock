@@ -48,6 +48,8 @@ TRADES_FILE = "/app/reports/paper_trading/trades.json"
 HOLD_DAYS = 20
 INITIAL_CAPITAL = Decimal("10000000")
 
+CORPORATE_ACTION_EXCLUSIONS: set[str] = set()
+
 
 class DataGapError(Exception):
     """수집 종목이 5종목 고정 벤치마크와 불일치할 때 발생. 조용한 벤치마크 변경 방지."""
@@ -102,6 +104,10 @@ def compute_signals(data):
         is_bear = br20 <= -5
         is_entry = not is_bear and r20 > 0 and r5 <= -5
         regime = "BEAR" if is_bear else ("BULL" if br20 > 5 else "NEUTRAL")
+        is_excluded = sym in CORPORATE_ACTION_EXCLUSIONS
+        if is_excluded:
+            print(f"  [EXCLUDED corp-action] {sym}")
+            is_entry = False
         signal_date = str(d["timestamp"].iloc[t].date())
         exec_date = next_trading_day(signal_date) if is_entry else None
         expected_exit_date = compute_exit_date(exec_date, next_trading_day) if is_entry else None
@@ -117,7 +123,9 @@ def compute_signals(data):
             "benchmark_20d_return": br20,
             "symbol_20d_return": r20,
             "symbol_5d_return": r5,
-            "signal": "ENTRY" if is_entry else ("BEAR_SKIP" if is_bear else "HOLD"),
+            "signal": "HOLD"
+            if is_excluded
+            else ("ENTRY" if is_entry else ("BEAR_SKIP" if is_bear else "HOLD")),
             "execution_date": exec_date,
             "expected_entry_price": round(float(c[-1]), 0) if is_entry else None,
             "expected_exit_date": expected_exit_date,

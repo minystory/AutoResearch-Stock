@@ -65,6 +65,32 @@ def test_compute_signals_raises_on_partial_data() -> None:
         compute_signals(four_symbol_data())
 
 
+def test_corporate_action_exclusions_default_empty() -> None:
+    assert not paper_trade.CORPORATE_ACTION_EXCLUSIONS
+
+
+def test_excluded_symbol_forced_hold_with_log(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = SYMBOLS[0]
+    monkeypatch.setattr(paper_trade, "CORPORATE_ACTION_EXCLUSIONS", {target})
+    signals = compute_signals(full_entry_data())
+    by_sym = {s["symbol"]: s for s in signals}
+    assert by_sym[target]["signal"] == "HOLD"
+    assert by_sym[target]["execution_date"] is None
+    assert by_sym[target]["expected_entry_price"] is None
+    assert by_sym[target]["expected_exit_date"] is None
+    for sym in SYMBOLS[1:]:
+        assert by_sym[sym]["signal"] == "ENTRY"
+    assert f"[EXCLUDED corp-action] {target}" in capsys.readouterr().out
+
+
+def test_exclusion_runs_after_gap_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(paper_trade, "CORPORATE_ACTION_EXCLUSIONS", {SYMBOLS[4]})
+    with pytest.raises(DataGapError):
+        compute_signals(four_symbol_data())
+
+
 def test_main_gap_does_not_overwrite_signals_and_positions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
