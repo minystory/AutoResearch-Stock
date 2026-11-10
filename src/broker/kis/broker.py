@@ -4,6 +4,8 @@ AutoResearchStock — KIS OpenAPI broker implementing BrokerAdapter.
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
+from typing import Any
 
 from src.broker.base import (
     Balance,
@@ -18,7 +20,7 @@ from src.broker.kis.client import KISApiError, KISClient
 logger = logging.getLogger("autoresearchstock.broker.kis")
 
 
-def _parse_balance(raw: dict) -> Balance:
+def _parse_balance(raw: dict[str, Any]) -> Balance:
     output2 = raw.get("output2", [])
     if isinstance(output2, dict):
         output2 = [output2]
@@ -29,7 +31,7 @@ def _parse_balance(raw: dict) -> Balance:
     return Balance(total_krw=total, available_krw=available, total_value_krw=value)
 
 
-def _parse_position(item: dict) -> Position:
+def _parse_position(item: dict[str, Any]) -> Position:
     return Position(
         code=item.get("pdno", ""),
         name=item.get("prdt_name", ""),
@@ -41,10 +43,17 @@ def _parse_position(item: dict) -> Position:
     )
 
 
-def _parse_order_result(raw: dict, side: OrderSide) -> OrderResult:
+def _parse_order_result(raw: dict[str, Any], side: OrderSide) -> OrderResult:
     output = raw.get("output", {})
+    if not isinstance(output, dict):
+        output = {}
+    # KIS order-cash replies use uppercase keys (ODNO/ORD_TMD); accept
+    # lowercase as well for forward tolerance.
+    odno = str(output.get("ODNO") or output.get("odno") or "")
+    if not odno:
+        raise KISApiError(f"KIS order rejected: missing odno (msg={raw.get('msg1', '')})")
     return OrderResult(
-        order_id=output.get("odno", ""),
+        order_id=odno,
         code=output.get("pdno", ""),
         side=side,
         quantity=int(output.get("ord_qty", 0)),
@@ -108,9 +117,24 @@ class KISBroker:
             raw = await self._client.place_order(
                 self._account, token, code, qty, order_price, is_buy=True
             )
-            return _parse_order_result(raw, OrderSide.BUY)
+            result = _parse_order_result(raw, OrderSide.BUY)
+            self._orders.append(
+                Order(
+                    order_id=result.order_id,
+                    code=code,
+                    side=OrderSide.BUY,
+                    quantity=qty,
+                    price=price,
+                    filled_quantity=0,
+                    status=OrderStatusKind.PENDING,
+                    created_at=datetime.now(UTC),
+                )
+            )
+            return result
         except KISApiError as e:
-            return OrderResult("", code, OrderSide.BUY, qty, price, OrderStatusKind.REJECTED, str(e))
+            return OrderResult(
+                "", code, OrderSide.BUY, qty, price, OrderStatusKind.REJECTED, str(e)
+            )
 
     async def place_sell_order(
         self, code: str, qty: int, price: int | None = None
@@ -121,9 +145,24 @@ class KISBroker:
             raw = await self._client.place_order(
                 self._account, token, code, qty, order_price, is_buy=False
             )
-            return _parse_order_result(raw, OrderSide.SELL)
+            result = _parse_order_result(raw, OrderSide.SELL)
+            self._orders.append(
+                Order(
+                    order_id=result.order_id,
+                    code=code,
+                    side=OrderSide.SELL,
+                    quantity=qty,
+                    price=price,
+                    filled_quantity=0,
+                    status=OrderStatusKind.PENDING,
+                    created_at=datetime.now(UTC),
+                )
+            )
+            return result
         except KISApiError as e:
-            return OrderResult("", code, OrderSide.SELL, qty, price, OrderStatusKind.REJECTED, str(e))
+            return OrderResult(
+                "", code, OrderSide.SELL, qty, price, OrderStatusKind.REJECTED, str(e)
+            )
 
     async def cancel_order(self, order_id: str) -> bool:
         # KIS cancel order requires separate API; stub for now

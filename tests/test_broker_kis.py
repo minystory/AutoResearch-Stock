@@ -8,9 +8,11 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
+from src.broker.base import OrderStatusKind
 from src.broker.kis.broker import KISBroker, _parse_balance, _parse_position
 from src.broker.kis.client import (
     _TR_IDS,
+    KISApiError,
     KISClient,
 )
 
@@ -194,3 +196,121 @@ class TestKISBroker:
             })):
                 balance = await broker.get_balance()
                 assert balance.total_krw == 5000000
+
+
+class TestRaiseOnErrorRtCd:
+    """Task 7 (RT-03): client rejects non-"0" rt_cd even on HTTP 200."""
+
+    @staticmethod
+    def _http_ok(payload: dict) -> AsyncMock:
+        mock_resp = AsyncMock()
+        mock_resp.is_success = True
+        mock_resp.json = lambda: payload
+        return mock_resp
+
+    @pytest.mark.asyncio
+    async def test_rt_cd_nonzero_raises(self) -> None:
+        client = KISClient("k", "s", "paper")
+        payload = {"rt_cd": "1", "msg_cd": "APBK0910", "msg1": "주문 실패", "output": {}}
+        with (
+            patch.object(
+                httpx.AsyncClient, "post", new=AsyncMock(return_value=self._http_ok(payload))
+            ),
+            pytest.raises(KISApiError),
+        ):
+            await client.place_order("1234567801", "tok", "005930", 10, 50000, is_buy=True)
+
+    @pytest.mark.asyncio
+    async def test_rt_cd_zero_passes(self) -> None:
+        client = KISClient("k", "s", "paper")
+        payload = {"rt_cd": "0", "msg1": "정상", "output": {"ODNO": "1"}}
+        with patch.object(
+            httpx.AsyncClient, "post", new=AsyncMock(return_value=self._http_ok(payload))
+        ):
+            raw = await client.place_order("1234567801", "tok", "005930", 10, 50000, is_buy=True)
+        assert raw["rt_cd"] == "0"
+
+
+class TestRtCdAndOrderTracking:
+    """Task 7 (RT-03): rt_cd rejection maps to REJECTED; success is tracked PENDING."""
+
+    @staticmethod
+    def _http_ok(payload: dict) -> AsyncMock:
+        mock_resp = AsyncMock()
+        mock_resp.is_success = True
+        mock_resp.json = lambda: payload
+        return mock_resp
+
+    @pytest.mark.asyncio
+    async def test_place_buy_order_rejected_on_rt_cd_nonzero(self) -> None:
+        broker = KISBroker("k", "s", "1234567801", "paper")
+        payload = {"rt_cd": "1", "msg_cd": "APBK0910", "msg1": "주문 실패", "output": {}}
+        with (
+            patch(
+                "src.broker.kis.client.KISClient.ensure_token",
+                new=AsyncMock(return_value="tok"),
+            ),
+            patch.object(
+                httpx.AsyncClient, "post", new=AsyncMock(return_value=self._http_ok(payload))
+            ),
+        ):
+            result = await broker.place_buy_order("005930", 10, 50000)
+        assert result.status == OrderStatusKind.REJECTED
+
+    @pytest.mark.asyncio
+    async def test_place_sell_order_rejected_on_rt_cd_nonzero(self) -> None:
+        broker = KISBroker("k", "s", "1234567801", "paper")
+        payload = {"rt_cd": "7", "msg_cd": "APBK0670", "msg1": "매도 실패", "output": {}}
+        with (
+            patch(
+                "src.broker.kis.client.KISClient.ensure_token",
+                new=AsyncMock(return_value="tok"),
+            ),
+            patch.object(
+                httpx.AsyncClient, "post", new=AsyncMock(return_value=self._http_ok(payload))
+            ),
+        ):
+            result = await broker.place_sell_order("005930", 10, 50000)
+        assert result.status == OrderStatusKind.REJECTED
+
+    @pytest.mark.asyncio
+    async def test_successful_order_tracked_pending(self) -> None:
+        broker = KISBroker("k", "s", "1234567801", "paper")
+        payload = {
+            "rt_cd": "0",
+            "msg_cd": "APBK0013",
+            "msg1": "주문 성공",
+            "output": {"KRX_FWDG_ORD_ORGNO": "00950", "ODNO": "0001234567", "ORD_TMD": "123456"},
+        }
+        with (
+            patch(
+                "src.broker.kis.client.KISClient.ensure_token",
+                new=AsyncMock(return_value="tok"),
+            ),
+            patch.object(
+                httpx.AsyncClient, "post", new=AsyncMock(return_value=self._http_ok(payload))
+            ),
+        ):
+            result = await broker.place_buy_order("005930", 10, 50000)
+        assert result.status == OrderStatusKind.PENDING
+        assert result.order_id == "0001234567"
+        assert await broker.get_order_status("0001234567") == OrderStatusKind.PENDING
+        orders = await broker.get_today_orders()
+        assert [o.order_id for o in orders] == ["0001234567"]
+
+    @pytest.mark.asyncio
+    async def test_missing_odno_rejected_without_recording(self) -> None:
+        broker = KISBroker("k", "s", "1234567801", "paper")
+        payload = {"rt_cd": "0", "msg_cd": "APBK0013", "msg1": "ok", "output": {}}
+        with (
+            patch(
+                "src.broker.kis.client.KISClient.ensure_token",
+                new=AsyncMock(return_value="tok"),
+            ),
+            patch.object(
+                httpx.AsyncClient, "post", new=AsyncMock(return_value=self._http_ok(payload))
+            ),
+        ):
+            result = await broker.place_buy_order("005930", 10, 50000)
+        assert result.status == OrderStatusKind.REJECTED
+        assert await broker.get_today_orders() == []

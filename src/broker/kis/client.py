@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import httpx
 
@@ -86,7 +87,7 @@ class KISClient:
         self._token = _Token(token, now + timedelta(seconds=expires_in - 60))
         return self._token.access_token
 
-    async def get_balance(self, account: str, token: str) -> dict:
+    async def get_balance(self, account: str, token: str) -> dict[str, Any]:
         """GET /uapi/domestic-stock/v1/trading/inquire-balance"""
         resp = await self._http.get(
             f"{self._base}/uapi/domestic-stock/v1/trading/inquire-balance",
@@ -111,7 +112,8 @@ class KISClient:
             },
         )
         self._raise_on_error(resp, "balance")
-        return resp.json()
+        data: dict[str, Any] = resp.json()
+        return data
 
     async def place_order(
         self,
@@ -122,7 +124,7 @@ class KISClient:
         price: int,
         is_buy: bool,
         exch: str = "KRX",
-    ) -> dict:
+    ) -> dict[str, Any]:
         """POST /uapi/domestic-stock/v1/trading/order-cash"""
         if exch not in _EXCHANGES:
             raise ValueError(f"unknown exchange: {exch!r}")
@@ -143,16 +145,26 @@ class KISClient:
                 "appkey": self._app_key,
                 "appsecret": self._app_secret,
                 "tr_id": tr_id,
+                # NOTE: hashkey header intentionally omitted — KIS lists it as
+                # optional for order-cash (orders accepted without it).
             },
         )
         self._raise_on_error(resp, "order")
-        return resp.json()
+        order_data: dict[str, Any] = resp.json()
+        return order_data
 
     async def close(self) -> None:
         await self._http.aclose()
 
     def _raise_on_error(self, resp: httpx.Response, context: str) -> None:
         if resp.is_success:
+            data = resp.json()
+            # KIS convention: rt_cd "0" = success; anything else is a rejection
+            # even on HTTP 200. Missing rt_cd (e.g. token flow) means no verdict.
+            if isinstance(data, dict) and str(data.get("rt_cd", "0")) != "0":
+                raise KISApiError(
+                    f"KIS {context} rejected [rt_cd={data.get('rt_cd')}]: {data.get('msg1', '')}"
+                )
             return
         msg = resp.json().get("msg1", resp.text) if resp.content else resp.reason_phrase
         raise KISApiError(f"KIS {context} failed [{resp.status_code}]: {msg}")
