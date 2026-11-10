@@ -49,6 +49,10 @@ HOLD_DAYS = 20
 INITIAL_CAPITAL = Decimal("10000000")
 
 
+class DataGapError(Exception):
+    """수집 종목이 5종목 고정 벤치마크와 불일치할 때 발생. 조용한 벤치마크 변경 방지."""
+
+
 def fetch_data(symbols, days_back=120):
     """KRX 데이터 수집 (pykrx)."""
     end = date.today()
@@ -79,6 +83,9 @@ def compute_benchmark_20d(data):
 
 
 def compute_signals(data):
+    if set(data) != set(SYMBOLS):
+        missing = sorted(set(SYMBOLS) - set(data))
+        raise DataGapError(f"partial fetch: missing symbols {','.join(missing)}")
     closes_arr = np.column_stack([np.array(d["close"]) for d in data.values()])
     bench = np.mean(closes_arr, axis=1)
     signals = []
@@ -121,7 +128,7 @@ def compute_signals(data):
     return signals
 
 
-def main():
+def main() -> int:
     execute = "--execute" in sys.argv
     print(f"\n  S-003 Paper Trading {'(Execute)' if execute else '(Check Only)'}")
     print(f"  {date.today()}")
@@ -129,9 +136,13 @@ def main():
     data = fetch_data(SYMBOLS, days_back=120)
     if not data:
         print("  No data available")
-        return
+        return 1
 
-    signals = compute_signals(data)
+    try:
+        signals = compute_signals(data)
+    except DataGapError as e:
+        print(f"  [DATA_GAP] {e} — signals.json not updated")
+        return 1
     entries = [s for s in signals if s["signal"] == "ENTRY"]
     _, bench_close = compute_benchmark_20d(data)
     print(f"  Benchmark close: {bench_close:>,.0f}")
@@ -170,6 +181,7 @@ def main():
     tracker.save()
     print(f"  Positions: {len(tracker.positions)} ({sum(1 for p in tracker.positions if p['status'] == 'OPEN')} OPEN)")
     print(f"  Trades: {len(tracker.trades)}")
+    return 0
 
 
 def _observe_positions(tracker, signals, data, today):
@@ -223,4 +235,4 @@ def _execute_positions(tracker, signals, data, today):
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
