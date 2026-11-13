@@ -121,8 +121,25 @@ def test_stop_hit_exits(stop_hit_df: pd.DataFrame) -> None:
 
 
 def test_trend_intact_holds(trend_df: pd.DataFrame) -> None:
-    assert exit_avwap_pullback(entry_price=9000, df=trend_df) == "HOLD"
+    anchor = trend_df.index[0].date()
+    assert exit_avwap_pullback(entry_price=9000, df=trend_df, anchor_date=anchor) == "HOLD"
     assert exit_volume_momentum(entry_price=9000, df=trend_df) == "HOLD"
+
+
+def test_avwap_exit_uses_fixed_anchor() -> None:
+    """The exit must use the entry anchor, not today's drifted anchor."""
+    decline = np.linspace(20000, 10000, 30)
+    recovery = np.linspace(10000, 12000, 21)
+    close = np.concatenate([decline, recovery])
+    volume = np.full(len(close), 1_000_000.0)
+    spike_index = 45
+    volume[spike_index] = 5_000_000.0  # recent spike: daily resolve_anchor picks this
+    df = _frame(close, volume, "2023-01-01")
+    df["open"] = df["close"].shift(1).fillna(df["close"])  # no gap-up days
+    early = df.index[0].date()
+    recent = df.index[spike_index].date()
+    assert exit_avwap_pullback(entry_price=10000, df=df, anchor_date=early) == "EXIT"
+    assert exit_avwap_pullback(entry_price=10000, df=df, anchor_date=recent) == "HOLD"
 
 
 @pytest.fixture

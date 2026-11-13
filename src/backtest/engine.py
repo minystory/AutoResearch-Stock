@@ -40,6 +40,7 @@ from src.rule_engine.ensemble import active_strategies, build_market_index, regi
 from src.rule_engine.s003_proxy import STOP_LOSS_PCT as S003_STOP_PCT
 from src.rule_engine.s003_proxy import exit_s003, signal_s003
 from src.rule_engine.advanced import CooldownTracker, compute_trailing_stop, is_weekly_trending
+from src.indicators.technical import resolve_anchor
 from src.regime.state import (
     ATR_RATIO_BARS,
     MarketState,
@@ -109,6 +110,7 @@ class _OpenPosition:
     at_risk_er3: float = 0.0  # Saved ER at Day3 for trend comparison
     scaled_level: int = 0  # 0=initial 30%, 1=day1+30%, 2=day3+40%
     km_strategy: str = ""  # Sub-strategy for ensemble positions
+    anchor_date: date | None = None  # Fixed AVWAP anchor for pullback exits
 
     def to_position(self) -> Position:
         return Position(self.code, self.entry_date, self.entry_price, self.quantity)
@@ -333,8 +335,17 @@ def run_backtest(
                             )
                             signal = ExitSignal(reason, exit_close)
                     else:
-                        km_exit = _KM_EXIT[pos.km_strategy or strategy]
-                        if km_exit(pos.entry_price, df) == "EXIT":
+                        if (
+                            pos.km_strategy == "avwap_pullback"
+                            and pos.anchor_date is not None
+                        ):
+                            km_action = exit_avwap_pullback(
+                                pos.entry_price, df, pos.anchor_date
+                            )
+                        else:
+                            km_exit = _KM_EXIT[pos.km_strategy or strategy]
+                            km_action = km_exit(pos.entry_price, df)
+                        if km_action == "EXIT":
                             exit_close = int(df["close"].iloc[-1])
                             signal = ExitSignal(
                                 _kmomentum_exit_reason(pos.entry_price, df, exit_close),
@@ -477,6 +488,7 @@ def run_backtest(
                     if block_bearish_entry and state.trend_direction < 0.45:
                         continue
 
+                anchor_date: date | None = None
                 if use_kmomentum:
                     km_strategy = strategy
                     if strategy == "s003":
@@ -498,6 +510,8 @@ def run_backtest(
                         km_strategy = chosen
                     elif kmomentum_dispatch(prev_df, strategy) != "BUY":
                         continue
+                    if km_strategy == "avwap_pullback":
+                        anchor_date = prev_df.index[resolve_anchor(prev_df)].date()
                     entry_cci = float("nan")
                     entry_adx = 0.0
                     entry_type = "REVERSAL"
@@ -621,6 +635,7 @@ def run_backtest(
                     fixed_sl=(sl_override is not None),
                     scaled_level=1 if scaled_entry else 0,
                     km_strategy=km_strategy if use_kmomentum else "",
+                    anchor_date=anchor_date,
                 ))
                 _cash -= buy_price * qty
 

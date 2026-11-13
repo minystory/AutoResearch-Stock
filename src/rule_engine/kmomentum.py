@@ -13,6 +13,8 @@ out. No calls to the legacy `evaluate_entry`; dispatch is by strategy name.
 """
 from __future__ import annotations
 
+from datetime import date
+
 import pandas as pd
 
 from src.backtest.kr_guard import is_limit_up
@@ -180,13 +182,26 @@ def exit_vcp(entry_price: float, df: pd.DataFrame, atr_mult: float = 2.0) -> str
     return "HOLD"
 
 
-def exit_avwap_pullback(entry_price: float, df: pd.DataFrame, atr_mult: float = 2.0) -> str:
-    """AVWAP exits: ATR stop, AVWAP exit, 20EMA exit."""
+def exit_avwap_pullback(
+    entry_price: float,
+    df: pd.DataFrame,
+    anchor_date: date,
+    atr_mult: float = 2.0,
+) -> str:
+    """AVWAP exits: ATR stop, fixed-anchor AVWAP exit, 20EMA exit.
+
+    ``anchor_date`` is resolved once at entry so the support line stays
+    anchored to the rotation-start event instead of drifting to the
+    latest high-volume/gap bar every day.
+    """
     if len(df) < MIN_EXIT_HISTORY_BARS:
         return "HOLD"
     if _exit_common(entry_price, df, atr_mult):
         return "EXIT"
-    avwap = anchored_vwap(df, resolve_anchor(df)).iloc[-1]
+    ts = pd.Timestamp(anchor_date)
+    if ts not in df.index:
+        return "HOLD"
+    avwap = anchored_vwap(df, int(df.index.get_loc(ts))).iloc[-1]
     if not pd.isna(avwap) and _close(df) < float(avwap):
         return "EXIT"
     if _below_ema(df, 20):

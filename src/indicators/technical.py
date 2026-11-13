@@ -232,7 +232,7 @@ def macd(
 
 
 ANCHOR_HIGH_LOOKBACK = 60
-ANCHOR_VOL_LOOKBACK = 20
+ANCHOR_EXCLUDE_BARS = 3
 VCP_CONTRACTION_RATIO = 0.65
 MIN_VCP_BARS = 8
 
@@ -271,30 +271,25 @@ def anchored_vwap(df: pd.DataFrame, anchor_idx: int) -> pd.Series:
 
 
 def resolve_anchor(df: pd.DataFrame) -> int:
-    """Latest positional index among computable anchor events.
+    """Positional index of the breakout bar that anchors the current advance.
 
-    Candidates: 60-day high bar, gap-up day (open > prior close),
-    20-day max-volume bar. Earnings/disclosure anchors are out of
+    Uses the highest high in the last 60 bars, excluding the most recent
+    ANCHOR_EXCLUDE_BARS so a fresh breakout does not anchor to itself.
+    Gap-up and max-volume days were rejected as anchors: in Korean
+    rotation they occur almost daily (84% within 2 bars), which collapses
+    AVWAP onto the current price. Earnings/disclosure anchors are out of
     scope (require fundamentals) and intentionally excluded.
     """
-    _validate_required_columns(df, {"high", "low", "close", "volume", "open"})
+    _validate_required_columns(df, {"high"})
     n = len(df)
     if n == 0:
         raise ValueError("empty DataFrame has no anchor")
-    if n == 1:
+    if n <= ANCHOR_EXCLUDE_BARS + 1:
         return 0
-    lookback = df.iloc[-ANCHOR_HIGH_LOOKBACK:] if n > ANCHOR_HIGH_LOOKBACK else df
-    base = n - len(lookback)
-    hi_idx = int(base + lookback["high"].values.argmax())
-    gap_up = df["open"].iloc[1:].values > df["close"].shift(1).iloc[1:].values
-    gap_positions = np.flatnonzero(gap_up) + 1
-    gap_idx = int(gap_positions[-1]) if len(gap_positions) else 0
-    if n > ANCHOR_VOL_LOOKBACK:
-        vol_window = df["volume"].iloc[-ANCHOR_VOL_LOOKBACK:]
-    else:
-        vol_window = df["volume"]
-    vol_idx = int(vol_window.values.argmax() + (n - len(vol_window)))
-    return max(hi_idx, gap_idx, vol_idx)
+    end = n - ANCHOR_EXCLUDE_BARS
+    start = max(0, end - ANCHOR_HIGH_LOOKBACK)
+    window = df["high"].iloc[start:end]
+    return start + int(window.values.argmax())
 
 
 def vcp_tightness(df: pd.DataFrame) -> dict[str, float | int | None]:
