@@ -116,7 +116,9 @@ class KmomentumBacktestTool:
         prices, universe = load_validation_data(start, end)
         if not prices or not universe:
             return "Error: no data returned for the given range."
-        out = run_backtest(prices, universe, strategy=strategy, use_kmomentum=True)
+        out = run_backtest(
+            prices, universe, strategy=strategy, use_kmomentum=True, year_tax_table=True
+        )
         lines = [f"# K-momentum backtest: {strategy} ({start}..{end})"]
         lines.extend(_summary_block("Summary (OOS-equivalent window)", out))
         lines.append(
@@ -160,8 +162,12 @@ class KmomentumWfoTool:
             oos_prices, oos_universe = _slice_range(prices, universe, w.oos_start, w.oos_end)
             if not is_prices or not oos_prices:
                 continue
-            is_out = run_backtest(is_prices, is_universe, strategy=strategy, use_kmomentum=True)
-            oos_out = run_backtest(oos_prices, oos_universe, strategy=strategy, use_kmomentum=True)
+            is_out = run_backtest(
+                is_prices, is_universe, strategy=strategy, use_kmomentum=True, year_tax_table=True
+            )
+            oos_out = run_backtest(
+                oos_prices, oos_universe, strategy=strategy, use_kmomentum=True, year_tax_table=True
+            )
             is_sharpe = is_out.summary.sharpe_ratio
             eff = oos_out.summary.sharpe_ratio / is_sharpe if is_sharpe else 0.0
             efficiencies.append(eff)
