@@ -1,0 +1,334 @@
+"""
+Head-to-head OOS comparison: 4 K-momentum strategies vs the S-003 proxy.
+
+Same universe, period split, cost model, sizing and execution rules.
+Run:
+    python scripts/compare_kmomentum_s003.py --data DIR --tickers LIST.json \
+        --out REPORT.md [--wfo-step 180]
+
+The output is a Markdown report plus a JSON sidecar with raw metrics.
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import time
+from datetime import date
+
+import pandas as pd
+
+from src.backtest.engine import run_backtest
+from src.backtest.summary import BacktestOutput
+from src.backtest.walk_forward import build_wf_windows
+
+STRATEGIES = ("growth", "vcp", "avwap_pullback", "volume_momentum", "s003")
+
+
+def load_cache(cache_dir: str, tickers: list[str] | None) -> dict[str, pd.DataFrame]:
+    prices: dict[str, pd.DataFrame] = {}
+    for path in sorted(glob.glob(os.path.join(cache_dir, "*.pkl"))):
+        code = os.path.splitext(os.path.basename(path))[0]
+        if tickers is not None and code not in tickers:
+            continue
+        df = pd.read_pickle(path)
+        if len(df) >= 60:
+            prices[code] = df
+    return prices
+
+
+def trading_days(prices: dict[str, pd.DataFrame]) -> list[date]:
+    return sorted({ts.date() for df in prices.values() for ts in df.index})
+
+
+def make_universe(
+    prices: dict[str, pd.DataFrame], days: list[date], start: date, end: date
+) -> dict[date, list[str]]:
+    """Date -> codes present that day, restricted to [start, end].
+
+    Full price history is kept for every code so indicators are warm at
+    the window's first day; only the tradable date range is restricted.
+    """
+    universe: dict[date, list[str]] = {}
+    for day in days:
+        if day < start or day > end:
+            continue
+        ts = pd.Timestamp(day)
+        present = [code for code, df in prices.items() if ts in df.index]
+        if present:
+            universe[day] = present
+    return universe
+
+
+def exposure_pct(out: BacktestOutput, days: list[date], start: date, end: date) -> float:
+    """Share of window trading days holding at least one open position."""
+    window = [d for d in days if start <= d <= end]
+    if not window:
+        return 0.0
+    held = set()
+    for trade in out.trades:
+        for day in window:
+            if trade.entry_date <= day <= trade.exit_date:
+                held.add(day)
+    return round(100.0 * len(held) / len(window), 1)
+
+
+def run_strategy(
+    prices: dict[str, pd.DataFrame],
+    universe: dict[date, list[str]],
+    strategy: str,
+    days: list[date],
+    start: date,
+    end: date,
+) -> dict[str, float | int]:
+    started = time.time()
+    out = run_backtest(
+        prices, universe, strategy=strategy, use_kmomentum=True, year_tax_table=True
+    )
+    s = out.summary
+    elapsed = time.time() - started
+    print(
+        f"  {strategy:16s} {start}..{end} trades={s.total_trades:3d} "
+        f"net={s.net_return_pct:7.2f}% sharpe={s.sharpe_ratio:5.2f} ({elapsed:.0f}s)",
+        flush=True,
+    )
+    return {
+        "strategy": strategy,
+        "net_return_pct": s.net_return_pct,
+        "cagr_pct": s.cagr_pct,
+        "max_drawdown_pct": s.max_drawdown_pct,
+        "sharpe_ratio": s.sharpe_ratio,
+        "profit_factor": s.profit_factor,
+        "hit_ratio_pct": s.hit_ratio_pct,
+        "total_trades": s.total_trades,
+        "avg_hold_days": s.avg_hold_days,
+        "exposure_pct": exposure_pct(out, days, start, end),
+    }
+
+
+def metric_row(label: str, m: dict[str, float | int]) -> str:
+    return (
+        f"| {label} | {m['net_return_pct']:.1f} | {m['cagr_pct']:.1f} | "
+        f"{m['max_drawdown_pct']:.1f} | {m['sharpe_ratio']:.2f} | "
+        f"{m['profit_factor']:.2f} | {m['hit_ratio_pct']:.1f} | "
+        f"{m['exposure_pct']:.1f} | {m['total_trades']} |"
+    )
+
+
+TABLE_HEADER = [
+    "| strategy | net% | CAGR% | MDD% | Sharpe | PF | win% | exposure% | trades |",
+    "|---|---|---|---|---|---|---|---|---|",
+]
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data", required=True)
+    ap.add_argument("--tickers", default=None, help="JSON list of ticker codes")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--json-out", default=None)
+    ap.add_argument("--is-start", default="2021-01-01")
+    ap.add_argument("--is-end", default="2023-12-31")
+    ap.add_argument("--oos-start", default="2024-01-01")
+    ap.add_argument("--oos-end", default="2026-10-31")
+    ap.add_argument("--wfo-step", type=int, default=90, help="must not exceed the OOS window")
+    ap.add_argument("--wfo-is-days", type=int, default=365)
+    ap.add_argument("--wfo-oos-days", type=int, default=90)
+    ap.add_argument("--wfo-only", action="store_true", help="skip IS/OOS (use cached rows)")
+    args = ap.parse_args()
+
+    tickers = None
+    if args.tickers:
+        with open(args.tickers, encoding="utf-8") as fh:
+            tickers = json.load(fh)
+
+    prices = load_cache(args.data, tickers)
+    days = trading_days(prices)
+    print(f"loaded {len(prices)} symbols, {len(days)} trading days", flush=True)
+
+    is_start = date.fromisoformat(args.is_start)
+    is_end = date.fromisoformat(args.is_end)
+    oos_start = date.fromisoformat(args.oos_start)
+    oos_end = date.fromisoformat(args.oos_end)
+
+    is_uni = make_universe(prices, days, is_start, is_end)
+    oos_uni = make_universe(prices, days, oos_start, oos_end)
+
+    existing: dict[str, list[dict[str, float | int | str]]] = {"oos": [], "is": [], "wfo": []}
+    if args.json_out and os.path.exists(args.json_out):
+        with open(args.json_out, encoding="utf-8") as fh:
+            existing.update(json.load(fh))
+        print(
+            f"resume: {len(existing['oos'])} OOS / {len(existing['is'])} IS rows cached",
+            flush=True,
+        )
+
+    def run_block(
+        label: str, universe: dict[date, list[str]], start: date, end: date, key: str
+    ) -> list[dict[str, float | int | str]]:
+        done = {str(row["strategy"]): row for row in existing[key]}
+        rows = list(existing[key])
+        print(f"{label}:", flush=True)
+        for strat in STRATEGIES:
+            if strat in done:
+                print(f"  {strat:16s} cached", flush=True)
+                continue
+            row = run_strategy(prices, universe, strat, days, start, end)
+            done[strat] = row
+            rows = [done[s] for s in STRATEGIES if s in done]
+            if args.json_out:
+                existing[key] = rows
+                with open(args.json_out, "w", encoding="utf-8") as fh:
+                    json.dump(existing, fh, indent=1)
+        return rows
+
+    oos_rows = existing["oos"] if args.wfo_only else run_block(
+        "OOS", oos_uni, oos_start, oos_end, "oos"
+    )
+    is_rows = existing["is"] if args.wfo_only else run_block(
+        "IS", is_uni, is_start, is_end, "is"
+    )
+
+    wfo_rows: list[dict[str, float | int | str]] = list(existing["wfo"])
+    if args.wfo_step > 0:
+        print("WFO:", flush=True)
+        windows = build_wf_windows(
+            days,
+            is_days=args.wfo_is_days,
+            oos_days=args.wfo_oos_days,
+            step_days=args.wfo_step,
+        )
+        print(f"  {len(windows)} folds", flush=True)
+        for w in windows:
+            if w.is_end >= w.oos_start:
+                raise ValueError(
+                    f"WFO window {w.fold} leaks: IS end {w.is_end} >= OOS start {w.oos_start}. "
+                    "step_days must not exceed oos_days."
+                )
+        done_wfo = {str(row["strategy"]) for row in wfo_rows}
+        for strat in STRATEGIES:
+            if strat in done_wfo:
+                print(f"  {strat:16s} cached", flush=True)
+                continue
+            fold_rows: list[dict[str, float | int]] = []
+            for w in windows:
+                fold_uni_is = make_universe(prices, days, w.is_start, w.is_end)
+                fold_uni_oos = make_universe(prices, days, w.oos_start, w.oos_end)
+                if not fold_uni_is or not fold_uni_oos:
+                    continue
+                is_out = run_backtest(
+                    prices,
+                    fold_uni_is,
+                    strategy=strat,
+                    use_kmomentum=True,
+                    year_tax_table=True,
+                )
+                oos_out = run_backtest(
+                    prices,
+                    fold_uni_oos,
+                    strategy=strat,
+                    use_kmomentum=True,
+                    year_tax_table=True,
+                )
+                fold_rows.append(
+                    {
+                        "fold": w.fold,
+                        "is_sharpe": is_out.summary.sharpe_ratio,
+                        "oos_sharpe": oos_out.summary.sharpe_ratio,
+                        "oos_mdd_pct": oos_out.summary.max_drawdown_pct,
+                    }
+                )
+            # A ratio of near-zero IS Sharpe explodes; aggregate with a guard.
+            ratios = [
+                float(r["oos_sharpe"]) / float(r["is_sharpe"])
+                for r in fold_rows
+                if abs(float(r["is_sharpe"])) >= 0.3
+            ]
+            ratios.sort()
+            median_eff = ratios[len(ratios) // 2] if ratios else 0.0
+            mean_is = (
+                sum(float(r["is_sharpe"]) for r in fold_rows) / len(fold_rows) if fold_rows else 0.0
+            )
+            mean_oos = (
+                sum(float(r["oos_sharpe"]) for r in fold_rows) / len(fold_rows)
+                if fold_rows
+                else 0.0
+            )
+            positive = sum(1 for r in fold_rows if float(r["oos_sharpe"]) > 0)
+            wfo_rows.append(
+                {
+                    "strategy": strat,
+                    "folds": len(fold_rows),
+                    "mean_is_sharpe": round(mean_is, 2),
+                    "mean_oos_sharpe": round(mean_oos, 2),
+                    "positive_oos_folds": positive,
+                    "median_efficiency": round(median_eff, 2),
+                    "fold_detail": fold_rows,
+                }
+            )
+            print(
+                f"  {strat:16s} folds={len(fold_rows)} "
+                f"meanIS={mean_is:.2f} meanOOS={mean_oos:.2f} "
+                f"OOS>0={positive}/{len(fold_rows)} medianEff={median_eff:.2f}",
+                flush=True,
+            )
+            if args.json_out:
+                existing["wfo"] = wfo_rows
+                with open(args.json_out, "w", encoding="utf-8") as fh:
+                    json.dump(existing, fh, indent=1)
+
+    lines = [
+        "# K-Momentum vs S-003 — head-to-head comparison",
+        "",
+        f"- Generated: {date.today().isoformat()}",
+        f"- Universe: {len(prices)} KOSPI symbols (KOSPI 200 proxy by current market cap).",
+        "- Survivorship bias: constituent list is the current top-200, not point-in-time;",
+        "  delisted names are absent. Relative comparison is fair (same universe both sides),",
+        "  absolute returns are upward biased.",
+        "- Warm-up: full history precedes each window; indicators are warm on day 1.",
+        "- Costs: yearly sell tax (2024 0.18%, 2025 0.15%, 2026 0.20%; earlier years 0.30%),",
+        "  commission 0.015%/side, slippage 0.2%/side.",
+        "- Sizing: engine default (risk budget / ATR stop distance) for ALL strategies.",
+        "- Execution: D-close signal, D+1 open fill; limit-up days skipped; VI-suspect +1 tick.",
+        "- S-003 proxy differences: universe-mean 20d benchmark (live uses 5 symbols),",
+        "  engine sizing (live uses fixed 10 shares).",
+        "",
+        f"## OOS ({oos_start}..{oos_end})",
+        "",
+        *TABLE_HEADER,
+        *[metric_row(str(m["strategy"]), m) for m in oos_rows],
+        "",
+        f"## IS reference ({is_start}..{is_end}, not a selection basis)",
+        "",
+        *TABLE_HEADER,
+        *[metric_row(str(m["strategy"]), m) for m in is_rows],
+    ]
+    if wfo_rows:
+        lines += [
+            "",
+            f"## WFO sensitivity (anchored, IS {args.wfo_is_days}d min, OOS {args.wfo_oos_days}d, "
+            f"step {args.wfo_step}d, purge 5d)",
+            "",
+            "| strategy | folds | mean IS | mean OOS | OOS>0 | median eff |",
+            "|---|---|---|---|---|---|",
+            *[
+                f"| {r['strategy']} | {r['folds']} | {float(r.get('mean_is_sharpe', 0)):.2f} | "
+                f"{float(r.get('mean_oos_sharpe', 0)):.2f} | "
+                f"{r.get('positive_oos_folds', 0)}/{r['folds']} | "
+                f"{float(r.get('median_efficiency', 0)):.2f} |"
+                for r in wfo_rows
+            ],
+        ]
+
+    with open(args.out, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    if args.json_out:
+        with open(args.json_out, "w", encoding="utf-8") as fh:
+            json.dump({"oos": oos_rows, "is": is_rows, "wfo": wfo_rows}, fh, indent=1)
+    print("wrote", args.out, flush=True)
+
+
+if __name__ == "__main__":
+    main()
