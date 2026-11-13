@@ -36,6 +36,7 @@ from src.rule_engine.kmomentum import (
     exit_volume_momentum,
     exit_vcp,
 )
+from src.rule_engine.ensemble import active_strategies, build_market_index, regime_history
 from src.rule_engine.s003_proxy import STOP_LOSS_PCT as S003_STOP_PCT
 from src.rule_engine.s003_proxy import exit_s003, signal_s003
 from src.rule_engine.advanced import CooldownTracker, compute_trailing_stop, is_weekly_trending
@@ -107,6 +108,7 @@ class _OpenPosition:
     at_risk: bool = False  # Day3: ER<0.3 & ret<0 -> AT_RISK state
     at_risk_er3: float = 0.0  # Saved ER at Day3 for trend comparison
     scaled_level: int = 0  # 0=initial 30%, 1=day1+30%, 2=day3+40%
+    km_strategy: str = ""  # Sub-strategy for ensemble positions
 
     def to_position(self) -> Position:
         return Position(self.code, self.entry_date, self.entry_price, self.quantity)
@@ -221,7 +223,8 @@ def run_backtest(
         cooldown_days: Days before re-entering same stock.
         trailing_atr_mult: ATR multiplier for trailing stop (0 = disabled).
         strategy: K-momentum strategy id ("growth", "vcp", "avwap_pullback",
-            "volume_momentum", or "s003" paper-strategy proxy); "cci" keeps the legacy path.
+            "volume_momentum", "s003" paper-strategy proxy, or "ensemble" regime
+            switching); "cci" keeps the legacy path.
         use_kmomentum: Route entries/exits through the K-momentum module.
         year_tax_table: Apply yearly sell-tax table at each sale.
 
@@ -232,7 +235,7 @@ def run_backtest(
 
     if use_kmomentum and use_regime_entry:
         raise ValueError("use_kmomentum and use_regime_entry are mutually exclusive")
-    if use_kmomentum and strategy not in _KM_EXIT and strategy != "s003":
+    if use_kmomentum and strategy not in _KM_EXIT and strategy not in ("s003", "ensemble"):
         raise ValueError(f"unknown k-momentum strategy: {strategy}")
 
     all_dates = sorted(universe.keys())
@@ -245,6 +248,13 @@ def run_backtest(
     dates_processed: list[date] = [all_dates[0]]
     cooldown = CooldownTracker(cooldown_days=cooldown_days)
     _cash: int = capital  # actual cash on hand, updated on buy/sell only
+
+    # Ensemble: pre-compute the market regime for every window date. The
+    # synthetic index uses full price history, so each decision only sees
+    # data up to that day (no look-ahead).
+    ensemble_regimes: dict[date, tuple[str, float]] = {}
+    if use_kmomentum and strategy == "ensemble":
+        ensemble_regimes = regime_history(build_market_index(prices), all_dates)
 
     total_fees = 0
 
@@ -323,7 +333,7 @@ def run_backtest(
                             )
                             signal = ExitSignal(reason, exit_close)
                     else:
-                        km_exit = _KM_EXIT[strategy]
+                        km_exit = _KM_EXIT[pos.km_strategy or strategy]
                         if km_exit(pos.entry_price, df) == "EXIT":
                             exit_close = int(df["close"].iloc[-1])
                             signal = ExitSignal(
@@ -468,9 +478,24 @@ def run_backtest(
                         continue
 
                 if use_kmomentum:
+                    km_strategy = strategy
                     if strategy == "s003":
                         if bench_ret is None or signal_s003(prev_df, bench_ret) != "BUY":
                             continue
+                    elif strategy == "ensemble":
+                        regime = ensemble_regimes.get(prev_date)
+                        active = active_strategies(*regime) if regime is not None else ()
+                        chosen = next(
+                            (
+                                sub
+                                for sub in active
+                                if kmomentum_dispatch(prev_df, sub) == "BUY"
+                            ),
+                            None,
+                        )
+                        if chosen is None:
+                            continue
+                        km_strategy = chosen
                     elif kmomentum_dispatch(prev_df, strategy) != "BUY":
                         continue
                     entry_cci = float("nan")
@@ -595,6 +620,7 @@ def run_backtest(
                     mfe_pct=entry_mfe, mae_pct=entry_mae,
                     fixed_sl=(sl_override is not None),
                     scaled_level=1 if scaled_entry else 0,
+                    km_strategy=km_strategy if use_kmomentum else "",
                 ))
                 _cash -= buy_price * qty
 

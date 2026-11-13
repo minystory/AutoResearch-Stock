@@ -25,7 +25,7 @@ from src.backtest.engine import run_backtest
 from src.backtest.summary import BacktestOutput
 from src.backtest.walk_forward import build_wf_windows
 
-STRATEGIES = ("growth", "vcp", "avwap_pullback", "volume_momentum", "s003")
+STRATEGIES = ("growth", "vcp", "avwap_pullback", "volume_momentum", "s003", "ensemble")
 
 
 def load_cache(cache_dir: str, tickers: list[str] | None) -> dict[str, pd.DataFrame]:
@@ -169,6 +169,7 @@ def main() -> None:
     ap.add_argument("--wfo-is-days", type=int, default=365)
     ap.add_argument("--wfo-oos-days", type=int, default=90)
     ap.add_argument("--wfo-only", action="store_true", help="skip IS/OOS (use cached rows)")
+    ap.add_argument("--strategies", default=",".join(STRATEGIES), help="comma-separated subset")
     args = ap.parse_args()
 
     tickers = None
@@ -190,8 +191,14 @@ def main() -> None:
     bench_is, bench_is_n = equal_weight_buy_hold(prices, is_start, is_end)
     bench_oos, bench_oos_n = equal_weight_buy_hold(prices, oos_start, oos_end)
 
+    selected = tuple(s for s in args.strategies.split(",") if s)
+    unknown = [s for s in selected if s not in STRATEGIES]
+    if unknown or not selected:
+        raise SystemExit(f"unknown strategies: {unknown}")
+
     config = {
         "symbols": len(prices),
+        "strategies": list(selected),
         "is_start": args.is_start,
         "is_end": args.is_end,
         "oos_start": args.oos_start,
@@ -226,13 +233,13 @@ def main() -> None:
         done = {str(row["strategy"]): row for row in existing[key]}
         rows = list(existing[key])
         print(f"{label}:", flush=True)
-        for strat in STRATEGIES:
+        for strat in selected:
             if strat in done:
                 print(f"  {strat:16s} cached", flush=True)
                 continue
             row = run_strategy(prices, universe, strat, days, start, end)
             done[strat] = row
-            rows = [done[s] for s in STRATEGIES if s in done]
+            rows = [done[s] for s in selected if s in done]
             if args.json_out:
                 existing[key] = rows
                 with open(args.json_out, "w", encoding="utf-8") as fh:
@@ -263,7 +270,7 @@ def main() -> None:
                     "step_days must not exceed oos_days."
                 )
         done_wfo = {str(row["strategy"]) for row in wfo_rows}
-        for strat in STRATEGIES:
+        for strat in selected:
             if strat in done_wfo:
                 print(f"  {strat:16s} cached", flush=True)
                 continue
