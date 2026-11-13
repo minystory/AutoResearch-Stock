@@ -1,0 +1,72 @@
+"""
+AutoResearchStock — KR market guard + yearly sell-tax table.
+
+Pure functions for Korean-market execution rules used by the
+K-Momentum validation loop: daily limit-up detection (no same-day
+entry), VI-suspect flagging (extra slippage), and the year-dependent
+sell-side tax rate (2024: 0.18%, 2025: 0.15%, 2026: 0.20%).
+"""
+from __future__ import annotations
+
+import pandas as pd
+
+LIMIT_UP_THRESHOLD = 0.299  # ±30% limit minus close-rounding margin
+VI_RANGE_THRESHOLD = 0.08
+VI_CLOSE_FACTOR = 0.97
+
+SELL_TAX_BY_YEAR: dict[int, float] = {
+    2024: 0.0018,
+    2025: 0.0015,
+    2026: 0.0020,
+}
+
+
+def is_limit_up(df_row: pd.Series, prev_close: float) -> bool:
+    """True when the day closed at (or effectively at) the upper limit.
+
+    Args:
+        df_row: Single-day OHLCV row with a 'close' field.
+        prev_close: Previous trading day's close (caller-supplied —
+            a single bar cannot carry it).
+    """
+    return bool(df_row["close"] / prev_close - 1 >= LIMIT_UP_THRESHOLD)
+
+
+def is_vi_suspect(df_row: pd.Series) -> bool:
+    """True for wide-range days closing well off the high (VI proxy).
+
+    Daily bars cannot observe an actual VI halt, so a large intraday
+    range with a weak close stands in for a suspected halt.
+    """
+    high = float(df_row["high"])
+    low = float(df_row["low"])
+    close = float(df_row["close"])
+    return (high - low) / close > VI_RANGE_THRESHOLD and close < high * VI_CLOSE_FACTOR
+
+
+def get_sell_tax_rate(year: int) -> float:
+    """Sell-side tax rate for a calendar year (market-independent)."""
+    return SELL_TAX_BY_YEAR[year]
+
+
+TICK_TABLE: tuple[tuple[int, int], ...] = (
+    (1000, 1),
+    (5000, 5),
+    (10000, 10),
+    (50000, 50),
+    (100000, 100),
+    (500000, 500),
+)
+
+
+def _tick_size(price: int) -> int:
+    """KRX tick size for a price level."""
+    for ceiling, tick in TICK_TABLE:
+        if price < ceiling:
+            return tick
+    return 1000
+
+
+def adjust_buy_price(price: int, suspect: bool) -> int:
+    """Add one tick of slippage for VI-suspect bars, else pass through."""
+    return price + _tick_size(price) if suspect else price
