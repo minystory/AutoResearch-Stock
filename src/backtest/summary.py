@@ -41,6 +41,7 @@ class BacktestSummary:
     total_profit_krw: int
     total_fees_krw: int
     avg_hold_days: float
+    profit_factor: float = 0.0
 
     def to_dict(self) -> dict[str, float | int]:
         return {
@@ -53,6 +54,7 @@ class BacktestSummary:
             "total_profit_krw": self.total_profit_krw,
             "total_fees_krw": self.total_fees_krw,
             "avg_hold_days": round(self.avg_hold_days, 1),
+            "profit_factor": round(self.profit_factor, 2),
         }
 
 
@@ -89,6 +91,10 @@ def compute_summary(
     wins = sum(1 for t in trades if t.profit_krw > 0)
     hit_ratio = (wins / len(trades) * 100) if trades else 0.0
     total_profit = sum(t.profit_krw for t in trades)
+    gross_profit = sum(t.profit_krw for t in trades if t.profit_krw > 0)
+    gross_loss = sum(-t.profit_krw for t in trades if t.profit_krw < 0)
+    # Undefined (no losing trades) collapses to 0.0 to stay JSON-safe.
+    profit_factor = round(gross_profit / gross_loss, 2) if gross_loss > 0 else 0.0
     avg_hold = (
         sum((t.exit_date - t.entry_date).days for t in trades) / len(trades)
         if trades else 0.0
@@ -104,11 +110,47 @@ def compute_summary(
         total_profit_krw=total_profit,
         total_fees_krw=total_fees,
         avg_hold_days=avg_hold,
+        profit_factor=profit_factor,
     )
 
 
 def build_equity_curve(dates: list[date], equity: list[float]) -> pd.DataFrame:
     return pd.DataFrame({"date": dates, "equity": equity}).set_index("date")
+
+
+def regime_split_summary(
+    trades: list[TradeRecord], market: pd.Series
+) -> dict[str, dict[str, float | int]]:
+    """Split trade P&L by market regime at entry (above/below 200-day MA).
+
+    `market` is a DatetimeIndex close series (e.g. universe mean or index).
+    Trades whose entry date has no 200-day history fall into "unknown".
+    """
+    ma200 = market.rolling(window=200, min_periods=200).mean()
+    buckets: dict[str, list[TradeRecord]] = {"above_200ma": [], "below_200ma": [], "unknown": []}
+    for trade in trades:
+        ts = pd.Timestamp(trade.entry_date)
+        try:
+            price = float(market.loc[ts])
+            ma = float(ma200.loc[ts])
+        except KeyError:
+            buckets["unknown"].append(trade)
+            continue
+        if pd.isna(ma):
+            buckets["unknown"].append(trade)
+        elif price >= ma:
+            buckets["above_200ma"].append(trade)
+        else:
+            buckets["below_200ma"].append(trade)
+    out: dict[str, dict[str, float | int]] = {}
+    for key, bucket in buckets.items():
+        wins = sum(1 for t in bucket if t.profit_krw > 0)
+        out[key] = {
+            "trades": len(bucket),
+            "net_krw": sum(t.profit_krw for t in bucket),
+            "win_rate_pct": round(100 * wins / len(bucket), 1) if bucket else 0.0,
+        }
+    return out
 
 
 def empty_output(capital: int) -> BacktestOutput:

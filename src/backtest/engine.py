@@ -20,8 +20,21 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
+from src.backtest.kr_guard import (
+    adjust_buy_price,
+    get_sell_tax_rate,
+    is_limit_up,
+    is_vi_suspect,
+)
 from src.rule_engine.entry import evaluate_entry
 from src.rule_engine.exit import ExitReason, ExitSignal, Position, evaluate_exit
+from src.rule_engine.kmomentum import (
+    dispatch as kmomentum_dispatch,
+    exit_avwap_pullback,
+    exit_growth,
+    exit_volume_momentum,
+    exit_vcp,
+)
 from src.rule_engine.advanced import CooldownTracker, compute_trailing_stop, is_weekly_trending
 from src.regime.state import MarketState, adapt_parameters, compute_atr_stop_distance
 from src.backtest.summary import (
@@ -89,6 +102,42 @@ class _OpenPosition:
         return Position(self.code, self.entry_date, self.entry_price, self.quantity)
 
 
+_KM_EXIT = {
+    "growth": exit_growth,
+    "vcp": exit_vcp,
+    "avwap_pullback": exit_avwap_pullback,
+    "volume_momentum": exit_volume_momentum,
+}
+
+
+def _cost_for_year(base: CostModel, year: int) -> CostModel:
+    """Year-aware sell tax; falls back to the base rate outside the table."""
+    try:
+        rate = get_sell_tax_rate(year)
+    except KeyError:
+        rate = base.tax_rate_sell
+    if rate == base.tax_rate_sell:
+        return base
+    return CostModel(
+        commission_rate=base.commission_rate,
+        tax_rate_sell=rate,
+        slippage_rate=base.slippage_rate,
+    )
+
+
+def _kmomentum_exit_reason(entry_price: int, df: pd.DataFrame, exit_close: int) -> ExitReason:
+    """Classify a K-momentum exit: ATR stop vs trend/rule exit (approximation).
+
+    The exit functions only report EXIT/HOLD, so the ATR stop is
+    re-checked here with the same 2.0 multiplier for the record.
+    Prices, not reasons, drive P&L — this affects diagnostics only.
+    """
+    stop_dist = compute_atr_stop_distance(df, atr_mult=2.0) or 0
+    if stop_dist and exit_close <= entry_price - stop_dist:
+        return ExitReason.STOP_LOSS
+    return ExitReason.TREND_EXHAUST
+
+
 def run_backtest(
     prices: dict[str, pd.DataFrame],
     universe: dict[date, list[str]],
@@ -120,6 +169,9 @@ def run_backtest(
     require_reversal: bool = False,
     entry_quality_min_score: int = 0,
     scaled_entry: bool = False,
+    strategy: str = "cci",
+    use_kmomentum: bool = False,
+    year_tax_table: bool = False,
 ) -> BacktestOutput:
     """Run a full backtest over multi-stock OHLCV data.
 
@@ -140,11 +192,20 @@ def run_backtest(
         weekly_filter: Enable multi-timeframe weekly trend filter.
         cooldown_days: Days before re-entering same stock.
         trailing_atr_mult: ATR multiplier for trailing stop (0 = disabled).
+        strategy: K-momentum strategy id ("growth", "vcp", "avwap_pullback",
+            "volume_momentum"); "cci" keeps the legacy path.
+        use_kmomentum: Route entries/exits through the K-momentum module.
+        year_tax_table: Apply yearly sell-tax table at each sale.
 
     Returns:
         BacktestOutput with summary, equity curve, and trade log.
     """
     cost = cost or CostModel()
+
+    if use_kmomentum and use_regime_entry:
+        raise ValueError("use_kmomentum and use_regime_entry are mutually exclusive")
+    if use_kmomentum and strategy not in _KM_EXIT:
+        raise ValueError(f"unknown k-momentum strategy: {strategy}")
 
     all_dates = sorted(universe.keys())
     if not all_dates:
@@ -223,12 +284,21 @@ def run_backtest(
 
             signal = early_fail_signal
             if signal is None:
-                signal = evaluate_exit(pos_today, df, hold_limit=pos.hold_limit,
-                                   sl_pct=pos.sl_pct, tp_pct=pos.tp_pct,
-                                   cci_period=pos.cci_period,
-                                   entry_type=pos.entry_type, adx_at_entry=pos.adx_at_entry,
-                                   days_held=days_held,
-                                   fixed_sl_only=pos.fixed_sl)
+                if use_kmomentum:
+                    km_exit = _KM_EXIT[strategy]
+                    if km_exit(pos.entry_price, df) == "EXIT":
+                        exit_close = int(df["close"].iloc[-1])
+                        signal = ExitSignal(
+                            _kmomentum_exit_reason(pos.entry_price, df, exit_close),
+                            exit_close,
+                        )
+                else:
+                    signal = evaluate_exit(pos_today, df, hold_limit=pos.hold_limit,
+                                       sl_pct=pos.sl_pct, tp_pct=pos.tp_pct,
+                                       cci_period=pos.cci_period,
+                                       entry_type=pos.entry_type, adx_at_entry=pos.adx_at_entry,
+                                       days_held=days_held,
+                                       fixed_sl_only=pos.fixed_sl)
 
             # Trailing stop
             if pos.trailing_atr_mult > 0 and signal is None:
@@ -264,7 +334,8 @@ def run_backtest(
                     "exit_trigger": trigger,
                 })
             if signal is not None:
-                sell_price = cost.sell_cost(signal.exit_price)
+                sell_cost = cost if not year_tax_table else _cost_for_year(cost, today.year)
+                sell_price = sell_cost.sell_cost(signal.exit_price)
                 profit = (sell_price - pos.entry_price) * pos.quantity
 
                 trades.append(
@@ -339,7 +410,13 @@ def run_backtest(
                 if block_bearish_entry and state.trend_direction < 0.45:
                     continue
 
-                if use_regime_entry:
+                if use_kmomentum:
+                    if kmomentum_dispatch(prev_df, strategy) != "BUY":
+                        continue
+                    entry_cci = float("nan")
+                    entry_adx = 0.0
+                    entry_type = "REVERSAL"
+                elif use_regime_entry:
                     from src.rule_engine.regime_entry import evaluate_regime_entry
                     if not evaluate_regime_entry(prev_df, state):
                         continue
@@ -350,12 +427,13 @@ def run_backtest(
                 elif evaluate_entry(prev_df, cci_period=ap["cci_period"]) != "BUY":
                     continue
 
-                from src.indicators.technical import cci as _cci, adx as _adx
-                entry_cci = _cci(prev_df, period=ap["cci_period"]).iloc[-1]
-                entry_adx = float(_adx(prev_df, period=14).iloc[-1])
-                entry_type = "OVERSOLD" if (not pd.isna(entry_cci) and entry_cci < -100) else "REVERSAL"
+                if not use_kmomentum:
+                    from src.indicators.technical import cci as _cci, adx as _adx
+                    entry_cci = _cci(prev_df, period=ap["cci_period"]).iloc[-1]
+                    entry_adx = float(_adx(prev_df, period=14).iloc[-1])
+                    entry_type = "OVERSOLD" if (not pd.isna(entry_cci) and entry_cci < -100) else "REVERSAL"
 
-                if require_reversal:
+                if not use_kmomentum and require_reversal:
                     prev_cci = _cci(prev_df, period=ap["cci_period"]).iloc[-2] if len(prev_df) >= 2 else entry_cci
                     prev_close = float(prev_df["close"].iloc[-2]) if len(prev_df) >= 2 else 0
                     curr_close = float(prev_df["close"].iloc[-1])
@@ -364,7 +442,7 @@ def run_backtest(
                     if not (cci_rising and price_rising):
                         continue
 
-                if entry_quality_min_score > 0:
+                if not use_kmomentum and entry_quality_min_score > 0:
                     score = 0
                     from src.indicators.technical import rsi as _rsi
                     _rs = _rsi(prev_df, 14); _c = entry_cci
@@ -413,6 +491,17 @@ def run_backtest(
                     # Some dates may not have data for this stock
                     continue
                 buy_price_raw = int(today_row["open"].iloc[0])
+                if use_kmomentum:
+                    # KR execution rules. Limit-up check uses today's close
+                    # (conservative: skips fills that a market-on-open might
+                    # have caught before the lock; disclosed approximation).
+                    # VI suspicion uses the signal day's bar (known at decision
+                    # time — no intraday lookahead).
+                    prev_close = float(prev_df["close"].iloc[-1])
+                    if is_limit_up(today_row.iloc[0], prev_close):
+                        continue  # limit-up day: no fill, defer
+                    if is_vi_suspect(prev_df.iloc[-1]):
+                        buy_price_raw = adjust_buy_price(buy_price_raw, True)
                 buy_price = cost.buy_cost(buy_price_raw)
                 stop_dist = compute_atr_stop_distance(prev_df, atr_mult=2.0) or max(int(buy_price_raw * ap["sl_pct"]), 1)
                 qty = int((risk_budget * ap["position_scale"]) // stop_dist)
@@ -437,7 +526,8 @@ def run_backtest(
                     code, today, buy_price, qty,
                     sl_pct=ap["sl_pct"], tp_pct=ap["tp_pct"],
                     hold_limit=ap["hold_limit"], cci_period=ap["cci_period"],
-                    trailing_atr_mult=ap["trailing_atr_mult"],
+                    # K-momentum exits are authoritative; no legacy trailing stop.
+                    trailing_atr_mult=0.0 if use_kmomentum else ap["trailing_atr_mult"],
                     entry_type=entry_type, adx_at_entry=entry_adx,
                     mfe_pct=entry_mfe, mae_pct=entry_mae,
                     fixed_sl=(sl_override is not None),
@@ -480,7 +570,8 @@ def run_backtest(
         if df is None:
             continue
         exit_price = int(df["close"].iloc[-1])
-        exit_price = cost.sell_cost(exit_price)
+        sell_cost = cost if not year_tax_table else _cost_for_year(cost, last_date.year)
+        exit_price = sell_cost.sell_cost(exit_price)
         profit = (exit_price - pos.entry_price) * pos.quantity
         trades.append(
             TradeRecord(
