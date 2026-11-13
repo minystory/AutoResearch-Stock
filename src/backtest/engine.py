@@ -35,6 +35,8 @@ from src.rule_engine.kmomentum import (
     exit_volume_momentum,
     exit_vcp,
 )
+from src.rule_engine.s003_proxy import STOP_LOSS_PCT as S003_STOP_PCT
+from src.rule_engine.s003_proxy import exit_s003, signal_s003
 from src.rule_engine.advanced import CooldownTracker, compute_trailing_stop, is_weekly_trending
 from src.regime.state import MarketState, adapt_parameters, compute_atr_stop_distance
 from src.backtest.summary import (
@@ -125,6 +127,24 @@ def _cost_for_year(base: CostModel, year: int) -> CostModel:
     )
 
 
+def _universe_bench_ret(
+    prices: dict[str, pd.DataFrame], codes: list[str], cutoff: date, lookback: int = 20
+) -> float | None:
+    """Equal-weight mean 20-day return over codes with full history (percent)."""
+    rets: list[float] = []
+    for code in codes:
+        df = prices.get(code)
+        if df is None:
+            continue
+        sub = df[df.index <= pd.Timestamp(cutoff)]
+        if len(sub) < lookback + 1:
+            continue
+        rets.append(float(sub["close"].iloc[-1] / sub["close"].iloc[-lookback - 1] - 1.0) * 100.0)
+    if not rets:
+        return None
+    return sum(rets) / len(rets)
+
+
 def _kmomentum_exit_reason(entry_price: int, df: pd.DataFrame, exit_close: int) -> ExitReason:
     """Classify a K-momentum exit: ATR stop vs trend/rule exit (approximation).
 
@@ -193,7 +213,7 @@ def run_backtest(
         cooldown_days: Days before re-entering same stock.
         trailing_atr_mult: ATR multiplier for trailing stop (0 = disabled).
         strategy: K-momentum strategy id ("growth", "vcp", "avwap_pullback",
-            "volume_momentum"); "cci" keeps the legacy path.
+            "volume_momentum", or "s003" paper-strategy proxy); "cci" keeps the legacy path.
         use_kmomentum: Route entries/exits through the K-momentum module.
         year_tax_table: Apply yearly sell-tax table at each sale.
 
@@ -204,7 +224,7 @@ def run_backtest(
 
     if use_kmomentum and use_regime_entry:
         raise ValueError("use_kmomentum and use_regime_entry are mutually exclusive")
-    if use_kmomentum and strategy not in _KM_EXIT:
+    if use_kmomentum and strategy not in _KM_EXIT and strategy != "s003":
         raise ValueError(f"unknown k-momentum strategy: {strategy}")
 
     all_dates = sorted(universe.keys())
@@ -285,13 +305,23 @@ def run_backtest(
             signal = early_fail_signal
             if signal is None:
                 if use_kmomentum:
-                    km_exit = _KM_EXIT[strategy]
-                    if km_exit(pos.entry_price, df) == "EXIT":
-                        exit_close = int(df["close"].iloc[-1])
-                        signal = ExitSignal(
-                            _kmomentum_exit_reason(pos.entry_price, df, exit_close),
-                            exit_close,
-                        )
+                    if strategy == "s003":
+                        if exit_s003(pos.entry_price, df, pos.entry_date, today) == "EXIT":
+                            exit_close = int(df["close"].iloc[-1])
+                            reason = (
+                                ExitReason.STOP_LOSS
+                                if exit_close <= pos.entry_price * (1 - S003_STOP_PCT)
+                                else ExitReason.TIME_STOP
+                            )
+                            signal = ExitSignal(reason, exit_close)
+                    else:
+                        km_exit = _KM_EXIT[strategy]
+                        if km_exit(pos.entry_price, df) == "EXIT":
+                            exit_close = int(df["close"].iloc[-1])
+                            signal = ExitSignal(
+                                _kmomentum_exit_reason(pos.entry_price, df, exit_close),
+                                exit_close,
+                            )
                 else:
                     signal = evaluate_exit(pos_today, df, hold_limit=pos.hold_limit,
                                        sl_pct=pos.sl_pct, tp_pct=pos.tp_pct,
@@ -391,6 +421,11 @@ def run_backtest(
             current_equity = equity[-1]
             risk_budget = int(current_equity * risk_pct)
 
+            # S-003 benchmark (universe mean) is per-day, not per-code.
+            bench_ret: float | None = None
+            if use_kmomentum and strategy == "s003":
+                bench_ret = _universe_bench_ret(prices, list(today_codes), prev_date)
+
             for code in today_codes:
                 if code in {p.code for p in positions}:
                     continue
@@ -411,7 +446,10 @@ def run_backtest(
                     continue
 
                 if use_kmomentum:
-                    if kmomentum_dispatch(prev_df, strategy) != "BUY":
+                    if strategy == "s003":
+                        if bench_ret is None or signal_s003(prev_df, bench_ret) != "BUY":
+                            continue
+                    elif kmomentum_dispatch(prev_df, strategy) != "BUY":
                         continue
                     entry_cci = float("nan")
                     entry_adx = 0.0

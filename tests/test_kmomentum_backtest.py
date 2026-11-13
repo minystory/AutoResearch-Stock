@@ -122,6 +122,20 @@ def test_unknown_kmomentum_strategy_raises(
         run_backtest(prices_2stocks, universe_2d, strategy="nope", use_kmomentum=True)
 
 
+def test_kmomentum_default_strategy_rejected(
+    prices_2stocks: dict[str, pd.DataFrame], universe_2d: dict[date, list[str]]
+) -> None:
+    with pytest.raises(ValueError, match="unknown k-momentum strategy"):
+        run_backtest(prices_2stocks, universe_2d, use_kmomentum=True)
+
+
+def test_s003_dispatch_runs(
+    prices_2stocks: dict[str, pd.DataFrame], universe_2d: dict[date, list[str]]
+) -> None:
+    out = run_backtest(prices_2stocks, universe_2d, strategy="s003", use_kmomentum=True)
+    assert isinstance(out.trades, list) and out.equity_curve is not None
+
+
 def test_kmomentum_with_regime_entry_conflicts(
     prices_2stocks: dict[str, pd.DataFrame], universe_2d: dict[date, list[str]]
 ) -> None:
