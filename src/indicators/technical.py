@@ -231,6 +231,113 @@ def macd(
     )
 
 
+ANCHOR_HIGH_LOOKBACK = 60
+ANCHOR_VOL_LOOKBACK = 20
+VCP_CONTRACTION_RATIO = 0.65
+MIN_VCP_BARS = 8
+
+
+def ema(df: pd.DataFrame, period: int = 20) -> pd.Series:
+    """Exponential Moving Average (pandas ewm, default adjust=True)."""
+    _validate_required_columns(df, {"close"})
+    return df["close"].ewm(span=period).mean()
+
+
+def rvol(df: pd.DataFrame, period: int = 20) -> pd.Series:
+    """Relative volume: volume / SMA(volume, period)."""
+    _validate_required_columns(df, {"volume"})
+    return df["volume"] / df["volume"].rolling(window=period, min_periods=period).mean()
+
+
+def anchored_vwap(df: pd.DataFrame, anchor_idx: int) -> pd.Series:
+    """Anchored VWAP reset at a positional anchor bar.
+
+    TypicalPrice=(H+L+C)/3; AVWAP=cumsum(TP*V)/cumsum(V) restarted at
+    anchor_idx. Bars before the anchor are NaN (undefined).
+    """
+    _validate_required_columns(df, {"high", "low", "close", "volume"})
+    if not 0 <= anchor_idx < len(df):
+        raise ValueError(f"anchor_idx {anchor_idx} out of range for len {len(df)}")
+    typical = (df["high"] + df["low"] + df["close"]) / 3.0
+    volume = df["volume"].astype(float)
+    cum_pv = (typical * volume).cumsum()
+    cum_v = volume.cumsum()
+    base_pv = float(cum_pv.iloc[anchor_idx - 1]) if anchor_idx > 0 else 0.0
+    base_v = float(cum_v.iloc[anchor_idx - 1]) if anchor_idx > 0 else 0.0
+    denom = (cum_v - base_v).replace(0, np.nan)
+    avwap = (cum_pv - base_pv) / denom
+    avwap.iloc[:anchor_idx] = np.nan
+    return avwap
+
+
+def resolve_anchor(df: pd.DataFrame) -> int:
+    """Latest positional index among computable anchor events.
+
+    Candidates: 60-day high bar, gap-up day (open > prior close),
+    20-day max-volume bar. Earnings/disclosure anchors are out of
+    scope (require fundamentals) and intentionally excluded.
+    """
+    _validate_required_columns(df, {"high", "low", "close", "volume", "open"})
+    n = len(df)
+    if n == 0:
+        raise ValueError("empty DataFrame has no anchor")
+    if n == 1:
+        return 0
+    lookback = df.iloc[-ANCHOR_HIGH_LOOKBACK:] if n > ANCHOR_HIGH_LOOKBACK else df
+    base = n - len(lookback)
+    hi_idx = int(base + lookback["high"].values.argmax())
+    gap_up = df["open"].iloc[1:].values > df["close"].shift(1).iloc[1:].values
+    gap_positions = np.flatnonzero(gap_up) + 1
+    gap_idx = int(gap_positions[-1]) if len(gap_positions) else 0
+    if n > ANCHOR_VOL_LOOKBACK:
+        vol_window = df["volume"].iloc[-ANCHOR_VOL_LOOKBACK:]
+    else:
+        vol_window = df["volume"]
+    vol_idx = int(vol_window.values.argmax() + (n - len(vol_window)))
+    return max(hi_idx, gap_idx, vol_idx)
+
+
+def vcp_tightness(df: pd.DataFrame) -> dict[str, float | int | None]:
+    """Volatility-contraction summary without lookahead.
+
+    Detects swing highs (7-bar local maxima) on all bars except the
+    last one, pairs each with the subsequent swing-low minimum, and
+    counts the trailing run where each contraction is at most 0.65x
+    the previous one.
+
+    Returns {"contractions": int, "last_contraction_pct": float | None}.
+    """
+    _validate_required_columns(df, {"high", "low", "close"})
+    if len(df) < MIN_VCP_BARS:
+        return {"contractions": 0, "last_contraction_pct": None}
+    work = df.iloc[:-1]
+    highs = work["high"]
+    is_peak = highs == highs.rolling(window=7, center=True, min_periods=1).max()
+    peak_positions = [int(i) for i in np.flatnonzero(is_peak.values)]
+    contractions: list[float] = []
+    for k, pos in enumerate(peak_positions):
+        end = peak_positions[k + 1] if k + 1 < len(peak_positions) else len(work) - 1
+        if end <= pos:
+            continue
+        trough = float(work["low"].iloc[pos : end + 1].min())
+        peak = float(work["high"].iloc[pos])
+        if peak > 0:
+            contractions.append((peak - trough) / peak)
+    # trailing run where each step contracts to <= 0.65x the previous
+    run = 0
+    if contractions:
+        run = 1
+        older_iter = reversed(contractions[:-1])
+        newer_iter = reversed(contractions[1:])
+        for older, newer in zip(older_iter, newer_iter, strict=True):
+            if older > 0 and newer / older <= VCP_CONTRACTION_RATIO:
+                run += 1
+            else:
+                break
+    last = contractions[-1] * 100 if contractions else None
+    return {"contractions": run, "last_contraction_pct": last}
+
+
 # ── Internal helpers ──────────────────────────────────────────────────
 
 _VALID_COLUMNS = frozenset({"open", "high", "low", "close", "volume"})
