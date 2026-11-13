@@ -17,6 +17,7 @@ import json
 import os
 import time
 from datetime import date
+from typing import Any
 
 import pandas as pd
 
@@ -34,6 +35,11 @@ def load_cache(cache_dir: str, tickers: list[str] | None) -> dict[str, pd.DataFr
         if tickers is not None and code not in tickers:
             continue
         df = pd.read_pickle(path)
+        # pykrx encodes suspension days as open=high=low=0 with a stale
+        # close. They are not tradable bars and would corrupt TR/ATR,
+        # RVOL and VCP contractions, so drop them entirely.
+        valid = (df[["open", "high", "low"]] > 0).all(axis=1)
+        df = df.loc[valid]
         if len(df) >= 60:
             prices[code] = df
     return prices
@@ -41,6 +47,32 @@ def load_cache(cache_dir: str, tickers: list[str] | None) -> dict[str, pd.DataFr
 
 def trading_days(prices: dict[str, pd.DataFrame]) -> list[date]:
     return sorted({ts.date() for df in prices.values() for ts in df.index})
+
+
+def equal_weight_buy_hold(
+    prices: dict[str, pd.DataFrame], start: date, end: date
+) -> tuple[float, int]:
+    """Equal-weight buy-and-hold return (%) over the window's starting members.
+
+    Only symbols with a bar on the first trading day of the window are
+    included, so mid-window listings do not inflate the benchmark from
+    their IPO price.
+    """
+    window_days = [d for d in trading_days(prices) if start <= d <= end]
+    if not window_days:
+        return 0.0, 0
+    first = pd.Timestamp(window_days[0])
+    returns: list[float] = []
+    for df in prices.values():
+        if first not in df.index:
+            continue
+        window = df.loc[str(start) : str(end)]
+        if len(window) < 2:
+            continue
+        returns.append(float(window["close"].iloc[-1] / window["close"].iloc[0] - 1.0))
+    if not returns:
+        return 0.0, 0
+    return round(sum(returns) / len(returns) * 100, 1), len(returns)
 
 
 def make_universe(
@@ -155,11 +187,34 @@ def main() -> None:
 
     is_uni = make_universe(prices, days, is_start, is_end)
     oos_uni = make_universe(prices, days, oos_start, oos_end)
+    bench_is, bench_is_n = equal_weight_buy_hold(prices, is_start, is_end)
+    bench_oos, bench_oos_n = equal_weight_buy_hold(prices, oos_start, oos_end)
 
-    existing: dict[str, list[dict[str, float | int | str]]] = {"oos": [], "is": [], "wfo": []}
+    config = {
+        "symbols": len(prices),
+        "is_start": args.is_start,
+        "is_end": args.is_end,
+        "oos_start": args.oos_start,
+        "oos_end": args.oos_end,
+        "wfo_is_days": args.wfo_is_days,
+        "wfo_oos_days": args.wfo_oos_days,
+        "wfo_step": args.wfo_step,
+        "wfo_only": args.wfo_only,
+        "tickers": args.tickers or "",
+        "data_filter": "drop_zero_range_bars",
+    }
+    existing: dict[str, Any] = {"oos": [], "is": [], "wfo": [], "config": config}
     if args.json_out and os.path.exists(args.json_out):
         with open(args.json_out, encoding="utf-8") as fh:
-            existing.update(json.load(fh))
+            loaded = json.load(fh)
+        previous = loaded.get("config")
+        if previous is not None and previous != config:
+            raise SystemExit(
+                "resume config mismatch; use a new --json-out path.\n"
+                f"existing={previous}\nrequested={config}"
+            )
+        existing.update(loaded)
+        existing["config"] = config
         print(
             f"resume: {len(existing['oos'])} OOS / {len(existing['is'])} IS rows cached",
             flush=True,
@@ -288,10 +343,14 @@ def main() -> None:
         "  delisted names are absent. Relative comparison is fair (same universe both sides),",
         "  absolute returns are upward biased.",
         "- Warm-up: full history precedes each window; indicators are warm on day 1.",
+        "- Data hygiene: suspension bars (open/high/low = 0, stale close) are dropped",
+        "  before indicators and trading.",
         "- Costs: yearly sell tax (2024 0.18%, 2025 0.15%, 2026 0.20%; earlier years 0.30%),",
         "  commission 0.015%/side, slippage 0.2%/side.",
         "- Sizing: engine default (risk budget / ATR stop distance) for ALL strategies.",
-        "- Execution: D-close signal, D+1 open fill; limit-up days skipped; VI-suspect +1 tick.",
+        "- Execution: D-close signal, D+1 open entry; exits fill at the signal day's close",
+        "  (same as the live paper trader). Limit-up deferral uses the execution day's",
+        "  close as a conservative proxy (no intraday data); VI-suspect entries pay +1 tick.",
         "- S-003 proxy differences: universe-mean 20d benchmark (live uses 5 symbols),",
         "  engine sizing (live uses fixed 10 shares).",
         "",
@@ -304,6 +363,11 @@ def main() -> None:
         "",
         *TABLE_HEADER,
         *[metric_row(str(m["strategy"]), m) for m in is_rows],
+        "",
+        "## Equal-weight buy & hold (same universe, starting members only)",
+        "",
+        f"- IS: {bench_is:.1f}% ({bench_is_n} symbols)",
+        f"- OOS: {bench_oos:.1f}% ({bench_oos_n} symbols)",
     ]
     if wfo_rows:
         lines += [
@@ -326,7 +390,11 @@ def main() -> None:
         fh.write("\n".join(lines) + "\n")
     if args.json_out:
         with open(args.json_out, "w", encoding="utf-8") as fh:
-            json.dump({"oos": oos_rows, "is": is_rows, "wfo": wfo_rows}, fh, indent=1)
+            json.dump(
+                {"oos": oos_rows, "is": is_rows, "wfo": wfo_rows, "config": config},
+                fh,
+                indent=1,
+            )
     print("wrote", args.out, flush=True)
 
 
