@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.indicators.technical import adx, atr, bb, cci, ma, macd, rsi
+from src.indicators.technical import _wilder_smooth, adx, atr, bb, cci, ma, macd, rsi
 
 
 @pytest.fixture
@@ -218,3 +218,27 @@ class TestMACD:
         df = pd.DataFrame({"close": np.linspace(100, 200, 100)})
         result = macd(df)
         assert result["macd"].iloc[-1] > 0
+
+
+# ── Wilder smoothing ─────────────────────────────────────────────────
+
+
+def test_wilder_smooth_matches_recursive_reference() -> None:
+    """Vectorized smoothing must equal the explicit Wilder recursion."""
+    rng = np.random.default_rng(7)
+    values = pd.Series(rng.uniform(1.0, 100.0, 300))
+    period = 14
+    expected = values.copy()
+    first = values.iloc[:period].mean()
+    expected.iloc[:period] = np.nan
+    expected.iloc[period - 1] = first
+    for i in range(period, len(expected)):
+        expected.iloc[i] = (expected.iloc[i - 1] * (period - 1) + values.iloc[i]) / period
+    got = _wilder_smooth(values, period)
+    assert np.allclose(got.to_numpy(), expected.to_numpy(), equal_nan=True)
+
+
+def test_wilder_smooth_constant_series() -> None:
+    values = pd.Series([5.0] * 40)
+    got = _wilder_smooth(values, 14)
+    assert np.allclose(got.iloc[13:].to_numpy(), 5.0)

@@ -22,6 +22,26 @@ import pandas as pd
 
 from src.indicators.technical import adx, atr, cci, ma, rsi
 
+# ATR(14) plus a 20-value ATR average: the ratio is fully determined by
+# the trailing 33 bars, so callers may pass a short suffix.
+ATR_RATIO_BARS = 34
+ATR_AVG_WINDOW = 20
+
+
+def atr_ratio_of(df: pd.DataFrame) -> float:
+    """Current ATR(14) divided by its trailing 20-value mean (>= 0.3)."""
+    atr_vals = atr(df, period=14)
+    if pd.isna(atr_vals.iloc[-1]) or len(atr_vals) < ATR_AVG_WINDOW:
+        return 1.0
+    atr_now = float(atr_vals.iloc[-1])
+    atr_avg = float(atr_vals.iloc[-ATR_AVG_WINDOW:].mean())
+    return max(atr_now / atr_avg, 0.3) if atr_avg > 0 else 1.0
+
+
+def position_scale_of(atr_ratio: float) -> float:
+    """Risk-parity position scale: 1 / ATR ratio, clipped to [0.2, 2.0]."""
+    return float(round(np.clip(1.0 / atr_ratio, 0.2, 2.0), 2))
+
 
 # ── Continuous Market State (§Layer 1) ───────────────────────────────
 
@@ -67,12 +87,7 @@ class MarketState:
 
         # ATR Ratio: current ATR(14) / 20-day avg ATR (core adaptation variable)
         atr_vals = atr(df, period=14)
-        if not pd.isna(atr_vals.iloc[-1]) and len(atr_vals) >= 20:
-            atr_now = float(atr_vals.iloc[-1])
-            atr_avg = float(atr_vals.iloc[-20:].mean())
-            self.atr_ratio = max(atr_now / atr_avg, 0.3) if atr_avg > 0 else 1.0
-        else:
-            self.atr_ratio = 1.0
+        self.atr_ratio = atr_ratio_of(df)
 
         # Volatility: ATR/close ratio
         self.volatility = 0.3
@@ -147,7 +162,7 @@ def adapt_parameters(state: MarketState) -> dict:
     trailing_mult = round(np.clip(3.0 * atr_r, 1.5, 5.0), 1)
 
     # Position scale: 1 / atr_ratio (constant risk budget)
-    position_scale = round(np.clip(1.0 / atr_r, 0.2, 2.0), 2)
+    position_scale = position_scale_of(atr_r)
 
     # Entry always allowed — no regime blocking
     return {

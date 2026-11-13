@@ -122,6 +122,21 @@ def test_unknown_kmomentum_strategy_raises(
         run_backtest(prices_2stocks, universe_2d, strategy="nope", use_kmomentum=True)
 
 
+def test_zero_open_bar_is_skipped() -> None:
+    """A suspended bar (open=0) must not produce a division-by-zero crash."""
+    n = 70
+    close = np.full(n, 10000.0)
+    close[60] = 10150.0
+    volume = np.full(n, 1_000_000.0)
+    volume[60] = 5_000_000.0
+    df = _frame(close, volume, "2026-01-01")
+    df.iloc[61, df.columns.get_loc("open")] = 0.0
+    prices = {"A": df}
+    universe = {d.date(): ["A"] for d in df.index}
+    out = run_backtest(prices, universe, strategy="volume_momentum", use_kmomentum=True)
+    assert len(out.trades) == 0
+
+
 def test_kmomentum_default_strategy_rejected(
     prices_2stocks: dict[str, pd.DataFrame], universe_2d: dict[date, list[str]]
 ) -> None:

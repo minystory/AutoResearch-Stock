@@ -311,30 +311,37 @@ def vcp_tightness(df: pd.DataFrame) -> dict[str, float | int | None]:
     if len(df) < MIN_VCP_BARS:
         return {"contractions": 0, "last_contraction_pct": None}
     work = df.iloc[:-1]
-    highs = work["high"]
-    is_peak = highs == highs.rolling(window=7, center=True, min_periods=1).max()
-    peak_positions = [int(i) for i in np.flatnonzero(is_peak.values)]
-    contractions: list[float] = []
-    for k, pos in enumerate(peak_positions):
-        end = peak_positions[k + 1] if k + 1 < len(peak_positions) else len(work) - 1
-        if end <= pos:
-            continue
-        trough = float(work["low"].iloc[pos : end + 1].min())
-        peak = float(work["high"].iloc[pos])
-        if peak > 0:
-            contractions.append((peak - trough) / peak)
-    # trailing run where each step contracts to <= 0.65x the previous
+    highs = work["high"].to_numpy(dtype=float)
+    lows = work["low"].to_numpy(dtype=float)
+    is_peak = work["high"] == work["high"].rolling(window=7, center=True, min_periods=1).max()
+    peak_positions = np.flatnonzero(is_peak.to_numpy())
+    n_bars = len(work)
+
+    def contraction_at(k: int) -> float | None:
+        pos = int(peak_positions[k])
+        end = int(peak_positions[k + 1]) if k + 1 < len(peak_positions) else n_bars - 1
+        if end <= pos or highs[pos] <= 0:
+            return None
+        return float((highs[pos] - float(lows[pos : end + 1].min())) / highs[pos])
+
+    # Walk contractions newest -> oldest; stop at the first break. Older
+    # segments never affect the trailing run or the last value.
     run = 0
-    if contractions:
-        run = 1
-        older_iter = reversed(contractions[:-1])
-        newer_iter = reversed(contractions[1:])
-        for older, newer in zip(older_iter, newer_iter, strict=True):
-            if older > 0 and newer / older <= VCP_CONTRACTION_RATIO:
-                run += 1
-            else:
-                break
-    last = contractions[-1] * 100 if contractions else None
+    last: float | None = None
+    newer: float | None = None
+    for k in range(len(peak_positions) - 1, -1, -1):
+        value = contraction_at(k)
+        if value is None:
+            continue
+        if last is None:
+            last = value * 100
+            newer = value
+            run = 1
+        elif value > 0 and newer is not None and newer / value <= VCP_CONTRACTION_RATIO:
+            run += 1
+            newer = value
+        else:
+            break
     return {"contractions": run, "last_contraction_pct": last}
 
 
@@ -356,19 +363,16 @@ def _wilder_smooth(series: pd.Series, period: int) -> pd.Series:
 
     First value: SMA(period)
     Subsequent values: (prev * (period-1) + current) / period
+
+    Implemented as an EWMA with alpha = 1/period, seeded at the first
+    smoothed value — identical recursion, without a Python loop.
     """
-    result = series.copy().astype(float)
-    # First valid value is the SMA over the initial window
-    first_val = series.iloc[:period].mean()
+    values = series.astype(float)
+    first_val = values.iloc[:period].mean()
     if pd.isna(first_val):
-        return result * np.nan
+        return values * np.nan
 
-    result.iloc[:period] = np.nan
-    result.iloc[period - 1] = first_val
-
-    for i in range(period, len(result)):
-        if pd.isna(result.iloc[i - 1]):
-            continue
-        result.iloc[i] = (result.iloc[i - 1] * (period - 1) + series.iloc[i]) / period
-
-    return result
+    seeded = values.copy()
+    seeded.iloc[: period - 1] = np.nan
+    seeded.iloc[period - 1] = first_val
+    return seeded.ewm(alpha=1.0 / period, adjust=False).mean()

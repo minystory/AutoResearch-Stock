@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -38,7 +39,14 @@ from src.rule_engine.kmomentum import (
 from src.rule_engine.s003_proxy import STOP_LOSS_PCT as S003_STOP_PCT
 from src.rule_engine.s003_proxy import exit_s003, signal_s003
 from src.rule_engine.advanced import CooldownTracker, compute_trailing_stop, is_weekly_trending
-from src.regime.state import MarketState, adapt_parameters, compute_atr_stop_distance
+from src.regime.state import (
+    ATR_RATIO_BARS,
+    MarketState,
+    adapt_parameters,
+    atr_ratio_of,
+    compute_atr_stop_distance,
+    position_scale_of,
+)
 from src.backtest.summary import (
     BacktestOutput,
     BacktestSummary,
@@ -363,7 +371,7 @@ def run_backtest(
                     "current_price": int(df["close"].iloc[-1]),
                     "exit_trigger": trigger,
                 })
-            if signal is not None:
+            if signal is not None and signal.exit_price > 0:
                 sell_cost = cost if not year_tax_table else _cost_for_year(cost, today.year)
                 sell_price = sell_cost.sell_cost(signal.exit_price)
                 profit = (sell_price - pos.entry_price) * pos.quantity
@@ -437,13 +445,27 @@ def run_backtest(
                 if prev_df is None or len(prev_df) < 60:
                     continue
 
-                state = MarketState(prev_df)
-                ap = adapt_parameters(state)
-                if sl_override is not None:
-                    ap["sl_pct"] = sl_override
-
-                if block_bearish_entry and state.trend_direction < 0.45:
-                    continue
+                if use_kmomentum and not block_bearish_entry:
+                    # K-momentum consumes only the ATR-based position scale;
+                    # skip the CCI/ADX/RSI regime state. Sizing is identical
+                    # (same atr_ratio_of/position_scale_of as adapt_parameters).
+                    ap: dict[str, Any] = {
+                        "sl_pct": 0.05,
+                        "tp_pct": 0.10,
+                        "hold_limit": 20,
+                        "cci_period": 9,
+                        "trailing_atr_mult": 0.0,
+                        "position_scale": position_scale_of(
+                            atr_ratio_of(prev_df.iloc[-ATR_RATIO_BARS:])
+                        ),
+                    }
+                else:
+                    state = MarketState(prev_df)
+                    ap = adapt_parameters(state)
+                    if sl_override is not None:
+                        ap["sl_pct"] = sl_override
+                    if block_bearish_entry and state.trend_direction < 0.45:
+                        continue
 
                 if use_kmomentum:
                     if strategy == "s003":
@@ -529,6 +551,9 @@ def run_backtest(
                     # Some dates may not have data for this stock
                     continue
                 buy_price_raw = int(today_row["open"].iloc[0])
+                if buy_price_raw <= 0:
+                    # Suspended/halted bar (pykrx emits zero prices): no fill.
+                    continue
                 if use_kmomentum:
                     # KR execution rules. Limit-up check uses today's close
                     # (conservative: skips fills that a market-on-open might
@@ -608,6 +633,8 @@ def run_backtest(
         if df is None:
             continue
         exit_price = int(df["close"].iloc[-1])
+        if exit_price <= 0:
+            continue  # suspended/halted final bar: leave position unvalued
         sell_cost = cost if not year_tax_table else _cost_for_year(cost, last_date.year)
         exit_price = sell_cost.sell_cost(exit_price)
         profit = (exit_price - pos.entry_price) * pos.quantity
