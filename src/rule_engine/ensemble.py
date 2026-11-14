@@ -6,11 +6,11 @@ the four standalone strategy modules. The market regime is derived from an
 equal-weight synthetic index built from the traded universe, and is always
 evaluated with data up to the decision day (no look-ahead).
 
-Regime mapping (documented assumptions):
+Regime mapping (ADR-033: AVWAP excluded from candidates):
   BULLISH_TREND, ADX-normalized strength >= 0.5 -> growth, vcp
-  BULLISH_TREND, strength < 0.5                 -> avwap_pullback
-  TRANSITION                                    -> avwap_pullback, volume_momentum
-  RANGE                                         -> vcp, avwap_pullback
+  BULLISH_TREND, strength < 0.5                 -> cash
+  TRANSITION                                    -> volume_momentum
+  RANGE                                         -> vcp
   BEARISH_TREND                                 -> (no new entries)
 """
 from __future__ import annotations
@@ -87,13 +87,13 @@ def regime_history(
 
 
 def active_strategies(regime: str, trend_strength: float) -> tuple[str, ...]:
-    """Strategies enabled under the proposal's regime table."""
+    """Strategies enabled under the regime table (AVWAP excluded, ADR-033)."""
     if regime == Regime.BULLISH_TREND.value:
         if trend_strength >= STRONG_TREND_THRESHOLD:
             return ("growth", "vcp")
-        return ("avwap_pullback",)
+        return ()
     if regime == Regime.TRANSITION.value:
-        return ("avwap_pullback", "volume_momentum")
+        return ("volume_momentum",)
     if regime == Regime.RANGE.value:
-        return ("vcp", "avwap_pullback")
+        return ("vcp",)
     return ()

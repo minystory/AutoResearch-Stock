@@ -52,10 +52,16 @@ def test_regime_history_ignores_future_data() -> None:
 
 def test_active_strategies_mapping() -> None:
     assert active_strategies("BULLISH_TREND", 0.6) == ("growth", "vcp")
-    assert active_strategies("BULLISH_TREND", 0.4) == ("avwap_pullback",)
-    assert active_strategies("TRANSITION", 0.5) == ("avwap_pullback", "volume_momentum")
-    assert active_strategies("RANGE", 0.5) == ("vcp", "avwap_pullback")
+    assert active_strategies("BULLISH_TREND", 0.4) == ()
+    assert active_strategies("TRANSITION", 0.5) == ("volume_momentum",)
+    assert active_strategies("RANGE", 0.5) == ("vcp",)
     assert active_strategies("BEARISH_TREND", 0.5) == ()
+
+
+def test_avwap_is_excluded_from_candidates() -> None:
+    for regime in ("BULLISH_TREND", "TRANSITION", "RANGE", "BEARISH_TREND"):
+        for strength in (0.2, 0.4, 0.6, 0.9):
+            assert "avwap_pullback" not in active_strategies(regime, strength)
 
 
 def test_ensemble_backtest_runs() -> None:
