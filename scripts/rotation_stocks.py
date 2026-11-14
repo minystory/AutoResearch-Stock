@@ -185,7 +185,8 @@ def main() -> None:
         "# 종목 단위 순환매 검증",
         "",
         f"- 유니버스: KOSPI 200 프록시 {len(prices)}종목",
-        f"- 업종: FDR KRX-DESC Industry, {group_count}개 업종(최소 {args.min_size}종목)",
+        f"- 업종: {args.industry_json or 'FDR KRX-DESC'} "
+        f"({group_count}개, 최소 {args.min_size}종목)",
         f"- 회전: 업종 동일가중 {args.momentum_days}일 수익률 상위 {args.top_k}개, "
         "직전 거래일 기준, 모멘텀 > 0",
         "- 타이밍: AVWAP Pullback v2(진입 시점 고정 앵커)",

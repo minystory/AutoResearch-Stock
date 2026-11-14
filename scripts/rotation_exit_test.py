@@ -173,7 +173,8 @@ def main() -> None:
     lines = [
         "# 순환매 바스켓 청산 규칙 비교",
         "",
-        f"- 유니버스: {len(prices)}종목, {len(groups)}개 업종(최소 {args.min_size}종목)",
+        f"- 유니버스: {len(prices)}종목, {len(groups)}개 업종"
+        f"(최소 {args.min_size}종목, 소스: {args.industry_json or 'FDR KRX-DESC'})",
         f"- 바스켓: 업종 {args.momentum_days}일 수익률 상위 {args.top_k}개 소속 종목 동일가중",
         "- 스케줄: 20일 리밸런스, 두 변형 동일",
         "- 차이: 보유 유지 vs AVWAP 청산(청산 후 다음 리밸런스까지 현금)",
