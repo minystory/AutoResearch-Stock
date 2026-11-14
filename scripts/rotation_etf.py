@@ -42,14 +42,22 @@ BROAD_ETF = "102110"  # TIGER 200
 MOMENTUM_DAYS = 60
 
 
-def load_etfs(cache_dir: str, refresh: bool = False) -> dict[str, pd.DataFrame]:
+def load_etfs(
+    cache_dir: str,
+    refresh: bool = False,
+    start: str = "2015-01-01",
+    end: str = "2026-10-31",
+    exclude: set[str] | None = None,
+) -> dict[str, pd.DataFrame]:
     import FinanceDataReader as fdr
 
     prices: dict[str, pd.DataFrame] = {}
     for code, _name in SECTOR_ETFS:
+        if exclude and code in exclude:
+            continue
         path = os.path.join(cache_dir, f"{code}.pkl")
         if refresh or not os.path.exists(path):
-            raw = fdr.DataReader(code, "2021-01-04", "2026-10-31")
+            raw = fdr.DataReader(code, start, end)
             df = raw.rename(
                 columns={
                     "Open": "open",
@@ -188,17 +196,20 @@ def main() -> None:
     ap.add_argument("--oos-start", default="2024-01-01")
     ap.add_argument("--oos-end", default="2026-10-31")
     ap.add_argument("--refresh", action="store_true")
+    ap.add_argument("--exclude", default="", help="comma-separated ETF codes to skip")
     ap.add_argument("--wfo", action="store_true", help="add anchored WFO folds")
     ap.add_argument("--market-filter", action="store_true", help="TIGER 200 above 200MA only")
+    ap.add_argument("--pure-wfo", action="store_true", help="only WFO for the pure rotation basket")
     args = ap.parse_args()
 
     os.makedirs(args.data, exist_ok=True)
-    sector_prices = load_etfs(args.data, refresh=args.refresh)
+    exclude = {c.strip() for c in args.exclude.split(",") if c.strip()}
+    sector_prices = load_etfs(args.data, refresh=args.refresh, exclude=exclude)
     import FinanceDataReader as fdr
 
     broad_path = os.path.join(args.data, f"{BROAD_ETF}.pkl")
     if args.refresh or not os.path.exists(broad_path):
-        raw = fdr.DataReader(BROAD_ETF, "2021-01-04", "2026-10-31")
+        raw = fdr.DataReader(BROAD_ETF, "2015-01-01", "2026-10-31")
         df = raw.rename(
             columns={
                 "Open": "open",
@@ -210,22 +221,71 @@ def main() -> None:
         )[["open", "high", "low", "close", "volume"]].astype(float)
         df.to_pickle(broad_path)
     prices = {**sector_prices, BROAD_ETF: pd.read_pickle(broad_path)}
-    sector_prices = {c: prices[c] for c, _ in SECTOR_ETFS}
+    sector_prices = {c: prices[c] for c, _ in SECTOR_ETFS if c in prices}
     days = sorted({ts.date() for df in sector_prices.values() for ts in df.index})
 
     is_start, is_end = date.fromisoformat(args.is_start), date.fromisoformat(args.is_end)
     oos_start, oos_end = date.fromisoformat(args.oos_start), date.fromisoformat(args.oos_end)
     broad_close = prices[BROAD_ETF]["close"]
-    market_ok = (broad_close > broad_close.rolling(200).mean()).shift(1)
+    if args.market_filter:
+        from scripts.rotation_timing import market_state
+
+        market_ok = market_state(broad_close, 0.02, 2)
+    else:
+        market_ok = None
 
     rot_all = rotation_universe(
         sector_prices,
         days,
         args.top_k,
         args.momentum_days,
-        market_ok=market_ok if args.market_filter else None,
+        market_ok=market_ok,
     )
     all_all = all_universe(sector_prices, days)
+
+    if args.pure_wfo:
+        from src.backtest.walk_forward import build_wf_windows
+
+        windows = build_wf_windows(days, is_days=730, oos_days=180, step_days=180)
+        is_sharpes: list[float] = []
+        oos_sharpes: list[float] = []
+        for w in windows:
+            _, _, sh_is = pure_rotation(
+                sector_prices,
+                args.top_k,
+                args.momentum_days,
+                w.is_start,
+                w.is_end,
+                market_ok=market_ok,
+            )
+            _, _, sh_oos = pure_rotation(
+                sector_prices,
+                args.top_k,
+                args.momentum_days,
+                w.oos_start,
+                w.oos_end,
+                market_ok=market_ok,
+            )
+            is_sharpes.append(sh_is)
+            oos_sharpes.append(sh_oos)
+        lines = [
+            "# 섹터 ETF 순수 회전 WFO",
+            "",
+            f"- 시장 필터: {'TIGER 200 200MA±2%·2일' if args.market_filter else '없음'}",
+            f"- 폴드: {len(oos_sharpes)}",
+            f"- IS Sharpe 평균: {sum(is_sharpes)/len(is_sharpes):.2f}",
+            f"- OOS Sharpe 평균: {sum(oos_sharpes)/len(oos_sharpes):.2f}",
+            f"- OOS > 0 폴드: {sum(1 for x in oos_sharpes if x > 0)}/{len(oos_sharpes)}",
+        ]
+        with open(args.out, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+        print(
+            f"PURE WFO folds={len(oos_sharpes)} "
+            f"meanIS={sum(is_sharpes)/len(is_sharpes):.2f} "
+            f"meanOOS={sum(oos_sharpes)/len(oos_sharpes):.2f}",
+            flush=True,
+        )
+        return
 
     def window(universe: dict[date, list[str]], start: date, end: date) -> dict[date, list[str]]:
         return {d: v for d, v in universe.items() if start <= d <= end}
