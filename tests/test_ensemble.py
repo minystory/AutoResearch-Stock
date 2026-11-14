@@ -58,7 +58,8 @@ def test_active_strategies_mapping() -> None:
     assert active_strategies("BEARISH_TREND", 0.5) == ()
 
 
-def test_avwap_is_excluded_from_candidates() -> None:
+def test_avwap_is_not_active_until_revalidated() -> None:
+    """AVWAP is a deferred enhancement target, not an active candidate."""
     for regime in ("BULLISH_TREND", "TRANSITION", "RANGE", "BEARISH_TREND"):
         for strength in (0.2, 0.4, 0.6, 0.9):
             assert "avwap_pullback" not in active_strategies(regime, strength)

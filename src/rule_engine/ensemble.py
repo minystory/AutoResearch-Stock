@@ -6,7 +6,8 @@ the four standalone strategy modules. The market regime is derived from an
 equal-weight synthetic index built from the traded universe, and is always
 evaluated with data up to the decision day (no look-ahead).
 
-Regime mapping (ADR-033: AVWAP excluded from candidates):
+Regime mapping (ADR-033: AVWAP deferred as an enhancement target,
+not active in the ensemble until revalidated):
   BULLISH_TREND, ADX-normalized strength >= 0.5 -> growth, vcp
   BULLISH_TREND, strength < 0.5                 -> cash
   TRANSITION                                    -> volume_momentum
