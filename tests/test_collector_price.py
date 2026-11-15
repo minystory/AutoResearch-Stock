@@ -13,7 +13,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pandas as pd
 import pytest
 
-from src.collector.price import PriceCollector, PriceRow, PykrxNotInstalledError
+from src.collector.price import (
+    PriceCollector,
+    PriceRow,
+    PykrxNotInstalledError,
+    is_suspended_bar,
+)
 
 # ── Fixtures ──────────────────────────────────────────────────────────
 
@@ -196,6 +201,17 @@ class TestPriceRow:
         assert row.trade_amount == 5000000000
 
 
+class TestIsSuspendedBar:
+    """정지 봉 판정 함수 테스트."""
+
+    def test_is_suspended_bar_flags_zero_prices(self) -> None:
+        """시가·고가·저가 중 하나라도 0 이하이면 정지 봉으로 판정한다."""
+        assert is_suspended_bar(0, 0, 0) is True
+        assert is_suspended_bar(1000, 0, 990) is True
+        assert is_suspended_bar(1000, 1010, 0) is True
+        assert is_suspended_bar(1000, 1010, 990) is False
+
+
 class TestFetchTickerSync:
     """Tests for the synchronous pykrx fetch helper."""
 
@@ -211,6 +227,27 @@ class TestFetchTickerSync:
         )
 
         assert result == []
+
+    def test_fetch_ticker_sync_skips_suspended_bars(self) -> None:
+        """정지 봉(시·고·저가 0)은 PriceRow로 변환하지 않고 건너뛴다."""
+        frame = pd.DataFrame(
+            {
+                "시가": [1000, 0],
+                "고가": [1010, 0],
+                "저가": [990, 0],
+                "종가": [1000, 0],
+                "거래량": [1000, 0],
+            },
+            index=pd.to_datetime(["2024-01-02", "2024-01-03"]),
+        )
+        mock_pykrx = MagicMock()
+        mock_pykrx.stock.get_market_ohlcv_by_date.return_value = frame
+
+        rows = PriceCollector._fetch_ticker_sync(
+            mock_pykrx, "005930", date(2024, 1, 2), date(2024, 1, 3)
+        )
+
+        assert [row.date for row in rows] == [date(2024, 1, 2)]
 
     def test_fetch_ticker_sync_parses_columns(self) -> None:
         """Given a valid dataframe row, fetch parses Korean column names."""

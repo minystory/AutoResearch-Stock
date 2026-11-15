@@ -45,6 +45,11 @@ class PriceRow:
     trade_amount: int = 0
 
 
+def is_suspended_bar(open_price: int, high_price: int, low_price: int) -> bool:
+    """일봉이 거래정지·결측 봉인지 판정한다 (시가·고가·저가 중 하나라도 0 이하)."""
+    return min(open_price, high_price, low_price) <= 0
+
+
 @dataclass(frozen=True, slots=True)
 class CollectResult:
     """Result summary for a collection run."""
@@ -186,13 +191,21 @@ class PriceCollector:
             row_date = idx
             if hasattr(idx, "to_pydatetime"):
                 row_date = idx.to_pydatetime().date()
+
+            open_price = int(row["시가"])
+            high_price = int(row["고가"])
+            low_price = int(row["저가"])
+            # 거래정지·결측 봉은 저장하지 않는다 (TR/ATR·RVOL·VCP 오염 방지)
+            if is_suspended_bar(open_price, high_price, low_price):
+                continue
+
             rows.append(
                 PriceRow(
                     code=ticker,
                     date=row_date,
-                    open_price=int(row["시가"]),
-                    high_price=int(row["고가"]),
-                    low_price=int(row["저가"]),
+                    open_price=open_price,
+                    high_price=high_price,
+                    low_price=low_price,
                     close_price=int(row["종가"]),
                     volume=int(row["거래량"]),
                     trade_amount=int(row.get("거래대금", 0)),
