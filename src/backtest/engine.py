@@ -258,7 +258,7 @@ def run_backtest(
     if use_kmomentum and strategy == "ensemble":
         ensemble_regimes = regime_history(build_market_index(prices), all_dates)
 
-    total_fees = 0
+    _fees: int = 0  # 누적 거래비용 원장 (매수 수수료·슬리피지 + 매도 비용)
 
     _stop_debug: list[dict] = [] if debug_stops else []
     _equity_debug: list[dict] = [] if debug_equity else []
@@ -395,6 +395,7 @@ def run_backtest(
             if signal is not None and signal.exit_price > 0:
                 sell_cost = cost if not year_tax_table else _cost_for_year(cost, today.year)
                 sell_price = sell_cost.sell_cost(signal.exit_price)
+                _fees += (signal.exit_price - sell_price) * pos.quantity  # 매도 비용 원장
                 profit = (sell_price - pos.entry_price) * pos.quantity
 
                 trades.append(
@@ -440,6 +441,7 @@ def run_backtest(
                     add_qty = max(1, int(pos.quantity * add_ratio))
                     buy_price_raw = int(df_today["close"].iloc[-1])
                     buy_price = cost.buy_cost(buy_price_raw)
+                    _fees += (buy_price - buy_price_raw) * add_qty  # 분할 매수 비용 원장
                     pos.quantity += add_qty
                     pos.entry_price = int((pos.entry_price * (pos.quantity - add_qty) + buy_price * add_qty) / pos.quantity)
                     pos.scaled_level += 1
@@ -613,6 +615,7 @@ def run_backtest(
                 if scaled_entry:
                     qty = max(1, int(qty * 0.3))  # 30% initial position
 
+                _fees += (buy_price - buy_price_raw) * qty  # 매수 비용 원장
                 # Initialize MFE/MAE with entry day's high/low
                 entry_mfe = 0.0
                 entry_mae = 0.0
@@ -673,11 +676,12 @@ def run_backtest(
         df = _get_price_df(prices, pos.code, last_date)
         if df is None:
             continue
-        exit_price = int(df["close"].iloc[-1])
-        if exit_price <= 0:
+        raw_exit_price = int(df["close"].iloc[-1])
+        if raw_exit_price <= 0:
             continue  # suspended/halted final bar: leave position unvalued
         sell_cost = cost if not year_tax_table else _cost_for_year(cost, last_date.year)
-        exit_price = sell_cost.sell_cost(exit_price)
+        exit_price = sell_cost.sell_cost(raw_exit_price)
+        _fees += (raw_exit_price - exit_price) * pos.quantity  # 강제 청산 비용 원장
         profit = (exit_price - pos.entry_price) * pos.quantity
         trades.append(
             TradeRecord(
@@ -694,7 +698,7 @@ def run_backtest(
         _cumulative_realized_pnl += profit
         _cash += exit_price * pos.quantity
 
-    summary = compute_summary(equity, trades, all_dates, capital, total_fees)
+    summary = compute_summary(equity, trades, all_dates, capital, total_fees=_fees)
     eq_df = build_equity_curve(all_dates, equity)
 
     if debug_stops and _stop_debug:

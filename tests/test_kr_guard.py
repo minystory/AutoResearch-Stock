@@ -27,6 +27,15 @@ def test_sell_tax_year_table() -> None:
     assert get_sell_tax_rate(2024) == pytest.approx(0.0018)
 
 
+def test_sell_tax_table_covers_research_years() -> None:
+    assert get_sell_tax_rate(2021) == pytest.approx(0.0023)
+    assert get_sell_tax_rate(2022) == pytest.approx(0.0023)
+    assert get_sell_tax_rate(2023) == pytest.approx(0.0020)
+    assert get_sell_tax_rate(2024) == pytest.approx(0.0018)
+    assert get_sell_tax_rate(2025) == pytest.approx(0.0015)
+    assert get_sell_tax_rate(2026) == pytest.approx(0.0020)
+
+
 def test_vi_suspect_flags_wide_range_close_off_high() -> None:
     suspect = pd.Series(
         {"open": 10000, "high": 11200, "low": 10000, "close": 10600, "volume": 1000}

@@ -4,7 +4,8 @@ AutoResearchStock — KR market guard + yearly sell-tax table.
 Pure functions for Korean-market execution rules used by the
 K-Momentum validation loop: daily limit-up detection (no same-day
 entry), VI-suspect flagging (extra slippage), and the year-dependent
-sell-side tax rate (2024: 0.18%, 2025: 0.15%, 2026: 0.20%).
+sell-side tax rate (2021~2023: 0.23%, 0.23%, 0.20% 포함; 2024: 0.18%,
+2025: 0.15%, 2026: 0.20%).
 """
 from __future__ import annotations
 
@@ -15,6 +16,10 @@ VI_RANGE_THRESHOLD = 0.08
 VI_CLOSE_FACTOR = 0.97
 
 SELL_TAX_BY_YEAR: dict[int, float] = {
+    # 한국 증권거래세 연도별 요율 (매도 측).
+    2021: 0.0023,
+    2022: 0.0023,
+    2023: 0.0020,
     2024: 0.0018,
     2025: 0.0015,
     2026: 0.0020,

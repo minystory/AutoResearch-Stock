@@ -190,6 +190,54 @@ class TestBacktestEdgeCases:
         assert output.summary.total_trades == 0
 
 
+# ── Transaction-cost ledger ───────────────────────────────────────────
+
+
+def _s003_round_trip_prices() -> dict[str, pd.DataFrame]:
+    dates = pd.date_range(start="2024-01-01", periods=110, freq="D")
+    close = [10000.0] * 80
+    close += [10000.0 * (1.0 + 0.01 * i) for i in range(1, 21)]
+    last = close[-1]
+    close += [last * (1.0 - 0.013 * i) for i in range(1, 6)]
+    close += [close[-1]] * 5
+    frame = pd.DataFrame(
+        {
+            "open": close,
+            "high": [c * 1.01 for c in close],
+            "low": [c * 0.99 for c in close],
+            "close": close,
+            "volume": [1_000_000] * len(close),
+        },
+        index=dates,
+    )
+    return {"005930": frame}
+
+
+def test_total_fees_are_recorded_for_a_round_trip() -> None:
+    prices = _s003_round_trip_prices()
+    universe = {d.date(): ["005930"] for d in prices["005930"].index}
+    out = run_backtest(
+        prices, universe, strategy="s003", use_kmomentum=True, year_tax_table=True
+    )
+    assert out.summary.total_trades == 1
+    assert out.summary.total_fees_krw > 0
+
+
+def test_zero_cost_model_records_zero_fees() -> None:
+    prices = _s003_round_trip_prices()
+    universe = {d.date(): ["005930"] for d in prices["005930"].index}
+    zero = CostModel(commission_rate=0.0, tax_rate_sell=0.0, slippage_rate=0.0)
+    out = run_backtest(
+        prices,
+        universe,
+        strategy="s003",
+        use_kmomentum=True,
+        year_tax_table=False,
+        cost=zero,
+    )
+    assert out.summary.total_fees_krw == 0
+
+
 # ── Helpers ───────────────────────────────────────────────────────────
 
 
