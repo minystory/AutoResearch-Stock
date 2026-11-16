@@ -1,0 +1,15 @@
+{
+ "start": "2015-01-01",
+ "end": "2020-12-31",
+ "coverage_start": "2015-01-02",
+ "coverage_end": "2026-10-30",
+ "regime_distribution": {
+  "RANGE": 465,
+  "TRANSITION": 89,
+  "BEARISH": 290,
+  "BULLISH_STRONG": 468,
+  "BULLISH_WEAK": 163
+ },
+ "max_mdd_pct": -37.86,
+ "note": "regime proxy only; not mixed with stock returns"
+}
