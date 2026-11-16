@@ -673,3 +673,28 @@ Net +0.35%, Sharpe 0.06, MDD -6.03%, 8/10 종목 개선
 - 30~50 종목 확장
 
 ---
+
+---
+## [2026-11-16] 작업자: AI Agent — K-Momentum Task 5 수정 완료 + 기존 테스트 부채 후속 등록.
+
+### 변경 파일
+- `src/research/kmomentum_tools.py` — pykrx 최상위 import를 `load_validation_data()` 내부 지연 로딩으로 이동, WFO 파라미터 명시화 (+5/-2, 커밋 e59f62a)
+
+### 작업 내용 (What)
+- 계획서 `docs/superpowers/plans/2026-11-12-k-momentum-validation.md` Task 5 수정 라운드 완료. Task 리뷰 및 전체 브랜치 리뷰 승인, K-Momentum 범위 6개 파일 39건 통과.
+
+### 작업 이유 (Why)
+- `tests/test_kmomentum_wfo.py` 수집 실패(`pykrx` → `pkg_resources` 참조) 해소. Python 3.14 + setuptools 84 환경 대응.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 (브랜치 diff 1개 파일, 수집 실패 모듈과 무관)
+- [ ] Feature flag 적용 여부 (해당 없음)
+- [x] 테스트 추가 여부 (기존 테스트 유지, 삭제·skip 없음)
+- [ ] AGENT_GUIDELINES.md 업데이트 필요 여부 (해당 없음)
+
+### 후속 작업 등록 (별도 작업, 본 브랜치 범위 밖)
+- [ ] FOLLOW-1~5: `tests/test_tool_{exec_py,fundamental,misc,news,web}.py` 수집 오류 — 참조 대상 `src/research/tools` 패키지가 저장소에 존재하지 않음 (과거 커밋 b203061부터, BASE 동일 실패). 패키지 신규 구현 또는 테스트 정리가 필요.
+- [ ] FOLLOW-6: `tests/test_setup_env.py::test_env_file_constants` 실패 — 작업 공간 디렉터리명이 `AutoResearchStock`이 아닐 때(워크트리 등) assertion 실패. 경로 연산 기준으로 수정 필요.
+- [ ] 참고: 전체 스위트 실행에는 `.env`(DB_URL), `greenlet`, `psycopg`가 필요하며 작업 공간에는 기본 포함되지 않음. 위 6건은 모두 이번 변경과 인과관계가 없음.
+
+---
