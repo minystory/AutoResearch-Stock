@@ -53,4 +53,4 @@ class AllocatorConfig:
     market: pd.DataFrame
     policy: AllocationPolicy
     machine: RegimeStateMachine
-    risk_factory: Callable[[], "PortfolioRiskManager"]
+    risk_factory: Callable[[], PortfolioRiskManager]
