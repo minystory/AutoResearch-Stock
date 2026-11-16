@@ -54,3 +54,8 @@ class AllocatorConfig:
     policy: AllocationPolicy
     machine: RegimeStateMachine
     risk_factory: Callable[[], PortfolioRiskManager]
+    slots_per_leg: int = 2
+
+    def __post_init__(self) -> None:
+        if self.slots_per_leg < 1:
+            raise ValueError("slots_per_leg must be >= 1")

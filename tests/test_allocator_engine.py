@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 from src.backtest import engine
-from src.backtest.engine import run_backtest
+from src.backtest.engine import allocator_quantity, run_backtest
 from src.backtest.summary import BacktestOutput
 from src.portfolio.allocation import AllocationTarget, AllocatorConfig
 from src.portfolio.risk import PortfolioRiskManager, RiskAction, RiskDecision
@@ -16,6 +16,9 @@ from src.regime.state_machine import RegimePhase, RegimeStateMachine, scan_regim
 from src.rule_engine.exit import ExitReason
 
 REDUCE_AFTER_CALLS = 65
+TWO_TRADES = 2
+SLOT_SHARES_TWO = 200
+SLOT_SHARES_ONE = 400
 REDUCE_LATE_CALL = 80
 
 
@@ -55,12 +58,14 @@ def _prices(
     return dict.fromkeys(codes, frame)
 
 
-def _run(
+def _run(  # noqa: PLR0913 — 테스트 픽스처 인자
     monkeypatch: pytest.MonkeyPatch,
     policy: _Policy,
     risk_factory: Callable[[], Any],
     closes: list[float],
     codes: tuple[str, ...] = ("005930",),
+    capital: int = 10_000_000,
+    slots_per_leg: int = 2,
 ) -> BacktestOutput:
     monkeypatch.setattr(engine, "kmomentum_dispatch", lambda _df, _s: "BUY")
     prices = _prices(codes)
@@ -72,6 +77,7 @@ def _run(
             ma_window=5, buffer=0.02, confirm=2, min_stay=1, strong_threshold=0.0
         ),
         risk_factory=risk_factory,
+        slots_per_leg=slots_per_leg,
     )
     return run_backtest(
         prices,
@@ -79,7 +85,27 @@ def _run(
         strategy="allocator",
         use_kmomentum=True,
         allocator=config,
+        capital=capital,
     )
+
+
+def _hold_exits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """km 청산을 HOLD로 고정해 보유 포지션이 유지되게 한다."""
+    holding = {name: (lambda *_: "HOLD") for name in engine._KM_EXIT}  # noqa: SLF001
+    monkeypatch.setattr(engine, "_KM_EXIT", holding)
+
+
+class _ReduceLate:
+    """진입이 가능해진 뒤 늦게 REDUCE를 돌려주는 테스트 리스크 매니저."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def evaluate(self, _state: object, _equity: object) -> RiskDecision:
+        self.calls += 1
+        if self.calls >= REDUCE_LATE_CALL:
+            return RiskDecision(RiskAction.REDUCE, 1.0)
+        return RiskDecision(RiskAction.ENTER)
 
 
 class _PhasePolicy:
@@ -105,7 +131,7 @@ def test_zero_exposure_blocks_all_entries(monkeypatch: pytest.MonkeyPatch) -> No
     assert out.summary.total_trades == 0
 
 
-def test_target_exposure_caps_entries(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_small_target_still_fills_one_slot(monkeypatch: pytest.MonkeyPatch) -> None:
     closes = [100.0] * 70 + [105.0] * 20
     out = _run(
         monkeypatch,
@@ -113,7 +139,8 @@ def test_target_exposure_caps_entries(monkeypatch: pytest.MonkeyPatch) -> None:
         PortfolioRiskManager,
         closes,
     )
-    assert out.summary.total_trades == 0
+    # 2슬롯 기준 0.025 x 10M = 25만원 = 25주. 목표 이내라 1포지션이 들어간다.
+    assert out.summary.total_trades == 1
 
 
 def test_reduce_liquidates_at_close_and_blocks_same_day_entries(
@@ -159,29 +186,18 @@ def test_leg_cap_counts_same_day_entries(monkeypatch: pytest.MonkeyPatch) -> Non
     closes = [100.0] * 70 + [105.0] * 20
     out = _run(
         monkeypatch,
-        _Policy(AllocationTarget(0.40, {"growth": 0.40})),
+        _Policy(AllocationTarget(0.30, {"growth": 0.30})),
         _ReduceAfterEntries,
         closes,
-        codes=("005930", "000660"),
+        codes=("005930", "000660", "035420"),
     )
-    assert out.summary.total_trades == 1
+    # 2슬롯 x 0.15 = 0.30을 두 종목으로 채우고 세 번째는 leg 상한에서 거절된다.
+    assert out.summary.total_trades == TWO_TRADES
 
 
 def test_exposure_cap_counts_carried_legs_after_regime_upgrade(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    class _ReduceLate:
-        """예열·레짐 전환 뒤 늦게 REDUCE를 돌려주는 테스트 리스크 매니저."""
-
-        def __init__(self) -> None:
-            self.calls = 0
-
-        def evaluate(self, _state: object, _equity: object) -> RiskDecision:
-            self.calls += 1
-            if self.calls >= REDUCE_LATE_CALL:
-                return RiskDecision(RiskAction.REDUCE, 1.0)
-            return RiskDecision(RiskAction.ENTER)
-
     closes = [100.0] * 70 + [100.0 * (1.02**i) for i in range(1, 21)]
     market = _market(closes)
     states = scan_regimes(
@@ -193,21 +209,19 @@ def test_exposure_cap_counts_carried_legs_after_regime_upgrade(
     )
     assert RegimePhase.BULLISH_STRONG in {state.phase for state in states.values()}
 
-    # km 청산을 HOLD로 고정해 보유 포지션이 유지되게 한다(노출 검사만 검증).
-    holding = {name: (lambda *_: "HOLD") for name in engine._KM_EXIT}  # noqa: SLF001
-    monkeypatch.setattr(engine, "_KM_EXIT", holding)
+    _hold_exits(monkeypatch)
 
     out = _run(
         monkeypatch,
         _PhasePolicy(),
         _ReduceLate,
         closes,
-        codes=("005930", "035420"),
+        codes=("005930", "000660", "035420"),
     )
-    # RANGE vcp 1건(약 0.25) 보유 → BULLISH_STRONG growth 주문은 0.50 > 0.40이라
+    # RANGE vcp 2건(0.30) 보유 → BULLISH_STRONG growth 주문은 0.50 > 0.40이라
     # 노출 검사에서만 거절된다(growth leg 0.60에는 여유가 있다).
     traded = {trade.code for trade in out.trades}
-    assert traded == {"005930"}
+    assert traded == {"005930", "000660"}
 
 
 def test_allocator_rejects_scaled_entry() -> None:
@@ -228,3 +242,59 @@ def test_allocator_rejects_scaled_entry() -> None:
             allocator=config,
             scaled_entry=True,
         )
+
+
+def test_allocator_quantity_splits_leg_into_slots() -> None:
+    assert allocator_quantity(0.40, 10_000_000.0, 10_000, 2) == SLOT_SHARES_TWO
+    assert allocator_quantity(0.40, 10_000_000.0, 10_000, 1) == SLOT_SHARES_ONE
+
+
+def test_slot_sizing_fits_two_positions_per_leg(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _hold_exits(monkeypatch)
+    closes = [100.0] * 70 + [105.0] * 20
+    out = _run(
+        monkeypatch,
+        _Policy(AllocationTarget(0.40, {"growth": 0.40})),
+        _ReduceLate,
+        closes,
+        codes=("005930", "000660"),
+        slots_per_leg=2,
+    )
+    assert out.summary.total_trades == TWO_TRADES
+
+
+def test_slot_sizing_one_slot_keeps_single_position(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _hold_exits(monkeypatch)
+    closes = [100.0] * 70 + [105.0] * 20
+    out = _run(
+        monkeypatch,
+        _Policy(AllocationTarget(0.40, {"growth": 0.40})),
+        _ReduceLate,
+        closes,
+        codes=("005930", "000660"),
+        slots_per_leg=1,
+    )
+    assert out.summary.total_trades == 1
+
+
+def test_cash_guard_blocks_second_buy_with_day_start_cash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _hold_exits(monkeypatch)
+    closes = [100.0] * 70 + [105.0] * 20
+    out = _run(
+        monkeypatch,
+        # leg 2.0은 의도적으로 목표(1.0)보다 크게 두어 leg 상한이 아니라
+        # 현금 가드만이 두 번째 매수를 막게 한다.
+        _Policy(AllocationTarget(1.0, {"growth": 2.0})),
+        _ReduceLate,
+        closes,
+        codes=("005930", "000660"),
+        capital=1_000_000,
+        slots_per_leg=2,
+    )
+    assert out.summary.total_trades == 1

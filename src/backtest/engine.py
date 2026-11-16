@@ -127,6 +127,11 @@ _KM_EXIT = {
 }
 
 
+def allocator_quantity(leg_weight: float, equity: float, price: int, slots_per_leg: int) -> int:
+    """목표 leg 비중을 슬롯 수로 나눈 주문 수량."""
+    return int((leg_weight * equity / slots_per_leg) // price)
+
+
 def _position_value(pos: _OpenPosition, prices: dict[str, pd.DataFrame], day: date) -> int:
     """전일 종가 기준 포지션 평가액 (정지 봉이면 직전 종가로 대체)."""
     df = prices.get(pos.code)
@@ -304,6 +309,8 @@ def run_backtest(
     for i, today in enumerate(all_dates[1:], start=1):
         prev_date = all_dates[i - 1]
         today_codes = universe.get(today, [])
+        # allocator 현금 가드 기준: 청산(종가) 이전의 일자 시작 현금.
+        cash_at_open = _cash
 
         # ── allocator: 전일 확정 레짐과 리스크로 오늘의 목표·진입 가부 결정 ──
         risk_decision = RiskDecision(RiskAction.ENTER)
@@ -709,12 +716,27 @@ def run_backtest(
                         buy_price_raw = adjust_buy_price(buy_price_raw, True)
                 buy_price = cost.buy_cost(buy_price_raw)
                 stop_dist = compute_atr_stop_distance(prev_df, atr_mult=2.0) or max(int(buy_price_raw * ap["sl_pct"]), 1)
-                qty = int((risk_budget * ap["position_scale"]) // stop_dist)
+                if allocator is not None and alloc_target is not None:
+                    qty = allocator_quantity(
+                        alloc_target.legs[km_strategy],
+                        equity[-1],
+                        buy_price,
+                        allocator.slots_per_leg,
+                    )
+                else:
+                    qty = int((risk_budget * ap["position_scale"]) // stop_dist)
                 if qty <= 0:
                     continue
 
                 if scaled_entry:
                     qty = max(1, int(qty * 0.3))  # 30% initial position
+
+                # allocator: 일자 시작 현금에서 당일 기집행분을 뺀 가용 현금으로 제한한다.
+                if (
+                    allocator is not None
+                    and buy_price * qty > cash_at_open - intraday_buy_value
+                ):
+                    continue
 
                 # 후보 주문까지 포함해 목표 노출을 넘으면 진입하지 않는다.
                 if (

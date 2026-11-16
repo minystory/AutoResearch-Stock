@@ -1,7 +1,9 @@
+import pandas as pd
 import pytest
 
-from src.portfolio.allocation import FixedAllocationPolicy
-from src.regime.state_machine import RegimePhase
+from src.portfolio.allocation import AllocatorConfig, FixedAllocationPolicy
+from src.portfolio.risk import PortfolioRiskManager
+from src.regime.state_machine import RegimePhase, RegimeStateMachine
 
 
 def test_allocation_table_is_fixed() -> None:
@@ -22,3 +24,23 @@ def test_all_regimes_are_defined_and_avwap_is_absent() -> None:
 
 def test_bearish_has_zero_exposure() -> None:
     assert FixedAllocationPolicy().target(RegimePhase.BEARISH).exposure == 0.0
+
+
+def _market() -> pd.DataFrame:
+    idx = pd.date_range("2024-01-01", periods=80, freq="D")
+    close = [100.0] * 80
+    return pd.DataFrame(
+        {"open": close, "high": close, "low": close, "close": close, "volume": 1000},
+        index=idx,
+    )
+
+
+def test_slots_per_leg_must_be_positive() -> None:
+    with pytest.raises(ValueError):
+        AllocatorConfig(
+            market=_market(),
+            policy=FixedAllocationPolicy(),
+            machine=RegimeStateMachine(),
+            risk_factory=PortfolioRiskManager,
+            slots_per_leg=0,
+        )
