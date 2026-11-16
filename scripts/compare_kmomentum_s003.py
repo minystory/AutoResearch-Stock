@@ -17,6 +17,7 @@ import json
 import os
 import time
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -24,8 +25,12 @@ import pandas as pd
 from src.backtest.engine import run_backtest
 from src.backtest.summary import BacktestOutput
 from src.backtest.walk_forward import build_wf_windows
+from src.portfolio.allocation import AllocatorConfig, FixedAllocationPolicy
+from src.portfolio.risk import PortfolioRiskManager
+from src.regime.state_machine import RegimeStateMachine
 
-STRATEGIES = ("growth", "vcp", "avwap_pullback", "volume_momentum", "s003", "ensemble")
+DEFAULT_STRATEGIES = ("growth", "vcp", "avwap_pullback", "volume_momentum", "s003", "ensemble")
+STRATEGIES = (*DEFAULT_STRATEGIES, "allocator")
 
 
 def load_cache(cache_dir: str, tickers: list[str] | None) -> dict[str, pd.DataFrame]:
@@ -114,10 +119,16 @@ def run_strategy(
     days: list[date],
     start: date,
     end: date,
+    allocator: AllocatorConfig | None = None,
 ) -> dict[str, float | int]:
     started = time.time()
     out = run_backtest(
-        prices, universe, strategy=strategy, use_kmomentum=True, year_tax_table=True
+        prices,
+        universe,
+        strategy=strategy,
+        use_kmomentum=True,
+        year_tax_table=True,
+        allocator=allocator,
     )
     s = out.summary
     elapsed = time.time() - started
@@ -169,7 +180,12 @@ def main() -> None:
     ap.add_argument("--wfo-is-days", type=int, default=365)
     ap.add_argument("--wfo-oos-days", type=int, default=90)
     ap.add_argument("--wfo-only", action="store_true", help="skip IS/OOS (use cached rows)")
-    ap.add_argument("--strategies", default=",".join(STRATEGIES), help="comma-separated subset")
+    ap.add_argument(
+        "--strategies", default=",".join(DEFAULT_STRATEGIES), help="comma-separated subset"
+    )
+    ap.add_argument(
+        "--market-file", default=None, help="TIGER 200 (102110) OHLCV pkl for the regime allocator"
+    )
     args = ap.parse_args()
 
     tickers = None
@@ -196,6 +212,22 @@ def main() -> None:
     if unknown or not selected:
         raise SystemExit(f"unknown strategies: {unknown}")
 
+    allocator_cfg: AllocatorConfig | None = None
+    if "allocator" in selected:
+        if not args.market_file:
+            raise SystemExit("--market-file is required for allocator")
+        market = pd.read_pickle(args.market_file)
+        if not {"open", "high", "low", "close"}.issubset(market.columns):
+            raise SystemExit("market file must contain OHLC columns")
+        if not isinstance(market.index, pd.DatetimeIndex):
+            raise SystemExit("market file index must be DatetimeIndex")
+        allocator_cfg = AllocatorConfig(
+            market=market,
+            policy=FixedAllocationPolicy(),
+            machine=RegimeStateMachine(),
+            risk_factory=PortfolioRiskManager,
+        )
+
     config = {
         "symbols": len(prices),
         "strategies": list(selected),
@@ -208,6 +240,7 @@ def main() -> None:
         "wfo_step": args.wfo_step,
         "wfo_only": args.wfo_only,
         "tickers": args.tickers or "",
+        "market_file": Path(args.market_file).name if args.market_file else "",
         "data_filter": "drop_zero_range_bars",
     }
     existing: dict[str, Any] = {"oos": [], "is": [], "wfo": [], "config": config}
@@ -237,7 +270,15 @@ def main() -> None:
             if strat in done:
                 print(f"  {strat:16s} cached", flush=True)
                 continue
-            row = run_strategy(prices, universe, strat, days, start, end)
+            row = run_strategy(
+                prices,
+                universe,
+                strat,
+                days,
+                start,
+                end,
+                allocator=allocator_cfg if strat == "allocator" else None,
+            )
             done[strat] = row
             rows = [done[s] for s in selected if s in done]
             if args.json_out:
@@ -286,6 +327,7 @@ def main() -> None:
                     strategy=strat,
                     use_kmomentum=True,
                     year_tax_table=True,
+                    allocator=allocator_cfg if strat == "allocator" else None,
                 )
                 oos_out = run_backtest(
                     prices,
@@ -293,6 +335,7 @@ def main() -> None:
                     strategy=strat,
                     use_kmomentum=True,
                     year_tax_table=True,
+                    allocator=allocator_cfg if strat == "allocator" else None,
                 )
                 fold_rows.append(
                     {
@@ -300,6 +343,7 @@ def main() -> None:
                         "is_sharpe": is_out.summary.sharpe_ratio,
                         "oos_sharpe": oos_out.summary.sharpe_ratio,
                         "oos_mdd_pct": oos_out.summary.max_drawdown_pct,
+                        "oos_trades": oos_out.summary.total_trades,
                     }
                 )
             # A ratio of near-zero IS Sharpe explodes; aggregate with a guard.
@@ -352,8 +396,8 @@ def main() -> None:
         "- Warm-up: full history precedes each window; indicators are warm on day 1.",
         "- Data hygiene: suspension bars (open/high/low = 0, stale close) are dropped",
         "  before indicators and trading.",
-        "- Costs: yearly sell tax (2024 0.18%, 2025 0.15%, 2026 0.20%; earlier years 0.30%),",
-        "  commission 0.015%/side, slippage 0.2%/side.",
+        "- Costs: yearly sell tax (2021-2022 0.23%, 2023 0.20%, 2024 0.18%, "
+        "2025 0.15%, 2026 0.20%), commission 0.015%/side, slippage 0.2%/side.",
         "- Sizing: engine default (risk budget / ATR stop distance) for ALL strategies.",
         "- Execution: D-close signal, D+1 open entry; exits fill at the signal day's close",
         "  (same as the live paper trader). Limit-up deferral uses the execution day's",

@@ -1,0 +1,12 @@
+{
+ "is": {
+  "trades": 11,
+  "net_pnl": -140797.19,
+  "return_pct": -1.41
+ },
+ "oos": {
+  "trades": 65,
+  "net_pnl": 1119484.24,
+  "return_pct": 11.19
+ }
+}

@@ -1,0 +1,217 @@
+{
+ "oos": [
+  {
+   "strategy": "allocator",
+   "net_return_pct": 36.33,
+   "cagr_pct": 11.59,
+   "max_drawdown_pct": -14.51,
+   "sharpe_ratio": 0.77,
+   "profit_factor": 2.66,
+   "hit_ratio_pct": 25.7,
+   "total_trades": 35,
+   "avg_hold_days": 17.428571428571427,
+   "exposure_pct": 35.0
+  }
+ ],
+ "is": [
+  {
+   "strategy": "allocator",
+   "net_return_pct": -0.64,
+   "cagr_pct": -0.22,
+   "max_drawdown_pct": -8.25,
+   "sharpe_ratio": -0.01,
+   "profit_factor": 0.94,
+   "hit_ratio_pct": 20.4,
+   "total_trades": 49,
+   "avg_hold_days": 13.53061224489796,
+   "exposure_pct": 33.2
+  }
+ ],
+ "wfo": [
+  {
+   "strategy": "allocator",
+   "folds": 19,
+   "mean_is_sharpe": -0.05,
+   "mean_oos_sharpe": -0.57,
+   "positive_oos_folds": 5,
+   "median_efficiency": -1.25,
+   "fold_detail": [
+    {
+     "fold": 1,
+     "is_sharpe": -0.47,
+     "oos_sharpe": -0.75,
+     "oos_mdd_pct": -1.02,
+     "oos_trades": 1
+    },
+    {
+     "fold": 2,
+     "is_sharpe": -0.42,
+     "oos_sharpe": -1.99,
+     "oos_mdd_pct": -1.38,
+     "oos_trades": 2
+    },
+    {
+     "fold": 3,
+     "is_sharpe": -0.39,
+     "oos_sharpe": 0.0,
+     "oos_mdd_pct": 0.0,
+     "oos_trades": 0
+    },
+    {
+     "fold": 4,
+     "is_sharpe": -0.36,
+     "oos_sharpe": 0.45,
+     "oos_mdd_pct": -1.32,
+     "oos_trades": 2
+    },
+    {
+     "fold": 5,
+     "is_sharpe": -0.08,
+     "oos_sharpe": 0.87,
+     "oos_mdd_pct": -4.29,
+     "oos_trades": 14
+    },
+    {
+     "fold": 6,
+     "is_sharpe": -0.23,
+     "oos_sharpe": 5.18,
+     "oos_mdd_pct": -4.64,
+     "oos_trades": 10
+    },
+    {
+     "fold": 7,
+     "is_sharpe": -0.13,
+     "oos_sharpe": -2.48,
+     "oos_mdd_pct": -2.95,
+     "oos_trades": 5
+    },
+    {
+     "fold": 8,
+     "is_sharpe": -0.3,
+     "oos_sharpe": 1.28,
+     "oos_mdd_pct": -3.23,
+     "oos_trades": 13
+    },
+    {
+     "fold": 9,
+     "is_sharpe": -0.03,
+     "oos_sharpe": -0.57,
+     "oos_mdd_pct": -7.57,
+     "oos_trades": 15
+    },
+    {
+     "fold": 10,
+     "is_sharpe": -0.03,
+     "oos_sharpe": -1.13,
+     "oos_mdd_pct": -2.34,
+     "oos_trades": 4
+    },
+    {
+     "fold": 11,
+     "is_sharpe": -0.03,
+     "oos_sharpe": -3.59,
+     "oos_mdd_pct": -2.86,
+     "oos_trades": 6
+    },
+    {
+     "fold": 12,
+     "is_sharpe": -0.05,
+     "oos_sharpe": -1.13,
+     "oos_mdd_pct": -1.81,
+     "oos_trades": 1
+    },
+    {
+     "fold": 13,
+     "is_sharpe": -0.04,
+     "oos_sharpe": -1.58,
+     "oos_mdd_pct": -6.5,
+     "oos_trades": 8
+    },
+    {
+     "fold": 14,
+     "is_sharpe": -0.04,
+     "oos_sharpe": -0.1,
+     "oos_mdd_pct": -10.59,
+     "oos_trades": 16
+    },
+    {
+     "fold": 15,
+     "is_sharpe": 0.18,
+     "oos_sharpe": -0.95,
+     "oos_mdd_pct": -3.38,
+     "oos_trades": 7
+    },
+    {
+     "fold": 16,
+     "is_sharpe": 0.37,
+     "oos_sharpe": -3.21,
+     "oos_mdd_pct": -8.8,
+     "oos_trades": 9
+    },
+    {
+     "fold": 17,
+     "is_sharpe": 0.36,
+     "oos_sharpe": 2.32,
+     "oos_mdd_pct": -12.95,
+     "oos_trades": 16
+    },
+    {
+     "fold": 18,
+     "is_sharpe": 0.35,
+     "oos_sharpe": -1.62,
+     "oos_mdd_pct": -10.19,
+     "oos_trades": 20
+    },
+    {
+     "fold": 19,
+     "is_sharpe": 0.35,
+     "oos_sharpe": -1.82,
+     "oos_mdd_pct": -3.48,
+     "oos_trades": 2
+    }
+   ]
+  }
+ ],
+ "config": {
+  "symbols": 200,
+  "strategies": [
+   "allocator"
+  ],
+  "is_start": "2021-01-01",
+  "is_end": "2023-12-31",
+  "oos_start": "2024-01-01",
+  "oos_end": "2026-10-31",
+  "wfo_is_days": 365,
+  "wfo_oos_days": 90,
+  "wfo_step": 90,
+  "wfo_only": false,
+  "tickers": "C:/Users/jismm/AppData/Local/Temp/opencode/sdd-k-momentum/data/kospi200_proxy.json",
+  "market_file": "102110.pkl",
+  "data_filter": "drop_zero_range_bars"
+ },
+ "gate": {
+  "step": "D5",
+  "executor_mode": "paper_only",
+  "gate_passed": false,
+  "gate_failures": [
+   "oos_sharpe<0.5",
+   "positive_folds<5/8",
+   "min_trades_per_fold<20",
+   "long_history_missing",
+   "new_oos_missing"
+  ],
+  "config_fingerprint": "293994ce0a34834ee88cb7cde5e10db65b55a66bc800ad1760b41c791d3830ce",
+  "config": {
+   "market": "102110",
+   "policy": "fixed",
+   "step": "D5",
+   "folds": 19,
+   "oos_sharpe": -0.5695,
+   "positive_folds": 5,
+   "min_trades_per_fold": 0,
+   "max_mdd": 0.1295,
+   "long_history_ok": false,
+   "new_oos_ok": false
+  }
+ }
+}
