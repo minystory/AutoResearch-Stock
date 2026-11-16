@@ -1333,7 +1333,7 @@ git commit -m "feat: add S-003 live-fidelity benchmark and cost comparator"
   - `GateInput(oos_sharpe, folds, positive_folds, min_trades_per_fold, max_mdd, long_history_ok, new_oos_ok)`
   - `GateReport(passed: bool, failures: tuple[str, ...])`
   - `evaluate_gate(inp: GateInput) -> GateReport`
-  - `build_gate_input(fold_sharpes: Sequence[float], fold_trades: Sequence[int], fold_mdds: Sequence[float], long_history_ok: bool, new_oos_ok: bool) -> GateInput`
+  - `build_gate_input(fold_sharpes: Sequence[float], fold_trades: Sequence[int], fold_mdd_pcts: Sequence[float], long_history_ok: bool, new_oos_ok: bool) -> GateInput`
   - `resolve_execution_mode(passed_gate: bool) -> ExecutorMode`
   - `config_fingerprint(payload: Mapping[str, object]) -> str`
   - `build_manifest(...) -> dict[str, object]`
@@ -1405,7 +1405,7 @@ def test_gate_input_uses_min_trades_and_mean_sharpe() -> None:
     inp = build_gate_input(
         fold_sharpes=[0.2, -0.1, 0.6, 0.1],
         fold_trades=[30, 21, 19, 40],
-        fold_mdds=[10.0, 12.0, 15.0, 11.0],
+        fold_mdd_pcts=[10.0, 12.0, 15.0, 11.0],
         long_history_ok=True,
         new_oos_ok=False,
     )
@@ -1420,7 +1420,7 @@ def test_gate_input_uses_absolute_drawdown() -> None:
     inp = build_gate_input(
         fold_sharpes=[0.1, 0.2],
         fold_trades=[30, 30],
-        fold_mdds=[-12.0, -8.0],
+        fold_mdd_pcts=[-12.0, -8.0],
         long_history_ok=True,
         new_oos_ok=True,
     )
@@ -1513,25 +1513,31 @@ def evaluate_gate(inp: GateInput) -> GateReport:
 def build_gate_input(
     fold_sharpes: Sequence[float],
     fold_trades: Sequence[int],
-    fold_mdds: Sequence[float],
+    fold_mdd_pcts: Sequence[float],
     long_history_ok: bool,
     new_oos_ok: bool,
 ) -> GateInput:
-    if not fold_sharpes or len(fold_sharpes) != len(fold_trades) or len(fold_sharpes) != len(fold_mdds):
-        raise ValueError("fold_sharpes, fold_trades and fold_mdds must be non-empty and equal length")
+    if not fold_sharpes or len(fold_sharpes) != len(fold_trades) or len(fold_sharpes) != len(fold_mdd_pcts):
+        raise ValueError("fold_sharpes, fold_trades and fold_mdd_pcts must be non-empty and equal length")
     return GateInput(
         oos_sharpe=sum(fold_sharpes) / len(fold_sharpes),
         folds=len(fold_sharpes),
         positive_folds=sum(1 for value in fold_sharpes if value > 0),
         min_trades_per_fold=min(fold_trades),
-        max_mdd=max(abs(mdd) for mdd in fold_mdds) / 100.0,
+        max_mdd=max(abs(mdd) for mdd in fold_mdd_pcts) / 100.0,
         long_history_ok=long_history_ok,
         new_oos_ok=new_oos_ok,
     )
+```
 
+구현은 위 스니펫보다 강화한다: `fold_mdd_pcts`는 퍼센트 단위이며(분수 금지) `math.isfinite`로
+NaN·무한대를 거부하고 `|mdd| > 100`을 `ValueError`로 막는다. `evaluate_gate`도 비유한 샤프·MDD를
+실패로 처리한다(게이트는 fail-closed).
 
+```python
 def resolve_execution_mode(passed_gate: bool) -> ExecutorMode:
     """Live orders are always disabled here; a gate pass only permits paper."""
+    del passed_gate
     return ExecutorMode.PAPER_ONLY
 
 
@@ -1681,7 +1687,7 @@ oos_end = date.fromisoformat(payload["config"]["oos_end"])
 gate_input = build_gate_input(
     fold_sharpes=[row["oos_sharpe"] for row in folds],
     fold_trades=[row["oos_trades"] for row in folds],
-    fold_mdds=[row["oos_mdd_pct"] for row in folds],
+    fold_mdd_pcts=[row["oos_mdd_pct"] for row in folds],
     long_history_ok=False,   # 이번 실행은 2021~2026만 포함
     new_oos_ok=date(2026, 11, 1) <= oos_end,  # 현재 데이터는 2026-10-31 종료
 )
