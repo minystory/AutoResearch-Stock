@@ -281,20 +281,20 @@ def test_slot_sizing_one_slot_keeps_single_position(
     assert out.summary.total_trades == 1
 
 
-def test_cash_guard_blocks_second_buy_with_day_start_cash(
+def test_cash_guard_blocks_third_buy_with_day_start_cash(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _hold_exits(monkeypatch)
     closes = [100.0] * 70 + [105.0] * 20
     out = _run(
         monkeypatch,
-        # leg 2.0은 의도적으로 목표(1.0)보다 크게 두어 leg 상한이 아니라
-        # 현금 가드만이 두 번째 매수를 막게 한다.
-        _Policy(AllocationTarget(1.0, {"growth": 2.0})),
+        # 목표 2.0/leg 2.0/4슬롯: 노출 상한(2M)은 3건(1.5M)을 허용하지만
+        # 현금 1M은 2건(각 0.5M)만 허용한다. 가드 제거 시 3거래가 된다.
+        _Policy(AllocationTarget(2.0, {"growth": 2.0})),
         _ReduceLate,
         closes,
-        codes=("005930", "000660"),
+        codes=("005930", "000660", "035420"),
         capital=1_000_000,
-        slots_per_leg=2,
+        slots_per_leg=4,
     )
-    assert out.summary.total_trades == 1
+    assert out.summary.total_trades == TWO_TRADES

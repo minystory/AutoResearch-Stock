@@ -430,7 +430,8 @@ def main() -> None:
         "  before indicators and trading.",
         "- Costs: yearly sell tax (2021-2022 0.23%, 2023 0.20%, 2024 0.18%, "
         "2025 0.15%, 2026 0.20%), commission 0.015%/side, slippage 0.2%/side.",
-        "- Sizing: engine default (risk budget / ATR stop distance) for ALL strategies.",
+        "- Sizing: engine default (risk budget / ATR stop distance) for non-allocator;",
+        "  allocator uses leg slots (slots_per_leg, default 2).",
         "- Execution: D-close signal, D+1 open entry; exits fill at the signal day's close",
         "  (same as the live paper trader). Limit-up deferral uses the execution day's",
         "  close as a conservative proxy (no intraday data); VI-suspect entries pay +1 tick.",
