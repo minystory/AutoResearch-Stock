@@ -83,8 +83,10 @@ def build_gate_input(
         raise ValueError(
             "fold_sharpes, fold_trades and fold_mdd_pcts must be non-empty and equal length"
         )
-    if any(abs(mdd) > MAX_FOLD_MDD_PCT for mdd in fold_mdd_pcts):
-        raise ValueError("fold_mdd_pcts must be percentages in [-100, 100]")
+    if any(
+        not math.isfinite(mdd) or abs(mdd) > MAX_FOLD_MDD_PCT for mdd in fold_mdd_pcts
+    ):
+        raise ValueError("fold_mdd_pcts must be finite percentages in [-100, 100]")
     return GateInput(
         oos_sharpe=sum(fold_sharpes) / len(fold_sharpes),
         folds=len(fold_sharpes),

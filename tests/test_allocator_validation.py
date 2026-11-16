@@ -109,6 +109,10 @@ def test_gate_input_rejects_bad_fold_shapes() -> None:
         build_gate_input([0.1], [30, 31], [10.0], long_history_ok=True, new_oos_ok=True)
     with pytest.raises(ValueError):
         build_gate_input([0.1], [30], [120.0], long_history_ok=True, new_oos_ok=True)
+    with pytest.raises(ValueError):
+        build_gate_input(
+            [0.1], [30], [float("nan")], long_history_ok=True, new_oos_ok=True
+        )
 
 
 def test_fingerprint_is_order_independent() -> None:
