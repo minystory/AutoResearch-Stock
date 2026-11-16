@@ -1,4 +1,4 @@
-"""allocator 검증 게이트·매니페스트 테스트 (paper-only 고정)."""
+"""allocator 검증 게이트·매니페스트 테스트 (활성 폴드 기준, paper-only 고정)."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -16,17 +16,22 @@ from src.research.allocator_validation import (
 )
 
 SHA256_HEX_LENGTH = 64
-EXPECTED_FOLDS = 4
-EXPECTED_POSITIVE_FOLDS = 3
-EXPECTED_MIN_TRADES = 19
+EXPECTED_ELIGIBLE = 4
+EXPECTED_ACTIVE = 2
+EXPECTED_POSITIVE_ACTIVE = 2
+MIN_ELIGIBLE_OOS_DAYS = 45
+MIN_ACTIVE_DAYS = 5
+TRADES_PER_ACTIVE_DAY = 6
 
 
 def _passing() -> GateInput:
     return GateInput(
-        oos_sharpe=0.6,
-        folds=8,
-        positive_folds=5,
-        min_trades_per_fold=20,
+        active_oos_sharpe=0.6,
+        all_oos_sharpe=0.5,
+        eligible_folds=10,
+        active_folds=8,
+        positive_active_folds=5,
+        trades_shortfall_folds=0,
         max_mdd=0.20,
         long_history_ok=True,
         new_oos_ok=True,
@@ -40,25 +45,95 @@ def test_gate_passes_only_when_all_conditions_hold() -> None:
 def test_gate_reports_each_failed_condition() -> None:
     bad = replace(
         _passing(),
-        oos_sharpe=0.4,
-        folds=6,
-        positive_folds=3,
-        min_trades_per_fold=19,
+        active_oos_sharpe=0.4,
+        eligible_folds=6,
+        active_folds=3,
+        positive_active_folds=1,
+        trades_shortfall_folds=1,
         max_mdd=0.30,
         long_history_ok=False,
         new_oos_ok=False,
     )
     report = evaluate_gate(bad)
     assert report.passed is False
-    assert report.failures == (
-        "oos_sharpe<0.5",
-        "folds<8",
-        "positive_folds<5/8",
-        "min_trades_per_fold<20",
+    assert report.measured_failures == (
+        "eligible_folds<8",
+        "active_folds<4",
+        "active_oos_sharpe<0.5",
+        "positive_active_folds<5/8",
+        "active_fold_trades_short",
         "max_mdd>0.25",
-        "long_history_missing",
-        "new_oos_missing",
     )
+    assert report.not_tested == ("long_history_missing", "new_oos_missing")
+    assert report.failures == report.measured_failures + report.not_tested
+
+
+def test_inactive_folds_are_excluded_from_sharpe_and_positive_ratio() -> None:
+    inp = build_gate_input(
+        fold_sharpes=[0.0, 0.0, 0.6, 0.2],
+        fold_trades=[0, 0, 12, 12],
+        fold_mdd_pcts=[0.0, 0.0, 5.0, 4.0],
+        fold_active_days=[0, 2, 60, 60],
+        fold_oos_days=[60, 60, 60, 60],
+        long_history_ok=True,
+        new_oos_ok=True,
+    )
+    assert inp.eligible_folds == EXPECTED_ELIGIBLE
+    assert inp.active_folds == EXPECTED_ACTIVE
+    assert inp.active_oos_sharpe == pytest.approx(0.4)
+    assert inp.all_oos_sharpe == pytest.approx(0.2)
+    assert inp.positive_active_folds == EXPECTED_POSITIVE_ACTIVE
+    assert inp.trades_shortfall_folds == 0
+
+
+def test_short_active_fold_uses_proportional_trade_requirement() -> None:
+    inp = build_gate_input(
+        fold_sharpes=[0.1],
+        fold_trades=[2],
+        fold_mdd_pcts=[1.0],
+        fold_active_days=[11],
+        fold_oos_days=[60],
+        long_history_ok=True,
+        new_oos_ok=True,
+    )
+    assert inp.active_folds == 1
+    assert inp.trades_shortfall_folds == 0  # max(2, ceil(11/6)) == 2
+
+
+def test_short_active_fold_below_proportional_requirement_counts() -> None:
+    inp = build_gate_input(
+        fold_sharpes=[0.1],
+        fold_trades=[1],
+        fold_mdd_pcts=[1.0],
+        fold_active_days=[60],
+        fold_oos_days=[60],
+        long_history_ok=True,
+        new_oos_ok=True,
+    )
+    assert inp.trades_shortfall_folds == 1  # max(2, ceil(60/6)) == 10
+
+
+def test_truncated_fold_is_ineligible() -> None:
+    inp = build_gate_input(
+        fold_sharpes=[0.1, 9.9],
+        fold_trades=[12, 12],
+        fold_mdd_pcts=[1.0, 1.0],
+        fold_active_days=[60, 29],
+        fold_oos_days=[60, 29],
+        long_history_ok=True,
+        new_oos_ok=True,
+    )
+    assert inp.eligible_folds == 1
+    assert inp.all_oos_sharpe == pytest.approx(0.1)
+    assert inp.max_mdd == pytest.approx(0.01)  # MDD는 절단 폴드도 포함
+
+
+def test_gate_separates_not_tested_from_measured_failures() -> None:
+    report = evaluate_gate(replace(_passing(), long_history_ok=False, new_oos_ok=False))
+    assert report.passed is False
+    assert report.measured_failures == ()
+    assert report.not_tested == ("long_history_missing", "new_oos_missing")
+    assert report.failures == ("long_history_missing", "new_oos_missing")
 
 
 def test_execution_mode_is_paper_only_regardless_of_gate() -> None:
@@ -66,26 +141,13 @@ def test_execution_mode_is_paper_only_regardless_of_gate() -> None:
     assert resolve_execution_mode(True) is ExecutorMode.PAPER_ONLY
 
 
-def test_gate_input_uses_min_trades_and_mean_sharpe() -> None:
-    inp = build_gate_input(
-        fold_sharpes=[0.2, -0.1, 0.6, 0.1],
-        fold_trades=[30, 21, 19, 40],
-        fold_mdd_pcts=[10.0, 12.0, 15.0, 11.0],
-        long_history_ok=True,
-        new_oos_ok=False,
-    )
-    assert inp.oos_sharpe == pytest.approx(0.2)
-    assert inp.folds == EXPECTED_FOLDS
-    assert inp.positive_folds == EXPECTED_POSITIVE_FOLDS
-    assert inp.min_trades_per_fold == EXPECTED_MIN_TRADES
-    assert inp.max_mdd == pytest.approx(0.15)
-
-
 def test_gate_input_uses_absolute_drawdown() -> None:
     inp = build_gate_input(
         fold_sharpes=[0.1, 0.2],
         fold_trades=[30, 30],
         fold_mdd_pcts=[-12.0, -8.0],
+        fold_active_days=[60, 60],
+        fold_oos_days=[60, 60],
         long_history_ok=True,
         new_oos_ok=True,
     )
@@ -93,9 +155,9 @@ def test_gate_input_uses_absolute_drawdown() -> None:
 
 
 def test_gate_fails_closed_on_non_finite_metrics() -> None:
-    nan_sharpe = replace(_passing(), oos_sharpe=float("nan"))
+    nan_sharpe = replace(_passing(), active_oos_sharpe=float("nan"))
     assert evaluate_gate(nan_sharpe).passed is False
-    assert "oos_sharpe<0.5" in evaluate_gate(nan_sharpe).failures
+    assert "active_oos_sharpe<0.5" in evaluate_gate(nan_sharpe).failures
 
     nan_mdd = replace(_passing(), max_mdd=float("nan"))
     assert evaluate_gate(nan_mdd).passed is False
@@ -104,48 +166,71 @@ def test_gate_fails_closed_on_non_finite_metrics() -> None:
 
 def test_gate_input_rejects_bad_fold_shapes() -> None:
     with pytest.raises(ValueError):
-        build_gate_input([], [], [], long_history_ok=True, new_oos_ok=True)
-    with pytest.raises(ValueError):
-        build_gate_input([0.1], [30, 31], [10.0], long_history_ok=True, new_oos_ok=True)
-    with pytest.raises(ValueError):
-        build_gate_input([0.1], [30], [120.0], long_history_ok=True, new_oos_ok=True)
+        build_gate_input([], [], [], [], [], long_history_ok=True, new_oos_ok=True)
     with pytest.raises(ValueError):
         build_gate_input(
-            [0.1], [30], [float("nan")], long_history_ok=True, new_oos_ok=True
+            [0.1], [30, 31], [10.0], [60], [60], long_history_ok=True, new_oos_ok=True
+        )
+    with pytest.raises(ValueError):
+        build_gate_input(
+            [0.1], [30], [120.0], [60], [60], long_history_ok=True, new_oos_ok=True
+        )
+    with pytest.raises(ValueError):
+        build_gate_input(
+            [0.1], [30], [float("nan")], [60], [60], long_history_ok=True, new_oos_ok=True
+        )
+    with pytest.raises(ValueError):
+        build_gate_input(
+            [0.1], [30], [10.0], [61], [60], long_history_ok=True, new_oos_ok=True
         )
 
 
 def test_gate_fails_closed_on_invalid_fold_counts() -> None:
     bad = replace(
         _passing(),
-        folds=float("nan"),
-        positive_folds=float("nan"),
-        min_trades_per_fold=float("nan"),
+        eligible_folds=float("nan"),
+        active_folds=float("nan"),
+        positive_active_folds=float("nan"),
+        trades_shortfall_folds=float("nan"),
     )
     report = evaluate_gate(bad)
     assert report.passed is False
-    assert "folds<8" in report.failures
-    assert "positive_folds<5/8" in report.failures
-    assert "min_trades_per_fold<20" in report.failures
+    assert "eligible_folds<8" in report.failures
+    assert "active_folds<4" in report.failures
+    assert "positive_active_folds<5/8" in report.failures
+    assert "active_fold_trades_short" in report.failures
 
 
-def test_gate_rejects_non_integer_or_negative_trades() -> None:
+def test_gate_rejects_non_integer_or_negative_fold_inputs() -> None:
     with pytest.raises(ValueError):
         build_gate_input(
-            [0.1], [float("nan")], [10.0], long_history_ok=True, new_oos_ok=True
+            [0.1], [float("nan")], [10.0], [60], [60],
+            long_history_ok=True, new_oos_ok=True,
         )
     with pytest.raises(ValueError):
         build_gate_input(
-            [0.1], [float("inf")], [10.0], long_history_ok=True, new_oos_ok=True
+            [0.1], [float("inf")], [10.0], [60], [60],
+            long_history_ok=True, new_oos_ok=True,
         )
     with pytest.raises(ValueError):
-        build_gate_input([0.1], [-1], [10.0], long_history_ok=True, new_oos_ok=True)
+        build_gate_input(
+            [0.1], [-1], [10.0], [60], [60], long_history_ok=True, new_oos_ok=True
+        )
+    with pytest.raises(ValueError):
+        build_gate_input(
+            [0.1], [30], [10.0], [-1], [60], long_history_ok=True, new_oos_ok=True
+        )
+    with pytest.raises(ValueError):
+        build_gate_input(
+            [0.1], [30], [10.0], [60], [float("nan")],
+            long_history_ok=True, new_oos_ok=True,
+        )
 
 
 def test_gate_rejects_inconsistent_fold_counts() -> None:
-    report = evaluate_gate(replace(_passing(), positive_folds=9))
+    report = evaluate_gate(replace(_passing(), positive_active_folds=9))
     assert report.passed is False
-    assert "positive_folds<5/8" in report.failures
+    assert "positive_active_folds<5/8" in report.failures
 
     negative_mdd = evaluate_gate(replace(_passing(), max_mdd=-0.1))
     assert negative_mdd.passed is False
@@ -157,7 +242,7 @@ def test_fingerprint_is_order_independent() -> None:
     assert config_fingerprint({"a": 1}) != config_fingerprint({"a": 2})
 
 
-def test_manifest_is_paper_only() -> None:
+def test_manifest_is_paper_only_and_reports_split_failures() -> None:
     manifest = build_manifest(
         gate=evaluate_gate(_passing()),
         config={"policy": "fixed", "market": "102110"},
@@ -165,4 +250,13 @@ def test_manifest_is_paper_only() -> None:
     assert manifest["step"] == "D5"
     assert manifest["executor_mode"] == "paper_only"
     assert manifest["gate_passed"] is True
+    assert manifest["measured_failures"] == []
+    assert manifest["not_tested"] == []
+    assert manifest["active_oos_sharpe"] == pytest.approx(0.6)
+    assert manifest["all_oos_sharpe"] == pytest.approx(0.5)
+    thresholds = manifest["thresholds"]
+    assert isinstance(thresholds, dict)
+    assert thresholds["min_eligible_oos_days"] == MIN_ELIGIBLE_OOS_DAYS
+    assert thresholds["min_active_days"] == MIN_ACTIVE_DAYS
+    assert thresholds["trades_per_active_day"] == TRADES_PER_ACTIVE_DAY
     assert len(str(manifest["config_fingerprint"])) == SHA256_HEX_LENGTH

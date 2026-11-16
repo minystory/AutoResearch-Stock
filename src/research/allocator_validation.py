@@ -8,9 +8,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
+MIN_ELIGIBLE_OOS_DAYS = 45
+MIN_ACTIVE_DAYS = 5
+MIN_ACTIVE_FOLDS = 4
+TRADES_PER_ACTIVE_DAY = 6
 MIN_FOLDS = 8
 MIN_OOS_SHARPE = 0.5
-MIN_TRADES_PER_FOLD = 20
 MAX_MDD = 0.25
 MAX_FOLD_MDD_PCT = 100.0
 
@@ -23,12 +26,14 @@ class ExecutorMode(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class GateInput:
-    """게이트 판정 입력(폴드 집계)."""
+    """게이트 판정 입력(활성·적격 폴드 집계)."""
 
-    oos_sharpe: float
-    folds: int
-    positive_folds: int
-    min_trades_per_fold: int
+    active_oos_sharpe: float
+    all_oos_sharpe: float
+    eligible_folds: int
+    active_folds: int
+    positive_active_folds: int
+    trades_shortfall_folds: int
     max_mdd: float
     long_history_ok: bool
     new_oos_ok: bool
@@ -36,87 +41,146 @@ class GateInput:
 
 @dataclass(frozen=True, slots=True)
 class GateReport:
-    """게이트 판정 결과와 실패 사유."""
+    """게이트 판정 결과와 실패 사유(측정/미검증 분리)."""
 
     passed: bool
     failures: tuple[str, ...]
+    measured_failures: tuple[str, ...]
+    not_tested: tuple[str, ...]
+    active_oos_sharpe: float
+    all_oos_sharpe: float
+
+
+def _is_int(value: object) -> bool:
+    """bool을 제외한 정수 여부."""
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def evaluate_gate(inp: GateInput) -> GateReport:
     """모든 조건을 만족할 때만 통과한다. 비유한·비정수 값은 실패로 처리한다."""
-    failures: list[str] = []
-    if not math.isfinite(inp.oos_sharpe) or inp.oos_sharpe < MIN_OOS_SHARPE:
-        failures.append("oos_sharpe<0.5")
+    measured: list[str] = []
 
-    folds_ok = (
-        isinstance(inp.folds, int)
-        and not isinstance(inp.folds, bool)
-        and inp.folds >= 1
+    eligible_ok = _is_int(inp.eligible_folds) and inp.eligible_folds >= 1
+    if not eligible_ok or inp.eligible_folds < MIN_FOLDS:
+        measured.append("eligible_folds<8")
+
+    active_ok = (
+        _is_int(inp.active_folds)
+        and inp.active_folds >= 1
+        and (not eligible_ok or inp.active_folds <= inp.eligible_folds)
     )
-    if not folds_ok or inp.folds < MIN_FOLDS:
-        failures.append("folds<8")
+    if not active_ok or inp.active_folds < MIN_ACTIVE_FOLDS:
+        measured.append("active_folds<4")
+
+    if not math.isfinite(inp.active_oos_sharpe) or inp.active_oos_sharpe < MIN_OOS_SHARPE:
+        measured.append("active_oos_sharpe<0.5")
 
     positive_ok = (
-        isinstance(inp.positive_folds, int)
-        and not isinstance(inp.positive_folds, bool)
-        and inp.positive_folds >= 0
-        and (not folds_ok or inp.positive_folds <= inp.folds)
+        _is_int(inp.positive_active_folds)
+        and inp.positive_active_folds >= 0
+        and (not active_ok or inp.positive_active_folds <= inp.active_folds)
     )
-    required_positive = (5 * inp.folds + 7) // 8 if folds_ok else MIN_FOLDS
-    if not positive_ok or inp.positive_folds < required_positive:
-        failures.append("positive_folds<5/8")
+    required_positive = (
+        math.ceil(5 * inp.active_folds / 8) if active_ok else MIN_ACTIVE_FOLDS
+    )
+    if not positive_ok or inp.positive_active_folds < required_positive:
+        measured.append("positive_active_folds<5/8")
 
-    trades_ok = (
-        isinstance(inp.min_trades_per_fold, int)
-        and not isinstance(inp.min_trades_per_fold, bool)
-        and inp.min_trades_per_fold >= 0
-    )
-    if not trades_ok or inp.min_trades_per_fold < MIN_TRADES_PER_FOLD:
-        failures.append("min_trades_per_fold<20")
+    shortfall_ok = _is_int(inp.trades_shortfall_folds) and inp.trades_shortfall_folds >= 0
+    if not shortfall_ok or inp.trades_shortfall_folds != 0:
+        measured.append("active_fold_trades_short")
 
     if not math.isfinite(inp.max_mdd) or inp.max_mdd < 0 or inp.max_mdd > MAX_MDD:
-        failures.append("max_mdd>0.25")
+        measured.append("max_mdd>0.25")
+
+    not_tested: list[str] = []
     if not inp.long_history_ok:
-        failures.append("long_history_missing")
+        not_tested.append("long_history_missing")
     if not inp.new_oos_ok:
-        failures.append("new_oos_missing")
-    return GateReport(not failures, tuple(failures))
+        not_tested.append("new_oos_missing")
+
+    failures = tuple(measured) + tuple(not_tested)
+    return GateReport(
+        passed=not failures,
+        failures=failures,
+        measured_failures=tuple(measured),
+        not_tested=tuple(not_tested),
+        active_oos_sharpe=inp.active_oos_sharpe,
+        all_oos_sharpe=inp.all_oos_sharpe,
+    )
 
 
-def build_gate_input(
+def build_gate_input(  # noqa: PLR0913 — 스펙이 고정한 5개 폴드 시퀀스 + 2개 플래그
     fold_sharpes: Sequence[float],
     fold_trades: Sequence[int],
     fold_mdd_pcts: Sequence[float],
+    fold_active_days: Sequence[int],
+    fold_oos_days: Sequence[int],
     long_history_ok: bool,
     new_oos_ok: bool,
 ) -> GateInput:
-    """폴드별 결과를 게이트 입력으로 집계한다.
+    """폴드별 결과를 활성·적격 폴드 기준으로 집계한다.
 
-    `fold_mdd_pcts`는 **퍼센트** 단위다(예: -12.0은 -12%). 분수(0.12)를 넣으면
-    0.12%로 해석되어 게이트가 사실상 통과하므로 이름으로 계약을 고정한다.
+    `fold_mdd_pcts`는 **퍼센트** 단위다(예: -12.0은 -12%).
     """
-    if (
-        not fold_sharpes
-        or len(fold_sharpes) != len(fold_trades)
-        or len(fold_sharpes) != len(fold_mdd_pcts)
-    ):
+    lengths = {
+        len(fold_sharpes),
+        len(fold_trades),
+        len(fold_mdd_pcts),
+        len(fold_active_days),
+        len(fold_oos_days),
+    }
+    if not fold_sharpes or len(lengths) != 1:
         raise ValueError(
-            "fold_sharpes, fold_trades and fold_mdd_pcts must be non-empty and equal length"
+            "fold inputs must be non-empty and share the same length"
         )
+    if any(not math.isfinite(value) for value in fold_sharpes):
+        raise ValueError("fold_sharpes must be finite")
     if any(
         not math.isfinite(mdd) or abs(mdd) > MAX_FOLD_MDD_PCT for mdd in fold_mdd_pcts
     ):
         raise ValueError("fold_mdd_pcts must be finite percentages in [-100, 100]")
     if any(
-        isinstance(trades, bool) or not isinstance(trades, int) or trades < 0
-        for trades in fold_trades
+        not _is_int(trades) or trades < 0 for trades in fold_trades
     ):
         raise ValueError("fold_trades must be non-negative integers")
+    if any(not _is_int(days) or days < 0 for days in fold_active_days):
+        raise ValueError("fold_active_days must be non-negative integers")
+    if any(not _is_int(days) or days < 0 for days in fold_oos_days):
+        raise ValueError("fold_oos_days must be non-negative integers")
+    if any(
+        active > oos
+        for active, oos in zip(fold_active_days, fold_oos_days, strict=True)
+    ):
+        raise ValueError("fold_active_days must not exceed fold_oos_days")
+
+    eligible = [oos >= MIN_ELIGIBLE_OOS_DAYS for oos in fold_oos_days]
+    active = [
+        eligible[i] and fold_active_days[i] >= MIN_ACTIVE_DAYS
+        for i in range(len(fold_sharpes))
+    ]
+
+    active_sharpes = [fold_sharpes[i] for i in range(len(fold_sharpes)) if active[i]]
+    eligible_sharpes = [fold_sharpes[i] for i in range(len(fold_sharpes)) if eligible[i]]
+    active_indexes = [i for i in range(len(fold_sharpes)) if active[i]]
+    shortfall = sum(
+        1
+        for i in active_indexes
+        if fold_trades[i]
+        < max(2, math.ceil(fold_active_days[i] / TRADES_PER_ACTIVE_DAY))
+    )
+
     return GateInput(
-        oos_sharpe=sum(fold_sharpes) / len(fold_sharpes),
-        folds=len(fold_sharpes),
-        positive_folds=sum(1 for value in fold_sharpes if value > 0),
-        min_trades_per_fold=min(fold_trades),
+        active_oos_sharpe=(
+            sum(active_sharpes) / len(active_sharpes) if active_sharpes else 0.0
+        ),
+        all_oos_sharpe=(
+            sum(eligible_sharpes) / len(eligible_sharpes) if eligible_sharpes else 0.0
+        ),
+        eligible_folds=sum(eligible),
+        active_folds=len(active_indexes),
+        positive_active_folds=sum(1 for value in active_sharpes if value > 0),
+        trades_shortfall_folds=shortfall,
         max_mdd=max(abs(mdd) for mdd in fold_mdd_pcts) / MAX_FOLD_MDD_PCT,
         long_history_ok=long_history_ok,
         new_oos_ok=new_oos_ok,
@@ -142,10 +206,17 @@ def build_manifest(gate: GateReport, config: Mapping[str, object]) -> dict[str, 
         "executor_mode": ExecutorMode.PAPER_ONLY.value,
         "gate_passed": gate.passed,
         "gate_failures": list(gate.failures),
+        "measured_failures": list(gate.measured_failures),
+        "not_tested": list(gate.not_tested),
+        "active_oos_sharpe": gate.active_oos_sharpe,
+        "all_oos_sharpe": gate.all_oos_sharpe,
         "thresholds": {
+            "min_eligible_oos_days": MIN_ELIGIBLE_OOS_DAYS,
+            "min_active_days": MIN_ACTIVE_DAYS,
+            "min_active_folds": MIN_ACTIVE_FOLDS,
+            "trades_per_active_day": TRADES_PER_ACTIVE_DAY,
             "min_folds": MIN_FOLDS,
             "min_oos_sharpe": MIN_OOS_SHARPE,
-            "min_trades_per_fold": MIN_TRADES_PER_FOLD,
             "max_mdd": MAX_MDD,
             "min_positive_ratio": "5/8",
         },
