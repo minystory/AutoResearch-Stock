@@ -380,9 +380,6 @@ import pandas as pd
 
 from src.regime.detector import compute_metrics
 
-MIN_REGIME_BARS = 60
-
-
 class RegimePhase(StrEnum):
     BULLISH_STRONG = "BULLISH_STRONG"
     BULLISH_WEAK = "BULLISH_WEAK"
@@ -1635,10 +1632,16 @@ ap.add_argument("--market-file", default=None, help="TIGER 200 (102110) OHLCV pk
 5. 파일 로드:
 ```python
 market = pd.read_pickle(args.market_file)
+if market.empty:
+    raise SystemExit("market file is empty")
 if not {"open", "high", "low", "close"}.issubset(market.columns):
     raise SystemExit("market file must contain OHLC columns")
 if not isinstance(market.index, pd.DatetimeIndex):
     raise SystemExit("market file index must be DatetimeIndex")
+if not market.index.is_monotonic_increasing or market.index.has_duplicates:
+    raise SystemExit("market file index must be monotonic increasing without duplicates")
+if market.index.min().date() > days[0] or market.index.max().date() < days[-1]:
+    raise SystemExit("market file must cover the full backtest period")
 ```
 6. `AllocatorConfig` 생성:
 ```python

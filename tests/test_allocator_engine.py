@@ -87,9 +87,10 @@ class _PhasePolicy:
 
     def target(self, phase: RegimePhase) -> AllocationTarget:
         if phase is RegimePhase.RANGE:
-            return AllocationTarget(0.50, {"vcp": 0.50})
+            return AllocationTarget(0.30, {"vcp": 0.30})
         if phase is RegimePhase.BULLISH_STRONG:
-            return AllocationTarget(0.70, {"growth": 0.40, "vcp": 0.30})
+            # growth leg는 넉넉히 두어 노출 검사만이 유일한 차단자가 되게 한다.
+            return AllocationTarget(0.40, {"growth": 0.60})
         return AllocationTarget(0.0, {})
 
 
@@ -192,18 +193,21 @@ def test_exposure_cap_counts_carried_legs_after_regime_upgrade(
     )
     assert RegimePhase.BULLISH_STRONG in {state.phase for state in states.values()}
 
+    # km 청산을 HOLD로 고정해 보유 포지션이 유지되게 한다(노출 검사만 검증).
+    holding = {name: (lambda *_: "HOLD") for name in engine._KM_EXIT}  # noqa: SLF001
+    monkeypatch.setattr(engine, "_KM_EXIT", holding)
+
     out = _run(
         monkeypatch,
         _PhasePolicy(),
         _ReduceLate,
         closes,
-        codes=("005930", "000660", "035420"),
+        codes=("005930", "035420"),
     )
-    # RANGE에서 vcp 2건(0.50)을 보유한 뒤 BULLISH_STRONG growth 주문은
-    # 0.75 > 0.70이라 거절되어야 한다(레짐 상향 시 노출 상한).
+    # RANGE vcp 1건(약 0.25) 보유 → BULLISH_STRONG growth 주문은 0.50 > 0.40이라
+    # 노출 검사에서만 거절된다(growth leg 0.60에는 여유가 있다).
     traded = {trade.code for trade in out.trades}
-    assert "035420" not in traded
-    assert traded <= {"005930", "000660"}
+    assert traded == {"005930"}
 
 
 def test_allocator_rejects_scaled_entry() -> None:

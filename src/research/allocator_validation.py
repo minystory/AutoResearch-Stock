@@ -60,6 +60,7 @@ def evaluate_gate(inp: GateInput) -> GateReport:
         isinstance(inp.positive_folds, int)
         and not isinstance(inp.positive_folds, bool)
         and inp.positive_folds >= 0
+        and (not folds_ok or inp.positive_folds <= inp.folds)
     )
     required_positive = (5 * inp.folds + 7) // 8 if folds_ok else MIN_FOLDS
     if not positive_ok or inp.positive_folds < required_positive:
@@ -73,7 +74,7 @@ def evaluate_gate(inp: GateInput) -> GateReport:
     if not trades_ok or inp.min_trades_per_fold < MIN_TRADES_PER_FOLD:
         failures.append("min_trades_per_fold<20")
 
-    if not math.isfinite(inp.max_mdd) or inp.max_mdd > MAX_MDD:
+    if not math.isfinite(inp.max_mdd) or inp.max_mdd < 0 or inp.max_mdd > MAX_MDD:
         failures.append("max_mdd>0.25")
     if not inp.long_history_ok:
         failures.append("long_history_missing")

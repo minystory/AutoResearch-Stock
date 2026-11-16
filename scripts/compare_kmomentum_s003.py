@@ -457,12 +457,13 @@ def main() -> None:
     with open(args.out, "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
     if args.json_out:
+        existing["oos"] = oos_rows
+        existing["is"] = is_rows
+        existing["wfo"] = wfo_rows
+        existing.pop("gate", None)  # 결과가 갱신되면 이전 게이트 판정은 무효다.
         with open(args.json_out, "w", encoding="utf-8") as fh:
-            json.dump(
-                {"oos": oos_rows, "is": is_rows, "wfo": wfo_rows, "config": config},
-                fh,
-                indent=1,
-            )
+            json.dump(existing, fh, indent=1)
+            fh.write("\n")
     print("wrote", args.out, flush=True)
 
 

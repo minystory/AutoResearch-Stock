@@ -220,5 +220,11 @@
    "long_history_ok": false,
    "new_oos_ok": false
   }
+ },
+ "benchmarks": {
+  "is_pct": 35.1,
+  "is_symbols": 172,
+  "oos_pct": 102.2,
+  "oos_symbols": 187
  }
 }

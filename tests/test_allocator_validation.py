@@ -135,7 +135,21 @@ def test_gate_rejects_non_integer_or_negative_trades() -> None:
             [0.1], [float("nan")], [10.0], long_history_ok=True, new_oos_ok=True
         )
     with pytest.raises(ValueError):
+        build_gate_input(
+            [0.1], [float("inf")], [10.0], long_history_ok=True, new_oos_ok=True
+        )
+    with pytest.raises(ValueError):
         build_gate_input([0.1], [-1], [10.0], long_history_ok=True, new_oos_ok=True)
+
+
+def test_gate_rejects_inconsistent_fold_counts() -> None:
+    report = evaluate_gate(replace(_passing(), positive_folds=9))
+    assert report.passed is False
+    assert "positive_folds<5/8" in report.failures
+
+    negative_mdd = evaluate_gate(replace(_passing(), max_mdd=-0.1))
+    assert negative_mdd.passed is False
+    assert "max_mdd>0.25" in negative_mdd.failures
 
 
 def test_fingerprint_is_order_independent() -> None:

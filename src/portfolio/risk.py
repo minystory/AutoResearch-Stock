@@ -59,7 +59,7 @@ class PortfolioRiskManager:
         마지막 순자산이 0 이하(전액 손실)면 ``REDUCE``로 fail-closed 처리한다.
         드로다운은 마지막 N개 종가의 러닝 피크 대비로 계산한다.
         """
-        if equity and float(equity[-1]) <= 0:
+        if len(equity) > 0 and float(equity[-1]) <= 0:
             self._dd_latched = True
             return RiskDecision(RiskAction.REDUCE, 1.0)
 
