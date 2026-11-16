@@ -76,7 +76,7 @@ class PortfolioRiskManager:
         if self._dd_latched:
             return RiskDecision(RiskAction.REDUCE, 1.0)
 
-        if len(values) >= 2 and values[-1] / values[-2] - 1.0 <= -self.max_daily_loss_pct:
+        if len(values) > 1 and values[-1] / values[-2] - 1.0 <= -self.max_daily_loss_pct:
             return RiskDecision(RiskAction.STOP_NEW_ENTRIES)
         if state.phase is RegimePhase.BEARISH:
             return RiskDecision(RiskAction.STOP_NEW_ENTRIES)
