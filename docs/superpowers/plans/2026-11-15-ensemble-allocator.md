@@ -974,8 +974,10 @@ if allocator is not None and risk_manager is not None:
 ```python
 def _position_value(pos: _OpenPosition, prices: dict[str, pd.DataFrame], day: date) -> int:
     df = prices.get(pos.code)
-    if df is not None and pd.Timestamp(day) in df.index:
-        return int(df.loc[[pd.Timestamp(day)], "close"].iloc[0]) * pos.quantity
+    if df is not None:
+        window = df.loc[: pd.Timestamp(day)]
+        if not window.empty:
+            return int(window["close"].iloc[-1]) * pos.quantity
     return pos.entry_price * pos.quantity
 ```
 

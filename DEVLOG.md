@@ -1,6 +1,30 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-11-16] 작업자: AI Agent — 앙상블 자본배분·리스크·검증 게이트(D1~D5) 구현, 게이트 FAIL(paper only).
+
+**범위**: K-Momentum 4전략 + S-003을 대체하는 레짐 기반 자본배분기(`strategy="allocator"`)와
+paper-only 검증 게이트. 계획서 `docs/superpowers/plans/2026-11-15-ensemble-allocator.md` Task 1~9.
+
+**구현**:
+- 정지 봉 필터(`is_suspended_bar`), 연도별 매도세(2021 0.23%~2026 0.20%)와 거래비용 원장(`_fees`).
+- `RegimeStateMachine`(MA200 ±2%, 확인 2일, 최소 체류 5일, 대기 중 TRANSITION) + `scan_regimes` 워밍업.
+- `FixedAllocationPolicy`(AVWAP 비활성, ADR-033), `PortfolioRiskManager`(일간 -3% 진입 중단, DD -12% 래치).
+- 엔진 allocator 경로: 전일 레짐·전일 종가 노출, 후보 주문 포함 노출/leg 상한, 같은 날 누적,
+  `ExitReason.PORTFOLIO_STOP` 강제 청산, `scaled_entry` 조합 거부.
+- S-003 live-fidelity 재현기(고정 5종목·10주·실전 비용), paper-only 게이트(Sharpe≥0.5, 폴드≥8,
+  양수 5/8, 폴드 거래≥20, MDD≤25%, 장기·신규 OOS 플래그) + SHA-256 매니페스트.
+
+**검증(200종목, 2021~2026-10)**:
+- OOS 24거래 -7.87%/샤프 -0.75/MDD -12.2, IS 41거래 -0.20%, WFO 19폴드 평균 OOS -0.49·양수 6/19.
+- 게이트 FAIL(`oos_sharpe<0.5`, `positive_folds<5/8`, `min_trades_per_fold<20`,
+  `long_history_missing`, `new_oos_missing`) → **paper only, 실거래 금지**.
+- 수정 전 OOS +36.3%는 후보 주문 미포함 노출 검사 버그로 무효화. 리포트에 사유 명시.
+- S-003 fidelity: IS -1.41%(11거래), OOS +11.19%(65거래). 프록시 IS -15.2%와 13.8pp 괴리.
+
+**산출물**: `docs/research/allocator-validation-20261115.md`(+JSON), `s003-fidelity-20261115.json`.
+
+---
 ## [2026-11-03] 작업자: AI Agent — GitNexus 인덱스 갱신 + pykrx 로그인 경고 정리.
 
 **인덱스 갱신**:
