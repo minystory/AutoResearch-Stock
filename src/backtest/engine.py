@@ -49,6 +49,9 @@ from src.regime.state import (
     compute_atr_stop_distance,
     position_scale_of,
 )
+from src.portfolio.allocation import AllocationTarget, AllocatorConfig
+from src.portfolio.risk import PortfolioRiskManager, RiskAction, RiskDecision
+from src.regime.state_machine import RegimeState, scan_regimes
 from src.backtest.summary import (
     BacktestOutput,
     BacktestSummary,
@@ -122,6 +125,14 @@ _KM_EXIT = {
     "avwap_pullback": exit_avwap_pullback,
     "volume_momentum": exit_volume_momentum,
 }
+
+
+def _position_value(pos: _OpenPosition, prices: dict[str, pd.DataFrame], day: date) -> int:
+    """전일 종가 기준 포지션 평가액 (해당 일자 봉이 없으면 진입가로 대체)."""
+    df = prices.get(pos.code)
+    if df is not None and pd.Timestamp(day) in df.index:
+        return int(df.loc[[pd.Timestamp(day)], "close"].iloc[0]) * pos.quantity
+    return pos.entry_price * pos.quantity
 
 
 def _cost_for_year(base: CostModel, year: int) -> CostModel:
@@ -204,6 +215,7 @@ def run_backtest(
     strategy: str = "cci",
     use_kmomentum: bool = False,
     year_tax_table: bool = False,
+    allocator: AllocatorConfig | None = None,
 ) -> BacktestOutput:
     """Run a full backtest over multi-stock OHLCV data.
 
@@ -225,10 +237,13 @@ def run_backtest(
         cooldown_days: Days before re-entering same stock.
         trailing_atr_mult: ATR multiplier for trailing stop (0 = disabled).
         strategy: K-momentum strategy id ("growth", "vcp", "avwap_pullback",
-            "volume_momentum", "s003" paper-strategy proxy, or "ensemble" regime
-            switching); "cci" keeps the legacy path.
+            "volume_momentum", "s003" paper-strategy proxy, "ensemble" regime
+            switching, or "allocator" regime-based capital allocation);
+            "cci" keeps the legacy path.
         use_kmomentum: Route entries/exits through the K-momentum module.
         year_tax_table: Apply yearly sell-tax table at each sale.
+        allocator: Regime allocation config; required only when
+            strategy == "allocator" (market index, policy, machine, risk factory).
 
     Returns:
         BacktestOutput with summary, equity curve, and trade log.
@@ -237,7 +252,18 @@ def run_backtest(
 
     if use_kmomentum and use_regime_entry:
         raise ValueError("use_kmomentum and use_regime_entry are mutually exclusive")
-    if use_kmomentum and strategy not in _KM_EXIT and strategy not in ("s003", "ensemble"):
+    if strategy == "allocator":
+        if allocator is None:
+            raise ValueError("allocator config is required for strategy='allocator'")
+        if not use_kmomentum:
+            raise ValueError("strategy='allocator' requires use_kmomentum=True")
+    elif allocator is not None:
+        raise ValueError("allocator config requires strategy='allocator'")
+    if use_kmomentum and strategy not in _KM_EXIT and strategy not in (
+        "s003",
+        "ensemble",
+        "allocator",
+    ):
         raise ValueError(f"unknown k-momentum strategy: {strategy}")
 
     all_dates = sorted(universe.keys())
@@ -260,6 +286,13 @@ def run_backtest(
 
     _fees: int = 0  # 누적 거래비용 원장 (매수 수수료·슬리피지 + 매도 비용)
 
+    # allocator 사전 계산: 전 구간 레짐 상태와 리스크 매니저.
+    allocator_states: dict[date, RegimeState] = {}
+    allocator_risk: PortfolioRiskManager | None = None
+    if allocator is not None:
+        allocator_states = scan_regimes(allocator.market, all_dates, allocator.machine)
+        allocator_risk = allocator.risk_factory()
+
     _stop_debug: list[dict] = [] if debug_stops else []
     _equity_debug: list[dict] = [] if debug_equity else []
     _cumulative_realized_pnl: int = 0
@@ -267,6 +300,28 @@ def run_backtest(
     for i, today in enumerate(all_dates[1:], start=1):
         prev_date = all_dates[i - 1]
         today_codes = universe.get(today, [])
+
+        # ── allocator: 전일 확정 레짐과 리스크로 오늘의 목표·진입 가부 결정 ──
+        risk_decision = RiskDecision(RiskAction.ENTER)
+        alloc_target: AllocationTarget | None = None
+        strategy_values: dict[str, float] = {}
+        prev_exposure = 1.0
+        if allocator is not None and allocator_risk is not None:
+            regime_state = allocator_states.get(prev_date)
+            if regime_state is None:
+                risk_decision = RiskDecision(RiskAction.STOP_NEW_ENTRIES)
+            else:
+                alloc_target = allocator.policy.target(regime_state.phase)
+                risk_decision = allocator_risk.evaluate(regime_state, equity)
+            # 전일 종가 기준 노출·전략별 평가액 (당일 종가 미사용 — 룩어헤드 없음)
+            positions_value_prev = 0
+            for pos in positions:
+                value = _position_value(pos, prices, prev_date)
+                positions_value_prev += value
+                key = pos.km_strategy or strategy
+                strategy_values[key] = strategy_values.get(key, 0.0) + value
+            if equity[-1] > 0:
+                prev_exposure = positions_value_prev / equity[-1]
 
         # ── Check exits on existing positions (using today's close) ──
         new_positions: list[_OpenPosition] = []
@@ -371,6 +426,12 @@ def run_backtest(
                     if current_price <= trail:
                         signal = ExitSignal(ExitReason.STOP_LOSS, current_price)
 
+            # allocator: DD 스톱 발동 시 전 포지션을 당일 종가에 강제 청산.
+            if risk_decision.action is RiskAction.REDUCE:
+                exit_close = int(df["close"].iloc[-1])
+                if exit_close > 0:
+                    signal = ExitSignal(ExitReason.PORTFOLIO_STOP, exit_close)
+
             if debug_stops:
                 prev_close = df["close"].shift(1)
                 tr = pd.concat([
@@ -452,6 +513,14 @@ def run_backtest(
             current_equity = equity[-1]
             risk_budget = int(current_equity * risk_pct)
 
+            # allocator: 목표 노출을 전일 종가 기준으로 판정해 신규 진입을 차단.
+            alloc_block = allocator is not None and (
+                risk_decision.action is not RiskAction.ENTER
+                or alloc_target is None
+                or alloc_target.exposure <= 0.0
+                or prev_exposure >= alloc_target.exposure
+            )
+
             # S-003 benchmark (universe mean) is per-day, not per-code.
             bench_ret: float | None = None
             if use_kmomentum and strategy == "s003":
@@ -459,6 +528,8 @@ def run_backtest(
 
             for code in today_codes:
                 if code in {p.code for p in positions}:
+                    continue
+                if alloc_block:
                     continue
                 if len(positions) >= max_positions:
                     break
@@ -503,6 +574,22 @@ def run_backtest(
                             (
                                 sub
                                 for sub in active
+                                if kmomentum_dispatch(prev_df, sub) == "BUY"
+                            ),
+                            None,
+                        )
+                        if chosen is None:
+                            continue
+                        km_strategy = chosen
+                    elif strategy == "allocator":
+                        if alloc_target is None:
+                            continue
+                        legs = alloc_target.legs
+                        ordered = sorted(legs, key=lambda leg: legs[leg], reverse=True)
+                        chosen = next(
+                            (
+                                sub
+                                for sub in ordered
                                 if kmomentum_dispatch(prev_df, sub) == "BUY"
                             ),
                             None,
@@ -614,6 +701,13 @@ def run_backtest(
 
                 if scaled_entry:
                     qty = max(1, int(qty * 0.3))  # 30% initial position
+
+                # allocator: 전략 leg 상한(전일 종가 평가액 기준) 초과 주문은 건너뛴다.
+                if allocator is not None and alloc_target is not None:
+                    leg_weight = alloc_target.legs[km_strategy]
+                    leg_value = strategy_values.get(km_strategy, 0.0)
+                    if leg_value + buy_price * qty > leg_weight * equity[-1]:
+                        continue
 
                 _fees += (buy_price - buy_price_raw) * qty  # 매수 비용 원장
                 # Initialize MFE/MAE with entry day's high/low

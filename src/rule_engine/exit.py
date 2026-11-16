@@ -28,6 +28,7 @@ class ExitReason(Enum):
     TIME_STOP = "time_stop"
     TREND_EXHAUST = "trend_exhaust"
     EARLY_FAIL = "early_fail"
+    PORTFOLIO_STOP = "portfolio_stop"
 
 
 class Position(NamedTuple):
