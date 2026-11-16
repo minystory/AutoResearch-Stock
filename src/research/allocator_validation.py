@@ -18,6 +18,7 @@ MIN_ELIGIBLE_OOS_DAYS = 45
 MIN_ACTIVE_DAYS = 5
 MIN_ACTIVE_FOLDS = 4
 TRADES_PER_ACTIVE_DAY = 6
+CAPACITY_DAYS = 7.3
 MIN_FOLDS = 8
 MIN_OOS_SHARPE = 0.5
 MAX_MDD = 0.25
@@ -60,6 +61,13 @@ class GateReport:
 def _is_int(value: object) -> bool:
     """bool을 제외한 정수 여부."""
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def required_trades(active_days: int) -> int:
+    """사전 등록된 용량일수 기준 폴드별 요구 거래 수."""
+    if not _is_int(active_days) or active_days < 0:
+        raise ValueError("active_days must be a non-negative integer")
+    return max(2, math.ceil(active_days / CAPACITY_DAYS))
 
 
 def evaluate_gate(inp: GateInput) -> GateReport:
@@ -116,7 +124,7 @@ def evaluate_gate(inp: GateInput) -> GateReport:
     )
 
 
-def build_gate_input(  # noqa: PLR0913 — 스펙이 고정한 5개 폴드 시퀀스 + 2개 플래그
+def build_gate_input(  # noqa: PLR0913 — 스펙이 고정한 폴드 시퀀스 + 용량 + 2개 플래그
     fold_sharpes: Sequence[float],
     fold_trades: Sequence[int],
     fold_mdd_pcts: Sequence[float],
@@ -124,6 +132,8 @@ def build_gate_input(  # noqa: PLR0913 — 스펙이 고정한 5개 폴드 시�
     fold_oos_days: Sequence[int],
     long_history_ok: bool,
     new_oos_ok: bool,
+    avg_hold_days: float = 14.7,
+    slots_per_leg: int = 2,
 ) -> GateInput:
     """폴드별 결과를 활성·적격 폴드 기준으로 집계한다.
 
@@ -159,6 +169,13 @@ def build_gate_input(  # noqa: PLR0913 — 스펙이 고정한 5개 폴드 시�
         for active, oos in zip(fold_active_days, fold_oos_days, strict=True)
     ):
         raise ValueError("fold_active_days must not exceed fold_oos_days")
+    if not math.isfinite(avg_hold_days) or avg_hold_days <= 0:
+        raise ValueError("avg_hold_days must be a positive finite number")
+    if not _is_int(slots_per_leg) or slots_per_leg < 1:
+        raise ValueError("slots_per_leg must be an integer >= 1")
+    capacity_days = avg_hold_days / slots_per_leg
+    if not math.isfinite(capacity_days) or capacity_days <= 0:
+        raise ValueError("capacity days must be a positive finite number")
 
     eligible = [oos >= MIN_ELIGIBLE_OOS_DAYS for oos in fold_oos_days]
     active = [
@@ -170,10 +187,7 @@ def build_gate_input(  # noqa: PLR0913 — 스펙이 고정한 5개 폴드 시�
     eligible_sharpes = [fold_sharpes[i] for i in range(len(fold_sharpes)) if eligible[i]]
     active_indexes = [i for i in range(len(fold_sharpes)) if active[i]]
     shortfall = sum(
-        1
-        for i in active_indexes
-        if fold_trades[i]
-        < max(2, math.ceil(fold_active_days[i] / TRADES_PER_ACTIVE_DAY))
+        1 for i in active_indexes if fold_trades[i] < required_trades(fold_active_days[i])
     )
 
     return GateInput(
@@ -197,6 +211,8 @@ def gate_input_from_fold_rows(
     rows: Sequence[Mapping[str, float | int]],
     long_history_ok: bool,
     new_oos_ok: bool,
+    avg_hold_days: float = 14.7,
+    slots_per_leg: int = 2,
 ) -> GateInput:
     """러너의 fold_detail 행에서 게이트 입력을 만든다."""
     return build_gate_input(
@@ -207,6 +223,8 @@ def gate_input_from_fold_rows(
         fold_oos_days=[int(row["oos_days"]) for row in rows],
         long_history_ok=long_history_ok,
         new_oos_ok=new_oos_ok,
+        avg_hold_days=avg_hold_days,
+        slots_per_leg=slots_per_leg,
     )
 
 

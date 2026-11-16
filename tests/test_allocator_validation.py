@@ -9,6 +9,7 @@ import pytest
 from src.portfolio.allocation import FixedAllocationPolicy
 from src.regime.state_machine import RegimeStateMachine
 from src.research.allocator_validation import (
+    CAPACITY_DAYS,
     ExecutorMode,
     GateInput,
     build_gate_input,
@@ -17,6 +18,7 @@ from src.research.allocator_validation import (
     count_active_days,
     evaluate_gate,
     gate_input_from_fold_rows,
+    required_trades,
     resolve_execution_mode,
 )
 
@@ -298,6 +300,34 @@ def test_gate_input_from_fold_rows_reads_runner_fields() -> None:
 def test_fingerprint_is_order_independent() -> None:
     assert config_fingerprint({"a": 1, "b": 2}) == config_fingerprint({"b": 2, "a": 1})
     assert config_fingerprint({"a": 1}) != config_fingerprint({"a": 2})
+
+
+REQUIRED_TRADES_FULL_WINDOW = 9
+REQUIRED_TRADES_SHORT_WINDOW = 2
+
+
+def test_capacity_requirement_uses_preregistered_days() -> None:
+    assert pytest.approx(7.3) == CAPACITY_DAYS
+    assert required_trades(60) == REQUIRED_TRADES_FULL_WINDOW
+    assert required_trades(11) == REQUIRED_TRADES_SHORT_WINDOW
+
+
+def test_capacity_days_non_positive_fails_closed() -> None:
+    with pytest.raises(ValueError):
+        build_gate_input(
+            [0.1], [5], [1.0], [60], [60],
+            long_history_ok=True, new_oos_ok=True,
+            avg_hold_days=0.0, slots_per_leg=2,
+        )
+
+
+def test_active_days_exceeding_oos_days_rejected() -> None:
+    with pytest.raises(ValueError):
+        build_gate_input(
+            [0.1], [5], [1.0], [61], [60],
+            long_history_ok=True, new_oos_ok=True,
+            avg_hold_days=14.7, slots_per_leg=2,
+        )
 
 
 def test_manifest_is_paper_only_and_reports_split_failures() -> None:
