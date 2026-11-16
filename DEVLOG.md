@@ -1,6 +1,25 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-11-16] 작업자: AI Agent — allocator 게이트·슬롯 사이징 정정(v2), 게이트 FAIL 유지.
+
+**배경**: 레드팀 `docs/audit/2026-11-16-REDTEAM-ALLOCATOR-VALIDATION.md` RT-01/02/05.
+
+**변경**:
+- 게이트: 적격 폴드(OOS ≥45거래일)·활성 폴드(목표 익스포저>0 ≥5일) 도입,
+  활성 폴드별 비례 거래 기준 `max(2, ceil(활성일/6))`, `measured_failures`/`not_tested` 분리.
+- 사이징: `AllocatorConfig.slots_per_leg=2`, leg 비중을 슬롯으로 분할, 일자 시작 현금 가드.
+- 러너: 폴드별 `active_days`/`oos_days` 기록, `scripts/apply_allocator_gate.py` 추가.
+
+**v2 결과(200종목)**:
+- OOS 36거래 -6.02%/샤프 -0.16(보유일 비중 38.5%, v1 18.6%).
+- IS 42거래 +6.26%/0.31. WFO 19폴드 활성 평균 -0.35(전체 -0.27), 양수 5/19.
+- 게이트 FAIL: 활성 샤프·양수 활성 폴드·활성 폴드 거래 미달 + 장기/신규 OOS 미검증.
+
+**판정**: paper only. 거래량 기준은 실현 용량 상한과 겹쳐 여전히 과도(11/14 미달) —
+사후 튜닝 금지 원칙에 따라 다음 개정에서 "실현 용량 기반 임계값"으로 사전 등록 후 적용.
+
+---
 ## [2026-11-16] 작업자: AI Agent — 앙상블 자본배분·리스크·검증 게이트(D1~D5) 구현, 게이트 FAIL(paper only).
 
 **범위**: K-Momentum 4전략 + S-003을 대체하는 레짐 기반 자본배분기(`strategy="allocator"`)와
