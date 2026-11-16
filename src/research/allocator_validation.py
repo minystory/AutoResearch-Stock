@@ -6,7 +6,13 @@ import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from enum import StrEnum
+
+import pandas as pd
+
+from src.portfolio.allocation import AllocationPolicy
+from src.regime.state_machine import RegimeStateMachine, scan_regimes
 
 MIN_ELIGIBLE_OOS_DAYS = 45
 MIN_ACTIVE_DAYS = 5
@@ -184,6 +190,19 @@ def build_gate_input(  # noqa: PLR0913 — 스펙이 고정한 5개 폴드 시�
         max_mdd=max(abs(mdd) for mdd in fold_mdd_pcts) / MAX_FOLD_MDD_PCT,
         long_history_ok=long_history_ok,
         new_oos_ok=new_oos_ok,
+    )
+
+
+def count_active_days(
+    market: pd.DataFrame,
+    policy: AllocationPolicy,
+    dates: Sequence[date],
+    machine: RegimeStateMachine | None = None,
+) -> int:
+    """목표 익스포저가 0보다 큰 거래일 수(시장 지수 워밍업 스캔)."""
+    states = scan_regimes(market, dates, machine)
+    return sum(
+        1 for state in states.values() if policy.target(state.phase).exposure > 0
     )
 
 

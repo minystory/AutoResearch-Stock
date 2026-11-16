@@ -3,14 +3,18 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import pandas as pd
 import pytest
 
+from src.portfolio.allocation import FixedAllocationPolicy
+from src.regime.state_machine import RegimeStateMachine
 from src.research.allocator_validation import (
     ExecutorMode,
     GateInput,
     build_gate_input,
     build_manifest,
     config_fingerprint,
+    count_active_days,
     evaluate_gate,
     resolve_execution_mode,
 )
@@ -20,6 +24,7 @@ EXPECTED_ELIGIBLE = 4
 EXPECTED_ACTIVE = 2
 EXPECTED_POSITIVE_ACTIVE = 2
 MIN_ELIGIBLE_OOS_DAYS = 45
+WINDOW_DAYS = 10
 MIN_ACTIVE_DAYS = 5
 TRADES_PER_ACTIVE_DAY = 6
 
@@ -235,6 +240,34 @@ def test_gate_rejects_inconsistent_fold_counts() -> None:
     negative_mdd = evaluate_gate(replace(_passing(), max_mdd=-0.1))
     assert negative_mdd.passed is False
     assert "max_mdd>0.25" in negative_mdd.failures
+
+
+def test_count_active_days_uses_warmup_and_policy() -> None:
+    closes = [100.0] * 70 + [100.0 * (1.02**i) for i in range(1, 31)]
+    idx = pd.date_range("2024-01-01", periods=len(closes), freq="D")
+    market = pd.DataFrame(
+        {"open": closes, "high": closes, "low": closes, "close": closes, "volume": 1000},
+        index=idx,
+    )
+    window = list(idx.date)[-10:]
+    machine = RegimeStateMachine(
+        ma_window=5, buffer=0.02, confirm=2, min_stay=1, strong_threshold=0.0
+    )
+    assert count_active_days(market, FixedAllocationPolicy(), window, machine) == WINDOW_DAYS
+
+
+def test_count_active_days_is_zero_in_bearish_window() -> None:
+    closes = [100.0] * 70 + [100.0 * (1.02 ** -i) for i in range(1, 31)]
+    idx = pd.date_range("2024-01-01", periods=len(closes), freq="D")
+    market = pd.DataFrame(
+        {"open": closes, "high": closes, "low": closes, "close": closes, "volume": 1000},
+        index=idx,
+    )
+    window = list(idx.date)[-10:]
+    machine = RegimeStateMachine(
+        ma_window=5, buffer=0.02, confirm=2, min_stay=1, strong_threshold=0.0
+    )
+    assert count_active_days(market, FixedAllocationPolicy(), window, machine) == 0
 
 
 def test_fingerprint_is_order_independent() -> None:
