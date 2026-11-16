@@ -306,6 +306,8 @@ def run_backtest(
         alloc_target: AllocationTarget | None = None
         strategy_values: dict[str, float] = {}
         prev_exposure = 1.0
+        positions_value_prev = 0
+        intraday_buy_value = 0
         if allocator is not None and allocator_risk is not None:
             regime_state = allocator_states.get(prev_date)
             if regime_state is None:
@@ -314,7 +316,6 @@ def run_backtest(
                 alloc_target = allocator.policy.target(regime_state.phase)
                 risk_decision = allocator_risk.evaluate(regime_state, equity)
             # 전일 종가 기준 노출·전략별 평가액 (당일 종가 미사용 — 룩어헤드 없음)
-            positions_value_prev = 0
             for pos in positions:
                 value = _position_value(pos, prices, prev_date)
                 positions_value_prev += value
@@ -531,6 +532,15 @@ def run_backtest(
                     continue
                 if alloc_block:
                     continue
+                # 같은 날 이미 집행한 매수까지 반영해 목표 노출을 재검사한다.
+                if (
+                    allocator is not None
+                    and alloc_target is not None
+                    and equity[-1] > 0
+                    and (positions_value_prev + intraday_buy_value) / equity[-1]
+                    >= alloc_target.exposure
+                ):
+                    continue
                 if len(positions) >= max_positions:
                     break
 
@@ -735,6 +745,13 @@ def run_backtest(
                     anchor_date=anchor_date,
                 ))
                 _cash -= buy_price * qty
+                if allocator is not None:
+                    # 같은 날 후속 진입이 leg·노출 상한을 보도록 즉시 누적한다.
+                    spent = buy_price * qty
+                    intraday_buy_value += spent
+                    strategy_values[km_strategy] = (
+                        strategy_values.get(km_strategy, 0.0) + spent
+                    )
 
         # ── Record daily equity ──
         positions_value = 0

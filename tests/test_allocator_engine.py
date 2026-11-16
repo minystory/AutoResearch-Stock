@@ -36,21 +36,22 @@ def _market(closes: list[float]) -> pd.DataFrame:
     )
 
 
-def _prices(days: int = 90) -> dict[str, pd.DataFrame]:
+def _prices(
+    codes: tuple[str, ...] = ("005930",), days: int = 90
+) -> dict[str, pd.DataFrame]:
     idx = pd.date_range("2024-01-01", periods=days, freq="D")
     close = [10000.0] * days
-    return {
-        "005930": pd.DataFrame(
-            {
-                "open": close,
-                "high": [c * 1.01 for c in close],
-                "low": [c * 0.99 for c in close],
-                "close": close,
-                "volume": [1_000_000] * days,
-            },
-            index=idx,
-        )
-    }
+    frame = pd.DataFrame(
+        {
+            "open": close,
+            "high": [c * 1.01 for c in close],
+            "low": [c * 0.99 for c in close],
+            "close": close,
+            "volume": [1_000_000] * days,
+        },
+        index=idx,
+    )
+    return dict.fromkeys(codes, frame)
 
 
 def _run(
@@ -58,10 +59,11 @@ def _run(
     policy: _Policy,
     risk_factory: Callable[[], Any],
     closes: list[float],
+    codes: tuple[str, ...] = ("005930",),
 ) -> BacktestOutput:
     monkeypatch.setattr(engine, "kmomentum_dispatch", lambda _df, _s: "BUY")
-    prices = _prices()
-    universe = {d.date(): ["005930"] for d in prices["005930"].index}
+    prices = _prices(codes)
+    universe = {d.date(): list(codes) for d in prices[codes[0]].index}
     config = AllocatorConfig(
         market=_market(closes),
         policy=policy,
@@ -126,3 +128,27 @@ def test_reduce_liquidates_at_close_and_blocks_same_day_entries(
     )
     assert out.summary.total_trades == 1
     assert out.trades[0].exit_reason is ExitReason.PORTFOLIO_STOP
+
+
+def test_leg_cap_counts_same_day_entries(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _ReduceAfterEntries:
+        """진입이 가능해진 뒤 일정 호출부터 REDUCE를 돌려주는 테스트 리스크 매니저."""
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def evaluate(self, _state: object, _equity: object) -> RiskDecision:
+            self.calls += 1
+            if self.calls >= REDUCE_AFTER_CALLS:
+                return RiskDecision(RiskAction.REDUCE, 1.0)
+            return RiskDecision(RiskAction.ENTER)
+
+    closes = [100.0] * 70 + [105.0] * 20
+    out = _run(
+        monkeypatch,
+        _Policy(AllocationTarget(0.40, {"growth": 0.40})),
+        _ReduceAfterEntries,
+        closes,
+        codes=("005930", "000660"),
+    )
+    assert out.summary.total_trades == 1
