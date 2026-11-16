@@ -50,7 +50,7 @@ def test_gate_reports_each_failed_condition() -> None:
     )
     report = evaluate_gate(bad)
     assert report.passed is False
-    assert set(report.failures) == {
+    assert report.failures == (
         "oos_sharpe<0.5",
         "folds<8",
         "positive_folds<5/8",
@@ -58,7 +58,7 @@ def test_gate_reports_each_failed_condition() -> None:
         "max_mdd>0.25",
         "long_history_missing",
         "new_oos_missing",
-    }
+    )
 
 
 def test_execution_mode_is_paper_only_regardless_of_gate() -> None:
@@ -70,7 +70,7 @@ def test_gate_input_uses_min_trades_and_mean_sharpe() -> None:
     inp = build_gate_input(
         fold_sharpes=[0.2, -0.1, 0.6, 0.1],
         fold_trades=[30, 21, 19, 40],
-        fold_mdds=[10.0, 12.0, 15.0, 11.0],
+        fold_mdd_pcts=[10.0, 12.0, 15.0, 11.0],
         long_history_ok=True,
         new_oos_ok=False,
     )
@@ -85,11 +85,30 @@ def test_gate_input_uses_absolute_drawdown() -> None:
     inp = build_gate_input(
         fold_sharpes=[0.1, 0.2],
         fold_trades=[30, 30],
-        fold_mdds=[-12.0, -8.0],
+        fold_mdd_pcts=[-12.0, -8.0],
         long_history_ok=True,
         new_oos_ok=True,
     )
     assert inp.max_mdd == pytest.approx(0.12)
+
+
+def test_gate_fails_closed_on_non_finite_metrics() -> None:
+    nan_sharpe = replace(_passing(), oos_sharpe=float("nan"))
+    assert evaluate_gate(nan_sharpe).passed is False
+    assert "oos_sharpe<0.5" in evaluate_gate(nan_sharpe).failures
+
+    nan_mdd = replace(_passing(), max_mdd=float("nan"))
+    assert evaluate_gate(nan_mdd).passed is False
+    assert "max_mdd>0.25" in evaluate_gate(nan_mdd).failures
+
+
+def test_gate_input_rejects_bad_fold_shapes() -> None:
+    with pytest.raises(ValueError):
+        build_gate_input([], [], [], long_history_ok=True, new_oos_ok=True)
+    with pytest.raises(ValueError):
+        build_gate_input([0.1], [30, 31], [10.0], long_history_ok=True, new_oos_ok=True)
+    with pytest.raises(ValueError):
+        build_gate_input([0.1], [30], [120.0], long_history_ok=True, new_oos_ok=True)
 
 
 def test_fingerprint_is_order_independent() -> None:

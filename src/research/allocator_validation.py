@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -11,6 +12,7 @@ MIN_FOLDS = 8
 MIN_OOS_SHARPE = 0.5
 MIN_TRADES_PER_FOLD = 20
 MAX_MDD = 0.25
+MAX_FOLD_MDD_PCT = 100.0
 
 
 class ExecutorMode(StrEnum):
@@ -41,9 +43,9 @@ class GateReport:
 
 
 def evaluate_gate(inp: GateInput) -> GateReport:
-    """모든 조건을 만족할 때만 통과한다. 실거래 허가는 별도다."""
+    """모든 조건을 만족할 때만 통과한다. 비유한 값은 실패로 처리한다."""
     failures: list[str] = []
-    if inp.oos_sharpe < MIN_OOS_SHARPE:
+    if not math.isfinite(inp.oos_sharpe) or inp.oos_sharpe < MIN_OOS_SHARPE:
         failures.append("oos_sharpe<0.5")
     if inp.folds < MIN_FOLDS:
         failures.append("folds<8")
@@ -52,7 +54,7 @@ def evaluate_gate(inp: GateInput) -> GateReport:
         failures.append("positive_folds<5/8")
     if inp.min_trades_per_fold < MIN_TRADES_PER_FOLD:
         failures.append("min_trades_per_fold<20")
-    if inp.max_mdd > MAX_MDD:
+    if not math.isfinite(inp.max_mdd) or inp.max_mdd > MAX_MDD:
         failures.append("max_mdd>0.25")
     if not inp.long_history_ok:
         failures.append("long_history_missing")
@@ -64,32 +66,39 @@ def evaluate_gate(inp: GateInput) -> GateReport:
 def build_gate_input(
     fold_sharpes: Sequence[float],
     fold_trades: Sequence[int],
-    fold_mdds: Sequence[float],
+    fold_mdd_pcts: Sequence[float],
     long_history_ok: bool,
     new_oos_ok: bool,
 ) -> GateInput:
-    """폴드별 결과를 게이트 입력으로 집계한다(샤프 평균·MDD 최댓값)."""
+    """폴드별 결과를 게이트 입력으로 집계한다.
+
+    `fold_mdd_pcts`는 **퍼센트** 단위다(예: -12.0은 -12%). 분수(0.12)를 넣으면
+    0.12%로 해석되어 게이트가 사실상 통과하므로 이름으로 계약을 고정한다.
+    """
     if (
         not fold_sharpes
         or len(fold_sharpes) != len(fold_trades)
-        or len(fold_sharpes) != len(fold_mdds)
+        or len(fold_sharpes) != len(fold_mdd_pcts)
     ):
         raise ValueError(
-            "fold_sharpes, fold_trades and fold_mdds must be non-empty and equal length"
+            "fold_sharpes, fold_trades and fold_mdd_pcts must be non-empty and equal length"
         )
+    if any(abs(mdd) > MAX_FOLD_MDD_PCT for mdd in fold_mdd_pcts):
+        raise ValueError("fold_mdd_pcts must be percentages in [-100, 100]")
     return GateInput(
         oos_sharpe=sum(fold_sharpes) / len(fold_sharpes),
         folds=len(fold_sharpes),
         positive_folds=sum(1 for value in fold_sharpes if value > 0),
         min_trades_per_fold=min(fold_trades),
-        max_mdd=max(abs(mdd) for mdd in fold_mdds) / 100.0,
+        max_mdd=max(abs(mdd) for mdd in fold_mdd_pcts) / MAX_FOLD_MDD_PCT,
         long_history_ok=long_history_ok,
         new_oos_ok=new_oos_ok,
     )
 
 
-def resolve_execution_mode(_passed_gate: bool) -> ExecutorMode:
+def resolve_execution_mode(passed_gate: bool) -> ExecutorMode:
     """게이트 통과 여부와 무관하게 paper_only를 돌려준다."""
+    del passed_gate
     return ExecutorMode.PAPER_ONLY
 
 
