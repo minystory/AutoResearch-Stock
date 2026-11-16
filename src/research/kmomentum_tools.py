@@ -10,7 +10,6 @@ from __future__ import annotations
 from datetime import date
 
 import pandas as pd
-from pykrx import stock as krx
 
 from src.backtest.engine import run_backtest
 from src.backtest.summary import BacktestOutput
@@ -38,6 +37,9 @@ def load_validation_data(
     survivorship bias remains — see the Step-0 gate before trusting
     long-horizon results.
     """
+    # 함수 내부 지연 로딩: 수집 시점에 pykrx(pkg_resources 의존성)를 끌어오지 않는다.
+    from pykrx import stock as krx  # noqa: PLC0415
+
     start_key = start.replace("-", "")
     end_key = end.replace("-", "")
     if tickers is None:
@@ -151,7 +153,8 @@ class KmomentumWfoTool:
         if not prices or not universe:
             return "Error: no data returned for the given range."
         all_dates = sorted(universe)
-        windows = build_wf_windows(all_dates)
+        # 검증 창 고정: IS 365일·OOS 90일·purge 5일.
+        windows = build_wf_windows(all_dates, is_days=365, oos_days=90, purge_days=5)
         lines = [f"# K-momentum WFO: {strategy} ({start}..{end})"]
         if not windows:
             lines.append("WFO: no complete folds for this range (need IS 365d + OOS 90d + purge).")
