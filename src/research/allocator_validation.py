@@ -43,17 +43,36 @@ class GateReport:
 
 
 def evaluate_gate(inp: GateInput) -> GateReport:
-    """모든 조건을 만족할 때만 통과한다. 비유한 값은 실패로 처리한다."""
+    """모든 조건을 만족할 때만 통과한다. 비유한·비정수 값은 실패로 처리한다."""
     failures: list[str] = []
     if not math.isfinite(inp.oos_sharpe) or inp.oos_sharpe < MIN_OOS_SHARPE:
         failures.append("oos_sharpe<0.5")
-    if inp.folds < MIN_FOLDS:
+
+    folds_ok = (
+        isinstance(inp.folds, int)
+        and not isinstance(inp.folds, bool)
+        and inp.folds >= 1
+    )
+    if not folds_ok or inp.folds < MIN_FOLDS:
         failures.append("folds<8")
-    required_positive = (5 * inp.folds + 7) // 8
-    if inp.positive_folds < required_positive:
+
+    positive_ok = (
+        isinstance(inp.positive_folds, int)
+        and not isinstance(inp.positive_folds, bool)
+        and inp.positive_folds >= 0
+    )
+    required_positive = (5 * inp.folds + 7) // 8 if folds_ok else MIN_FOLDS
+    if not positive_ok or inp.positive_folds < required_positive:
         failures.append("positive_folds<5/8")
-    if inp.min_trades_per_fold < MIN_TRADES_PER_FOLD:
+
+    trades_ok = (
+        isinstance(inp.min_trades_per_fold, int)
+        and not isinstance(inp.min_trades_per_fold, bool)
+        and inp.min_trades_per_fold >= 0
+    )
+    if not trades_ok or inp.min_trades_per_fold < MIN_TRADES_PER_FOLD:
         failures.append("min_trades_per_fold<20")
+
     if not math.isfinite(inp.max_mdd) or inp.max_mdd > MAX_MDD:
         failures.append("max_mdd>0.25")
     if not inp.long_history_ok:
@@ -87,6 +106,11 @@ def build_gate_input(
         not math.isfinite(mdd) or abs(mdd) > MAX_FOLD_MDD_PCT for mdd in fold_mdd_pcts
     ):
         raise ValueError("fold_mdd_pcts must be finite percentages in [-100, 100]")
+    if any(
+        isinstance(trades, bool) or not isinstance(trades, int) or trades < 0
+        for trades in fold_trades
+    ):
+        raise ValueError("fold_trades must be non-negative integers")
     return GateInput(
         oos_sharpe=sum(fold_sharpes) / len(fold_sharpes),
         folds=len(fold_sharpes),
@@ -117,6 +141,13 @@ def build_manifest(gate: GateReport, config: Mapping[str, object]) -> dict[str, 
         "executor_mode": ExecutorMode.PAPER_ONLY.value,
         "gate_passed": gate.passed,
         "gate_failures": list(gate.failures),
+        "thresholds": {
+            "min_folds": MIN_FOLDS,
+            "min_oos_sharpe": MIN_OOS_SHARPE,
+            "min_trades_per_fold": MIN_TRADES_PER_FOLD,
+            "max_mdd": MAX_MDD,
+            "min_positive_ratio": "5/8",
+        },
         "config_fingerprint": config_fingerprint(config),
         "config": dict(config),
     }

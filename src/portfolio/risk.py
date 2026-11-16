@@ -56,8 +56,13 @@ class PortfolioRiskManager:
         """주어진 국면과 순자산 시계열에 대한 리스크 결정을 반환한다.
 
         양수 값만 유효 표본으로 사용하며, 전부 비어 있으면 ``ENTER``다.
+        마지막 순자산이 0 이하(전액 손실)면 ``REDUCE``로 fail-closed 처리한다.
         드로다운은 마지막 N개 종가의 러닝 피크 대비로 계산한다.
         """
+        if equity and float(equity[-1]) <= 0:
+            self._dd_latched = True
+            return RiskDecision(RiskAction.REDUCE, 1.0)
+
         values = [float(v) for v in equity if v > 0]
         if not values:
             return RiskDecision(RiskAction.ENTER)

@@ -217,10 +217,18 @@ def main() -> None:
         if not args.market_file:
             raise SystemExit("--market-file is required for allocator")
         market = pd.read_pickle(args.market_file)
+        if market.empty:
+            raise SystemExit("market file is empty")
         if not {"open", "high", "low", "close"}.issubset(market.columns):
             raise SystemExit("market file must contain OHLC columns")
         if not isinstance(market.index, pd.DatetimeIndex):
             raise SystemExit("market file index must be DatetimeIndex")
+        if not market.index.is_monotonic_increasing or market.index.has_duplicates:
+            raise SystemExit(
+                "market file index must be monotonic increasing without duplicates"
+            )
+        if market.index.min().date() > is_start or market.index.max().date() < oos_end:
+            raise SystemExit("market file must cover the full backtest period")
         allocator_cfg = AllocatorConfig(
             market=market,
             policy=FixedAllocationPolicy(),
@@ -239,9 +247,9 @@ def main() -> None:
         "wfo_oos_days": args.wfo_oos_days,
         "wfo_step": args.wfo_step,
         "wfo_only": args.wfo_only,
-        "tickers": args.tickers or "",
+        "tickers": Path(args.tickers).name if args.tickers else "",
         "market_file": Path(args.market_file).name if args.market_file else "",
-        "data_filter": "drop_zero_range_bars",
+        "data_filter": "drop_suspended_bars",
     }
     existing: dict[str, Any] = {"oos": [], "is": [], "wfo": [], "config": config}
     if args.json_out and os.path.exists(args.json_out):
@@ -259,6 +267,13 @@ def main() -> None:
             f"resume: {len(existing['oos'])} OOS / {len(existing['is'])} IS rows cached",
             flush=True,
         )
+
+    existing["benchmarks"] = {
+        "is_pct": bench_is,
+        "is_symbols": bench_is_n,
+        "oos_pct": bench_oos,
+        "oos_symbols": bench_oos_n,
+    }
 
     def run_block(
         label: str, universe: dict[date, list[str]], start: date, end: date, key: str
@@ -285,6 +300,7 @@ def main() -> None:
                 existing[key] = rows
                 with open(args.json_out, "w", encoding="utf-8") as fh:
                     json.dump(existing, fh, indent=1)
+                    fh.write("\n")
         return rows
 
     oos_rows = existing["oos"] if args.wfo_only else run_block(
@@ -384,6 +400,7 @@ def main() -> None:
                 existing["wfo"] = wfo_rows
                 with open(args.json_out, "w", encoding="utf-8") as fh:
                     json.dump(existing, fh, indent=1)
+                    fh.write("\n")
 
     lines = [
         "# K-Momentum vs S-003 — head-to-head comparison",

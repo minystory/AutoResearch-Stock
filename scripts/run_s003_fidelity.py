@@ -23,6 +23,13 @@ def main() -> None:
     args = ap.parse_args()
 
     prices: dict[str, pd.DataFrame] = {}
+    missing = [
+        code
+        for code in FIXED_BENCHMARK_CODES
+        if not (Path(args.data) / f"{code}.pkl").exists()
+    ]
+    if missing:
+        raise SystemExit(f"missing fixed benchmark files: {missing}")
     for code in FIXED_BENCHMARK_CODES:
         df = pd.read_pickle(Path(args.data) / f"{code}.pkl")
         valid = (df[["open", "high", "low"]] > 0).all(axis=1)

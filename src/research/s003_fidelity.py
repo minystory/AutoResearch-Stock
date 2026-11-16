@@ -152,7 +152,9 @@ def run_fixed_lot(
                 _, entry_open, entry_idx = open_pos[code]
                 close = float(df["close"].iloc[idx])
                 held = idx - entry_idx
-                if close <= entry_open * (1.0 - STOP_LOSS_PCT) or held >= HOLD_DAYS:
+                # 실전은 슬리피지가 반영된 실제 진입가를 손절 기준으로 쓴다.
+                stop_ref = entry_open * (1.0 + SLIPPAGE_RATE) * (1.0 - STOP_LOSS_PCT)
+                if close <= stop_ref or held >= HOLD_DAYS:
                     close_trade(code, day, close)
                 continue
 

@@ -115,6 +115,29 @@ def test_gate_input_rejects_bad_fold_shapes() -> None:
         )
 
 
+def test_gate_fails_closed_on_invalid_fold_counts() -> None:
+    bad = replace(
+        _passing(),
+        folds=float("nan"),
+        positive_folds=float("nan"),
+        min_trades_per_fold=float("nan"),
+    )
+    report = evaluate_gate(bad)
+    assert report.passed is False
+    assert "folds<8" in report.failures
+    assert "positive_folds<5/8" in report.failures
+    assert "min_trades_per_fold<20" in report.failures
+
+
+def test_gate_rejects_non_integer_or_negative_trades() -> None:
+    with pytest.raises(ValueError):
+        build_gate_input(
+            [0.1], [float("nan")], [10.0], long_history_ok=True, new_oos_ok=True
+        )
+    with pytest.raises(ValueError):
+        build_gate_input([0.1], [-1], [10.0], long_history_ok=True, new_oos_ok=True)
+
+
 def test_fingerprint_is_order_independent() -> None:
     assert config_fingerprint({"a": 1, "b": 2}) == config_fingerprint({"b": 2, "a": 1})
     assert config_fingerprint({"a": 1}) != config_fingerprint({"a": 2})

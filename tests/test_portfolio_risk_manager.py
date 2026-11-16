@@ -23,6 +23,13 @@ def test_daily_loss_stops_entries_without_liquidating() -> None:
     assert decision.reduction_pct == 0.0
 
 
+def test_zero_equity_fails_closed() -> None:
+    decision = PortfolioRiskManager().evaluate(
+        _state(RegimePhase.BULLISH_STRONG), [1_000_000.0, 0.0]
+    )
+    assert decision.action is RiskAction.REDUCE
+
+
 def test_drawdown_liquidates_until_new_bullish_transition() -> None:
     manager = PortfolioRiskManager()
     assert manager.evaluate(_state(RegimePhase.RANGE), [1_000_000.0]).action is RiskAction.ENTER

@@ -51,14 +51,21 @@ def test_single_inside_day_does_not_revert_confirmed_bullish() -> None:
     assert states[index.index[-1].date()].phase is RegimePhase.TRANSITION
 
 
-def test_min_stay_blocks_fast_reversal() -> None:
+def test_min_stay_waits_in_transition_before_confirming_reversal() -> None:
     index = _index([100.0] * 70 + [105.0, 105.0, 100.0, 100.0])
     states = scan_regimes(index, list(index.index.date), _machine(min_stay=3))
-    assert states[index.index[-1].date()].phase is RegimePhase.BULLISH_STRONG
+    assert states[index.index[-1].date()].phase is RegimePhase.TRANSITION
 
     index = _index([100.0] * 70 + [105.0, 105.0, 100.0, 100.0, 100.0])
     states = scan_regimes(index, list(index.index.date), _machine(min_stay=3))
     assert states[index.index[-1].date()].phase is RegimePhase.RANGE
+
+
+def test_scan_regimes_warms_up_before_the_requested_window() -> None:
+    index = _index([100.0] * 70 + [100.0 * (1.02**i) for i in range(1, 31)])
+    window = list(index.index.date)[-3:]
+    states = scan_regimes(index, window, _machine())
+    assert states[window[0]].phase is RegimePhase.BULLISH_STRONG
 
 
 def test_bearish_confirms_below_band() -> None:

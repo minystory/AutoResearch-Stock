@@ -334,14 +334,21 @@ def test_single_inside_day_does_not_revert_confirmed_bullish() -> None:
     assert states[index.index[-1].date()].phase is RegimePhase.TRANSITION
 
 
-def test_min_stay_blocks_fast_reversal() -> None:
+def test_min_stay_waits_in_transition_before_confirming_reversal() -> None:
     index = _index([100.0] * 70 + [105.0, 105.0, 100.0, 100.0])
     states = scan_regimes(index, list(index.index.date), _machine(min_stay=3))
-    assert states[index.index[-1].date()].phase is RegimePhase.BULLISH_STRONG
+    assert states[index.index[-1].date()].phase is RegimePhase.TRANSITION
 
     index = _index([100.0] * 70 + [105.0, 105.0, 100.0, 100.0, 100.0])
     states = scan_regimes(index, list(index.index.date), _machine(min_stay=3))
     assert states[index.index[-1].date()].phase is RegimePhase.RANGE
+
+
+def test_scan_regimes_warms_up_before_the_requested_window() -> None:
+    index = _index([100.0] * 70 + [100.0 * (1.02**i) for i in range(1, 31)])
+    window = list(index.index.date)[-3:]
+    states = scan_regimes(index, window, _machine())
+    assert states[window[0]].phase is RegimePhase.BULLISH_STRONG
 
 
 def test_bearish_confirms_below_band() -> None:
@@ -446,7 +453,8 @@ class RegimeStateMachine:
 
         bars_since = int((window.index > pd.Timestamp(self._since)).sum())
         if bars_since < self.min_stay:
-            return RegimeState(self._phase, self._since, self._strength)
+            # 최소 체류 전에는 이전 확정 국면 대신 TRANSITION으로 위험을 축소한다.
+            return RegimeState(RegimePhase.TRANSITION, self._since, self._strength)
 
         if self._pending_days >= self.confirm:
             self._confirmed_zone = zone
@@ -476,12 +484,21 @@ def scan_regimes(
     dates: Sequence[date],
     machine: RegimeStateMachine | None = None,
 ) -> dict[date, RegimeState]:
-    """Evaluate a fresh machine over ascending dates without look-ahead."""
+    """요청 구간 이전 시장 데이터로 예열해 창 시작 시점 레짐을 맞춘다."""
     runner = machine or RegimeStateMachine()
     runner.reset()
+    wanted = set(dates)
+    if not wanted:
+        return {}
+    last = max(wanted)
     out: dict[date, RegimeState] = {}
-    for day in dates:
-        out[day] = runner.evaluate(index, day)
+    for ts in index.index:
+        day = ts.date()
+        if day > last:
+            break
+        state = runner.evaluate(index, day)
+        if day in wanted:
+            out[day] = state
     return out
 ```
 
@@ -1018,15 +1035,29 @@ elif strategy == "allocator":
     km_strategy = chosen
 ```
 
-8. 수량 계산과 `scaled_entry` 조정이 끝난 직후, 포지션 추가 **이전**에 leg 상한을 검사한다(전일 종가 기준):
+8. 수량 계산과 `scaled_entry` 조정이 끝난 직후, 포지션 추가 **이전**에 후보 주문을 포함한 노출 상한과 leg 상한을 검사한다(전일 종가 기준):
 ```python
+if (
+    positions_value_prev + intraday_buy_value + buy_price * qty
+    > alloc_target.exposure * equity[-1]
+):
+    continue
+
 leg_weight = alloc_target.legs[km_strategy]
 leg_value = strategy_values.get(km_strategy, 0.0)
 if leg_value + buy_price * qty > leg_weight * equity[-1]:
     continue
 ```
 
-9. 일자 말미의 기존 포지션 평가 루프는 그대로 두고, 진입 시 `strategy_values`를 갱신할 필요가 없다. 다음 날 진입 직전에 다시 계산한다. `alloc_target`이 `None`인 워밍업 구간은 진입하지 않는다.
+9. 진입이 체결되면 같은 날 후속 종목이 상한을 보도록 즉시 누적한다:
+```python
+spent = buy_price * qty
+intraday_buy_value += spent
+strategy_values[km_strategy] = strategy_values.get(km_strategy, 0.0) + spent
+```
+`alloc_target`이 `None`인 워밍업 구간은 진입하지 않는다. `scaled_entry=True`는 allocator와
+함께 쓸 수 없으며 `run_backtest`가 `ValueError`로 거부한다(분할 매수가 상한·리스크 게이트를
+우회하기 때문).
 
 - [ ] **Step 4: 통과·회귀 확인**
 

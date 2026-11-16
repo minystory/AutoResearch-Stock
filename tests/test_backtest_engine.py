@@ -220,7 +220,7 @@ def test_total_fees_are_recorded_for_a_round_trip() -> None:
         prices, universe, strategy="s003", use_kmomentum=True, year_tax_table=True
     )
     assert out.summary.total_trades == 1
-    assert out.summary.total_fees_krw > 0
+    assert out.summary.total_fees_krw == 12420
 
 
 def test_zero_cost_model_records_zero_fees() -> None:

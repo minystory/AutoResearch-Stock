@@ -128,10 +128,12 @@ _KM_EXIT = {
 
 
 def _position_value(pos: _OpenPosition, prices: dict[str, pd.DataFrame], day: date) -> int:
-    """전일 종가 기준 포지션 평가액 (해당 일자 봉이 없으면 진입가로 대체)."""
+    """전일 종가 기준 포지션 평가액 (정지 봉이면 직전 종가로 대체)."""
     df = prices.get(pos.code)
-    if df is not None and pd.Timestamp(day) in df.index:
-        return int(df.loc[[pd.Timestamp(day)], "close"].iloc[0]) * pos.quantity
+    if df is not None:
+        window = df.loc[: pd.Timestamp(day)]
+        if not window.empty:
+            return int(window["close"].iloc[-1]) * pos.quantity
     return pos.entry_price * pos.quantity
 
 
@@ -257,6 +259,8 @@ def run_backtest(
             raise ValueError("allocator config is required for strategy='allocator'")
         if not use_kmomentum:
             raise ValueError("strategy='allocator' requires use_kmomentum=True")
+        if scaled_entry:
+            raise ValueError("strategy='allocator' does not support scaled_entry=True")
     elif allocator is not None:
         raise ValueError("allocator config requires strategy='allocator'")
     if use_kmomentum and strategy not in _KM_EXIT and strategy not in (
@@ -711,6 +715,18 @@ def run_backtest(
 
                 if scaled_entry:
                     qty = max(1, int(qty * 0.3))  # 30% initial position
+
+                # 후보 주문까지 포함해 목표 노출을 넘으면 진입하지 않는다.
+                if (
+                    allocator is not None
+                    and alloc_target is not None
+                    and equity[-1] > 0
+                    and positions_value_prev
+                    + intraday_buy_value
+                    + buy_price * qty
+                    > alloc_target.exposure * equity[-1]
+                ):
+                    continue
 
                 # allocator: 전략 leg 상한(전일 종가 평가액 기준) 초과 주문은 건너뛴다.
                 if allocator is not None and alloc_target is not None:

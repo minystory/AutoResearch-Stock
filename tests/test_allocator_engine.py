@@ -12,10 +12,11 @@ from src.backtest.engine import run_backtest
 from src.backtest.summary import BacktestOutput
 from src.portfolio.allocation import AllocationTarget, AllocatorConfig
 from src.portfolio.risk import PortfolioRiskManager, RiskAction, RiskDecision
-from src.regime.state_machine import RegimePhase, RegimeStateMachine
+from src.regime.state_machine import RegimePhase, RegimeStateMachine, scan_regimes
 from src.rule_engine.exit import ExitReason
 
 REDUCE_AFTER_CALLS = 65
+REDUCE_LATE_CALL = 80
 
 
 class _Policy:
@@ -79,6 +80,17 @@ def _run(
         use_kmomentum=True,
         allocator=config,
     )
+
+
+class _PhasePolicy:
+    """국면에 따라 목표가 바뀌는 테스트 정책 (레짐 하향/상향 시나리오용)."""
+
+    def target(self, phase: RegimePhase) -> AllocationTarget:
+        if phase is RegimePhase.RANGE:
+            return AllocationTarget(0.50, {"vcp": 0.50})
+        if phase is RegimePhase.BULLISH_STRONG:
+            return AllocationTarget(0.70, {"growth": 0.40, "vcp": 0.30})
+        return AllocationTarget(0.0, {})
 
 
 def test_zero_exposure_blocks_all_entries(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -152,3 +164,63 @@ def test_leg_cap_counts_same_day_entries(monkeypatch: pytest.MonkeyPatch) -> Non
         codes=("005930", "000660"),
     )
     assert out.summary.total_trades == 1
+
+
+def test_exposure_cap_counts_carried_legs_after_regime_upgrade(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _ReduceLate:
+        """예열·레짐 전환 뒤 늦게 REDUCE를 돌려주는 테스트 리스크 매니저."""
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def evaluate(self, _state: object, _equity: object) -> RiskDecision:
+            self.calls += 1
+            if self.calls >= REDUCE_LATE_CALL:
+                return RiskDecision(RiskAction.REDUCE, 1.0)
+            return RiskDecision(RiskAction.ENTER)
+
+    closes = [100.0] * 70 + [100.0 * (1.02**i) for i in range(1, 21)]
+    market = _market(closes)
+    states = scan_regimes(
+        market,
+        list(market.index.date),
+        RegimeStateMachine(
+            ma_window=5, buffer=0.02, confirm=2, min_stay=1, strong_threshold=0.0
+        ),
+    )
+    assert RegimePhase.BULLISH_STRONG in {state.phase for state in states.values()}
+
+    out = _run(
+        monkeypatch,
+        _PhasePolicy(),
+        _ReduceLate,
+        closes,
+        codes=("005930", "000660", "035420"),
+    )
+    # RANGE에서 vcp 2건(0.50)을 보유한 뒤 BULLISH_STRONG growth 주문은
+    # 0.75 > 0.70이라 거절되어야 한다(레짐 상향 시 노출 상한).
+    traded = {trade.code for trade in out.trades}
+    assert "035420" not in traded
+    assert traded <= {"005930", "000660"}
+
+
+def test_allocator_rejects_scaled_entry() -> None:
+    prices = _prices()
+    universe = {d.date(): ["005930"] for d in prices["005930"].index}
+    config = AllocatorConfig(
+        market=_market([100.0] * 70),
+        policy=_Policy(AllocationTarget(0.70, {"growth": 0.70})),
+        machine=RegimeStateMachine(ma_window=5),
+        risk_factory=PortfolioRiskManager,
+    )
+    with pytest.raises(ValueError):
+        run_backtest(
+            prices,
+            universe,
+            strategy="allocator",
+            use_kmomentum=True,
+            allocator=config,
+            scaled_entry=True,
+        )

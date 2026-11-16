@@ -15,8 +15,6 @@ import pandas as pd
 
 from src.regime.detector import compute_metrics
 
-MIN_REGIME_BARS = 60
-
 
 class RegimePhase(StrEnum):
     """상태 기계가 표현하는 시장 국면."""
@@ -103,7 +101,8 @@ class RegimeStateMachine:
 
         bars_since = int((window.index > pd.Timestamp(self._since)).sum())
         if bars_since < self.min_stay:
-            return RegimeState(self._phase, self._since, self._strength)
+            # 최소 체류 전에는 이전 확정 국면 대신 TRANSITION으로 위험을 축소한다.
+            return RegimeState(RegimePhase.TRANSITION, self._since, self._strength)
 
         if self._pending_days >= self.confirm:
             self._confirmed_zone = zone
@@ -133,10 +132,24 @@ def scan_regimes(
     dates: Sequence[date],
     machine: RegimeStateMachine | None = None,
 ) -> dict[date, RegimeState]:
-    """오름차순 날짜에 대해 (새) 기계를 평가한다. 룩어헤드 없이 동작한다."""
+    """요청 구간 이전 시장 데이터로 예열해 창 시작 시점 레짐을 맞춘다.
+
+    `dates`에 포함된 날짜만 반환하지만, 상태기계는 시장 지수의 첫 봉부터
+    마지막 요청일까지 순서대로 평가한다(룩어헤드 없음). 이렇게 해야 폴드가
+    RANGE에서 콜드 스타트하지 않는다.
+    """
     runner = machine or RegimeStateMachine()
     runner.reset()
+    wanted = set(dates)
+    if not wanted:
+        return {}
+    last = max(wanted)
     out: dict[date, RegimeState] = {}
-    for day in dates:
-        out[day] = runner.evaluate(index, day)
+    for ts in index.index:
+        day = ts.date()
+        if day > last:
+            break
+        state = runner.evaluate(index, day)
+        if day in wanted:
+            out[day] = state
     return out
