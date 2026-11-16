@@ -28,6 +28,7 @@ from src.backtest.walk_forward import build_wf_windows
 from src.portfolio.allocation import AllocatorConfig, FixedAllocationPolicy
 from src.portfolio.risk import PortfolioRiskManager
 from src.regime.state_machine import RegimeStateMachine
+from src.research.allocator_validation import count_active_days
 
 DEFAULT_STRATEGIES = ("growth", "vcp", "avwap_pullback", "volume_momentum", "s003", "ensemble")
 STRATEGIES = (*DEFAULT_STRATEGIES, "allocator")
@@ -250,6 +251,7 @@ def main() -> None:
         "tickers": Path(args.tickers).name if args.tickers else "",
         "market_file": Path(args.market_file).name if args.market_file else "",
         "data_filter": "drop_suspended_bars",
+        "slots_per_leg": allocator_cfg.slots_per_leg if allocator_cfg else 0,
     }
     existing: dict[str, Any] = {"oos": [], "is": [], "wfo": [], "config": config}
     if args.json_out and os.path.exists(args.json_out):
@@ -353,6 +355,17 @@ def main() -> None:
                     year_tax_table=True,
                     allocator=allocator_cfg if strat == "allocator" else None,
                 )
+                fold_days = sorted(fold_uni_oos)
+                active_days = (
+                    count_active_days(
+                        allocator_cfg.market,
+                        allocator_cfg.policy,
+                        fold_days,
+                        allocator_cfg.machine,
+                    )
+                    if allocator_cfg is not None
+                    else 0
+                )
                 fold_rows.append(
                     {
                         "fold": w.fold,
@@ -360,6 +373,8 @@ def main() -> None:
                         "oos_sharpe": oos_out.summary.sharpe_ratio,
                         "oos_mdd_pct": oos_out.summary.max_drawdown_pct,
                         "oos_trades": oos_out.summary.total_trades,
+                        "active_days": active_days,
+                        "oos_days": len(fold_days),
                     }
                 )
             # A ratio of near-zero IS Sharpe explodes; aggregate with a guard.

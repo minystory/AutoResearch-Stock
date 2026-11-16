@@ -16,11 +16,13 @@ from src.research.allocator_validation import (
     config_fingerprint,
     count_active_days,
     evaluate_gate,
+    gate_input_from_fold_rows,
     resolve_execution_mode,
 )
 
 SHA256_HEX_LENGTH = 64
 EXPECTED_ELIGIBLE = 4
+EXPECTED_ELIGIBLE_SMALL = 2
 EXPECTED_ACTIVE = 2
 EXPECTED_POSITIVE_ACTIVE = 2
 MIN_ELIGIBLE_OOS_DAYS = 45
@@ -268,6 +270,29 @@ def test_count_active_days_is_zero_in_bearish_window() -> None:
         ma_window=5, buffer=0.02, confirm=2, min_stay=1, strong_threshold=0.0
     )
     assert count_active_days(market, FixedAllocationPolicy(), window, machine) == 0
+
+
+def test_gate_input_from_fold_rows_reads_runner_fields() -> None:
+    rows = [
+        {
+            "oos_sharpe": 0.6,
+            "oos_trades": 12,
+            "oos_mdd_pct": -5.0,
+            "active_days": 60,
+            "oos_days": 60,
+        },
+        {
+            "oos_sharpe": 0.0,
+            "oos_trades": 0,
+            "oos_mdd_pct": 0.0,
+            "active_days": 0,
+            "oos_days": 60,
+        },
+    ]
+    inp = gate_input_from_fold_rows(rows, long_history_ok=True, new_oos_ok=True)
+    assert inp.active_folds == 1
+    assert inp.eligible_folds == EXPECTED_ELIGIBLE_SMALL
+    assert inp.trades_shortfall_folds == 0
 
 
 def test_fingerprint_is_order_independent() -> None:

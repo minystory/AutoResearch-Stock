@@ -193,6 +193,23 @@ def build_gate_input(  # noqa: PLR0913 — 스펙이 고정한 5개 폴드 시�
     )
 
 
+def gate_input_from_fold_rows(
+    rows: Sequence[Mapping[str, float | int]],
+    long_history_ok: bool,
+    new_oos_ok: bool,
+) -> GateInput:
+    """러너의 fold_detail 행에서 게이트 입력을 만든다."""
+    return build_gate_input(
+        fold_sharpes=[float(row["oos_sharpe"]) for row in rows],
+        fold_trades=[int(row["oos_trades"]) for row in rows],
+        fold_mdd_pcts=[float(row["oos_mdd_pct"]) for row in rows],
+        fold_active_days=[int(row["active_days"]) for row in rows],
+        fold_oos_days=[int(row["oos_days"]) for row in rows],
+        long_history_ok=long_history_ok,
+        new_oos_ok=new_oos_ok,
+    )
+
+
 def count_active_days(
     market: pd.DataFrame,
     policy: AllocationPolicy,
