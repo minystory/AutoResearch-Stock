@@ -227,7 +227,7 @@ def main() -> None:
             raise SystemExit(
                 "market file index must be monotonic increasing without duplicates"
             )
-        if market.index.min().date() > is_start or market.index.max().date() < oos_end:
+        if market.index.min().date() > days[0] or market.index.max().date() < days[-1]:
             raise SystemExit("market file must cover the full backtest period")
         allocator_cfg = AllocatorConfig(
             market=market,
