@@ -80,3 +80,42 @@ def test_run_fixed_lot_enters_all_five_with_live_costs() -> None:
     for trade in result.trades:
         assert trade.net_pnl == pytest.approx(net_pnl(trade.entry_open, trade.exit_close))
     assert result.net_pnl == pytest.approx(sum(t.net_pnl for t in result.trades))
+
+
+def _signal_path() -> list[float]:
+    """80봉 횡보 → 20봉 상승 → 5봉 -1.3% 조정 (진입 신호 발생 경로)."""
+    close = [10000.0] * 80
+    close += [10000.0 * (1.0 + 0.01 * i) for i in range(1, 21)]
+    last = close[-1]
+    close += [last * (1.0 - 0.013 * i) for i in range(1, 6)]
+    return close
+
+
+def test_d20_exit_lands_on_the_twentieth_bar_close() -> None:
+    base = _signal_path()
+    prices = {
+        code: _ohlcv(base + [11000.0] * 30) for code in FIXED_BENCHMARK_CODES
+    }
+    result = run_fixed_lot(prices, date(2024, 1, 1), date(2024, 12, 31))
+
+    trade = result.trades[0]
+    entry_idx = len(base)
+    # 진입일(시가 11,000)부터 20봉 뒤 종가에 D20 청산.
+    assert trade.entry_date == date(2024, 1, 1) + pd.Timedelta(days=entry_idx)
+    assert trade.exit_date == trade.entry_date + pd.Timedelta(days=20)
+    assert trade.entry_open == pytest.approx(11000.0)
+    assert trade.exit_close == pytest.approx(11000.0)
+
+
+def test_stop_loss_exit_uses_the_breaching_close() -> None:
+    base = _signal_path()
+    after = [11220.0, 11220.0, 11000.0, 10400.0] + [10400.0] * 20
+    prices = {code: _ohlcv(base + after) for code in FIXED_BENCHMARK_CODES}
+    result = run_fixed_lot(prices, date(2024, 1, 1), date(2024, 12, 31))
+
+    trade = result.trades[0]
+    assert trade.entry_open == pytest.approx(11220.0)
+    # -7% 기준(10,434.6) 아래로 내려온 10,400 종가에서 청산.
+    assert trade.exit_close == pytest.approx(10400.0)
+    assert trade.exit_date == trade.entry_date + pd.Timedelta(days=3)
+    assert trade.net_pnl == pytest.approx(net_pnl(11220.0, 10400.0))
