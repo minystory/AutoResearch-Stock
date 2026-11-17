@@ -17,6 +17,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--json-path", required=True)
     ap.add_argument("--slots-per-leg", type=int, default=2)
+    ap.add_argument("--avg-hold-days", type=float, default=14.7)
     ap.add_argument("--long-history-ok", action="store_true")
     ap.add_argument("--new-oos-ok", action="store_true")
     args = ap.parse_args()
@@ -30,6 +31,8 @@ def main() -> None:
         folds,
         long_history_ok=args.long_history_ok,
         new_oos_ok=args.new_oos_ok,
+        avg_hold_days=args.avg_hold_days,
+        slots_per_leg=args.slots_per_leg,
     )
     report = evaluate_gate(gate_input)
     manifest = build_manifest(

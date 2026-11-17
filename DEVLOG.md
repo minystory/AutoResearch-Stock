@@ -1,6 +1,26 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-11-17] 작업자: AI Agent — allocator v3 재검증(용량 게이트·슬롯 사이징·연장 OOS), 게이트 FAIL 유지.
+
+**범위**: `docs/superpowers/specs/2026-11-17-allocator-capacity-oos-design.md`,
+`docs/superpowers/plans/2026-11-17-allocator-capacity-oos.md` Task 1~4.
+
+**변경**:
+- 게이트: 폴드별 요구 거래 `max(2, ceil(활성일/7.3))` 사전 등록(`CAPACITY_DAYS=7.3`),
+  `build_gate_input(avg_hold_days, slots_per_leg)` 검증 포함.
+- 캐시 2026-11-16까지 연장(936종목+ETF, 실패 0). 한글 컬럼 오염·행(row) 복구,
+  `extend_cache.py`에 타임아웃·스키마 정규화 추가.
+- 유니버스 프록시 파일 소실 → FDR 시총 기준(2026-11-17) 재구성. v2/v3 비교는 참고용.
+
+**v3(200종목)**:
+- OOS 37거래 -13.16%/샤프 -0.47(보유일 비중 37.6%), IS 42거래 +6.26%/0.31.
+- WFO 19폴드 활성 평균 -0.46(전체 -0.38), 양수 활성 4/14(요구 9), 거래 미달 10.
+- 게이트 FAIL: 활성 샤프·양수 활성 폴드·활성 폴드 거래 미달 + 장기/신규 OOS 미검증.
+
+**판정**: paper only. 신규 OOS 11거래일은 판정력 부족으로 `new_oos_ok` 유지.
+
+---
 ## [2026-11-16] 작업자: AI Agent — allocator 게이트·슬롯 사이징 정정(v2), 게이트 FAIL 유지.
 
 **배경**: 레드팀 `docs/audit/2026-11-16-REDTEAM-ALLOCATOR-VALIDATION.md` RT-01/02/05.
