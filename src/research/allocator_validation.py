@@ -17,7 +17,6 @@ from src.regime.state_machine import RegimeStateMachine, scan_regimes
 MIN_ELIGIBLE_OOS_DAYS = 45
 MIN_ACTIVE_DAYS = 5
 MIN_ACTIVE_FOLDS = 4
-TRADES_PER_ACTIVE_DAY = 6
 CAPACITY_DAYS = 7.3
 MIN_FOLDS = 8
 MIN_OOS_SHARPE = 0.5
@@ -63,11 +62,13 @@ def _is_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def required_trades(active_days: int) -> int:
+def required_trades(active_days: int, capacity_days: float = CAPACITY_DAYS) -> int:
     """사전 등록된 용량일수 기준 폴드별 요구 거래 수."""
     if not _is_int(active_days) or active_days < 0:
         raise ValueError("active_days must be a non-negative integer")
-    return max(2, math.ceil(active_days / CAPACITY_DAYS))
+    if not math.isfinite(capacity_days) or capacity_days <= 0:
+        raise ValueError("capacity_days must be a positive finite number")
+    return max(2, math.ceil(active_days / capacity_days))
 
 
 def evaluate_gate(inp: GateInput) -> GateReport:
@@ -132,7 +133,8 @@ def build_gate_input(  # noqa: PLR0913 — 스펙이 고정한 폴드 시퀀스 
     fold_oos_days: Sequence[int],
     long_history_ok: bool,
     new_oos_ok: bool,
-    avg_hold_days: float = 14.7,
+    # 기본값은 사전 등록값(CAPACITY_DAYS)과 정확히 일치한다. 실측 14.7이 아니다.
+    avg_hold_days: float = 14.6,
     slots_per_leg: int = 2,
 ) -> GateInput:
     """폴드별 결과를 활성·적격 폴드 기준으로 집계한다.
@@ -187,7 +189,9 @@ def build_gate_input(  # noqa: PLR0913 — 스펙이 고정한 폴드 시퀀스 
     eligible_sharpes = [fold_sharpes[i] for i in range(len(fold_sharpes)) if eligible[i]]
     active_indexes = [i for i in range(len(fold_sharpes)) if active[i]]
     shortfall = sum(
-        1 for i in active_indexes if fold_trades[i] < required_trades(fold_active_days[i])
+        1
+        for i in active_indexes
+        if fold_trades[i] < required_trades(fold_active_days[i], capacity_days)
     )
 
     return GateInput(
@@ -211,7 +215,7 @@ def gate_input_from_fold_rows(
     rows: Sequence[Mapping[str, float | int]],
     long_history_ok: bool,
     new_oos_ok: bool,
-    avg_hold_days: float = 14.7,
+    avg_hold_days: float = 14.6,
     slots_per_leg: int = 2,
 ) -> GateInput:
     """러너의 fold_detail 행에서 게이트 입력을 만든다."""
@@ -268,7 +272,7 @@ def build_manifest(gate: GateReport, config: Mapping[str, object]) -> dict[str, 
             "min_eligible_oos_days": MIN_ELIGIBLE_OOS_DAYS,
             "min_active_days": MIN_ACTIVE_DAYS,
             "min_active_folds": MIN_ACTIVE_FOLDS,
-            "trades_per_active_day": TRADES_PER_ACTIVE_DAY,
+            "capacity_days": CAPACITY_DAYS,
             "min_folds": MIN_FOLDS,
             "min_oos_sharpe": MIN_OOS_SHARPE,
             "max_mdd": MAX_MDD,

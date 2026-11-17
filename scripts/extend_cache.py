@@ -43,6 +43,11 @@ def normalize_frame(frame: pd.DataFrame) -> pd.DataFrame:
     return out[cols].apply(pd.to_numeric, errors="coerce")
 
 
+def is_fresh_enough(last_date: str, today: str, max_lag_days: int = 7) -> bool:
+    """ETF 최종 봉이 today 기준 max_lag_days 이내면 True."""
+    return (date.fromisoformat(today) - date.fromisoformat(last_date)).days <= max_lag_days
+
+
 def drop_bad_append(frame: pd.DataFrame) -> pd.DataFrame:
     """잘못 붙은 한글 컬럼 봉(영어 종가 NaN)을 제거한다."""
     frame = frame.drop(columns=[c for c in frame.columns if c in COLUMN_MAP])
@@ -102,6 +107,11 @@ def extend_cache(cache_dir: str, etf_file: str, today: str) -> dict[str, object]
             fresh_etf = normalize_frame(fresh_etf)
             etf = pd.concat([etf, fresh_etf[~fresh_etf.index.isin(etf.index)]])
             etf.to_pickle(etf_file)
+
+    etf_last = etf.index.max().date().isoformat()
+    if not is_fresh_enough(etf_last, today):
+        sys.stdout.write(f"  ETF cache stale: last={etf_last} today={today}\n")
+        failed.append("ETF:stale")
 
     return {
         "extended_symbols": extended,

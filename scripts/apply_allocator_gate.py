@@ -17,7 +17,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--json-path", required=True)
     ap.add_argument("--slots-per-leg", type=int, default=2)
-    ap.add_argument("--avg-hold-days", type=float, default=14.7)
+    ap.add_argument("--avg-hold-days", type=float, default=14.6)
     ap.add_argument("--long-history-ok", action="store_true")
     ap.add_argument("--new-oos-ok", action="store_true")
     args = ap.parse_args()
@@ -42,6 +42,7 @@ def main() -> None:
             "policy": "fixed",
             "step": "D5",
             "slots_per_leg": args.slots_per_leg,
+            "avg_hold_days": args.avg_hold_days,
             "eligible_folds": gate_input.eligible_folds,
             "active_folds": gate_input.active_folds,
             "positive_active_folds": gate_input.positive_active_folds,

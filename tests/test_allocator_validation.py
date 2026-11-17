@@ -30,7 +30,6 @@ EXPECTED_POSITIVE_ACTIVE = 2
 MIN_ELIGIBLE_OOS_DAYS = 45
 WINDOW_DAYS = 10
 MIN_ACTIVE_DAYS = 5
-TRADES_PER_ACTIVE_DAY = 6
 
 
 def _passing() -> GateInput:
@@ -312,6 +311,19 @@ def test_capacity_requirement_uses_preregistered_days() -> None:
     assert required_trades(11) == REQUIRED_TRADES_SHORT_WINDOW
 
 
+OVERRIDE_CAPACITY_DAYS = 6.0
+OVERRIDE_REQUIRED_TRADES = 10
+
+
+def test_capacity_override_changes_requirement() -> None:
+    assert required_trades(60, OVERRIDE_CAPACITY_DAYS) == OVERRIDE_REQUIRED_TRADES
+    assert required_trades(60, 7.3) == REQUIRED_TRADES_FULL_WINDOW
+    with pytest.raises(ValueError):
+        required_trades(60, 0.0)
+    with pytest.raises(ValueError):
+        required_trades(60, float("nan"))
+
+
 def test_capacity_days_non_positive_fails_closed() -> None:
     with pytest.raises(ValueError):
         build_gate_input(
@@ -321,12 +333,27 @@ def test_capacity_days_non_positive_fails_closed() -> None:
         )
 
 
+def test_capacity_args_change_shortfall() -> None:
+    tight = build_gate_input(
+        [0.1], [9], [1.0], [60], [60],
+        long_history_ok=True, new_oos_ok=True,
+        avg_hold_days=12.0, slots_per_leg=2,
+    )
+    assert tight.trades_shortfall_folds == 1
+    loose = build_gate_input(
+        [0.1], [9], [1.0], [60], [60],
+        long_history_ok=True, new_oos_ok=True,
+        avg_hold_days=14.6, slots_per_leg=2,
+    )
+    assert loose.trades_shortfall_folds == 0
+
+
 def test_active_days_exceeding_oos_days_rejected() -> None:
     with pytest.raises(ValueError):
         build_gate_input(
             [0.1], [5], [1.0], [61], [60],
             long_history_ok=True, new_oos_ok=True,
-            avg_hold_days=14.7, slots_per_leg=2,
+            avg_hold_days=14.6, slots_per_leg=2,
         )
 
 
@@ -346,5 +373,6 @@ def test_manifest_is_paper_only_and_reports_split_failures() -> None:
     assert isinstance(thresholds, dict)
     assert thresholds["min_eligible_oos_days"] == MIN_ELIGIBLE_OOS_DAYS
     assert thresholds["min_active_days"] == MIN_ACTIVE_DAYS
-    assert thresholds["trades_per_active_day"] == TRADES_PER_ACTIVE_DAY
+    assert thresholds["capacity_days"] == pytest.approx(7.3)
+    assert "trades_per_active_day" not in thresholds
     assert len(str(manifest["config_fingerprint"])) == SHA256_HEX_LENGTH

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from scripts.extend_cache import drop_bad_append, find_trading_gap, normalize_frame
+from scripts.extend_cache import drop_bad_append, find_trading_gap, is_fresh_enough, normalize_frame
 
 
 def test_cache_gap_aborts_extension() -> None:
@@ -43,3 +43,8 @@ def test_drop_bad_append_removes_korean_bars() -> None:
     out = drop_bad_append(frame)
     assert len(out) == 1
     assert out.index[0].date().isoformat() == "2026-10-30"
+
+
+def test_stale_tail_fails_freshness_guard() -> None:
+    assert is_fresh_enough("2026-11-16", "2026-11-17", max_lag_days=7) is True
+    assert is_fresh_enough("2026-11-01", "2026-11-17", max_lag_days=7) is False
