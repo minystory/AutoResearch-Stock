@@ -233,7 +233,7 @@ def macd(
 
 ANCHOR_HIGH_LOOKBACK = 60
 ANCHOR_EXCLUDE_BARS = 3
-VCP_CONTRACTION_RATIO = 0.65
+VCP_CONTRACTION_RATIO = 0.8
 MIN_VCP_BARS = 8
 
 
@@ -297,10 +297,12 @@ def vcp_tightness(df: pd.DataFrame) -> dict[str, float | int | None]:
 
     Detects swing highs (7-bar local maxima) on all bars except the
     last one, pairs each with the subsequent swing-low minimum, and
-    counts the trailing run where each contraction is at most 0.65x
-    the previous one.
+    counts the trailing run where each contraction is at most
+    VCP_CONTRACTION_RATIO of the previous one.
 
-    Returns {"contractions": int, "last_contraction_pct": float | None}.
+    Returns {"contractions": int, "last_contraction_pct": float | None,
+    "pivot_high": float | None} where pivot_high is the high of the
+    oldest peak in the trailing run (the base left rim).
     """
     _validate_required_columns(df, {"high", "low", "close"})
     if len(df) < MIN_VCP_BARS:
@@ -323,6 +325,7 @@ def vcp_tightness(df: pd.DataFrame) -> dict[str, float | int | None]:
     # segments never affect the trailing run or the last value.
     run = 0
     last: float | None = None
+    run_positions: list[int] = []
     newer: float | None = None
     for k in range(len(peak_positions) - 1, -1, -1):
         value = contraction_at(k)
@@ -332,12 +335,15 @@ def vcp_tightness(df: pd.DataFrame) -> dict[str, float | int | None]:
             last = value * 100
             newer = value
             run = 1
+            run_positions.append(int(peak_positions[k]))
         elif value > 0 and newer is not None and newer / value <= VCP_CONTRACTION_RATIO:
             run += 1
             newer = value
+            run_positions.append(int(peak_positions[k]))
         else:
             break
-    return {"contractions": run, "last_contraction_pct": last}
+    pivot_high = float(highs[run_positions[-1]]) if run_positions else None
+    return {"contractions": run, "last_contraction_pct": last, "pivot_high": pivot_high}
 
 
 # ── Internal helpers ──────────────────────────────────────────────────

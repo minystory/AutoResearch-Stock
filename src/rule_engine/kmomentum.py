@@ -37,7 +37,7 @@ RVOL_BREAKOUT = 1.5
 RVOL_SURGE = 3.0
 RSI_OVERBOUGHT_CAP = 75.0
 CLOSE_NEAR_HIGH_FACTOR = 0.98
-VCP_MIN_CONTRACTIONS = 3
+VCP_MIN_CONTRACTIONS = 2
 PULLBACK_TOUCH_FACTOR = 1.03
 
 
@@ -85,20 +85,26 @@ def signal_growth(df: pd.DataFrame) -> str:
 
 
 def signal_vcp(df: pd.DataFrame) -> str:
-    """VCP Breakout: >=3 shrinking contractions + dry-up + pivot breakout."""
+    """VCP Breakout: >=2 shrinking contractions + dry-up + run-start pivot breakout."""
     if len(df) < MIN_SHORT_HISTORY_BARS:
         return "HOLD"
-    contractions = vcp_tightness(df).get("contractions", 0)
+    tightness = vcp_tightness(df)
+    contractions = tightness.get("contractions", 0)
     if not isinstance(contractions, int) or contractions < VCP_MIN_CONTRACTIONS:
         return "HOLD"
     if not _volume_dry_up(df):
         return "HOLD"
-    pivot = float(df["high"].iloc[-21:-1].max())
-    if not _close(df) > pivot:
-        return "HOLD"
-    if not float(rvol(df, 20).iloc[-1]) >= RVOL_BREAKOUT:
-        return "HOLD"
-    return "BUY"
+    pivot = tightness.get("pivot_high")
+    pivot_ok = (
+        isinstance(pivot, (int, float))
+        and not pd.isna(pivot)
+        and _close(df) > float(pivot)
+    )
+    conditions = [
+        pivot_ok,
+        float(rvol(df, 20).iloc[-1]) >= RVOL_BREAKOUT,
+    ]
+    return "BUY" if all(conditions) else "HOLD"
 
 
 def signal_avwap_pullback(df: pd.DataFrame, anchor_idx: int) -> str:

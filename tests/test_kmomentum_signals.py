@@ -71,14 +71,49 @@ def non_vcp_df() -> pd.DataFrame:
 
 @pytest.fixture
 def vcp_buy_df() -> pd.DataFrame:
-    """Three shrinking pullbacks (-20%/-12.5%/-5.5%) then a volume breakout."""
+    """Three shrinking pullbacks (-20%/-12.5%/-5.5%) then a 60-day-base breakout."""
     seg1 = np.linspace(12000, 9600, 21)[:-1]
     seg2 = np.linspace(9600, 11200, 11)[:-1]
     seg3 = np.linspace(11200, 9800, 21)[:-1]
     seg4 = np.linspace(9800, 10800, 11)[:-1]
     seg5 = np.linspace(10800, 10200, 15)[:-1]
-    seg6 = np.linspace(10200, 11250, 12)
+    seg6 = np.linspace(10200, 12150, 12)
     close = np.concatenate([seg1, seg2, seg3, seg4, seg5, seg6])
+    n = len(close)
+    volume = np.linspace(1_500_000, 800_000, n)
+    volume[-1] = 3_000_000.0
+    return _frame(close, volume)
+
+
+@pytest.fixture
+def vcp_early_spike_df() -> pd.DataFrame:
+    """Early 12500 spike inside the 60-day window, then a 2-contraction base.
+
+    The close breaks the contraction-run start (12000) but not the 60-day
+    high (12500): only a run-start pivot signals BUY here.
+    """
+    seg0 = np.array([11500.0, 11800.0, 12500.0, 12200.0, 11800.0, 11500.0])
+    seg1 = np.linspace(11500, 12000, 8)[:-1]
+    seg2 = np.linspace(12000, 10800, 18)[:-1]
+    seg3 = np.linspace(10800, 11600, 9)[:-1]
+    seg4 = np.linspace(11600, 10788, 13)[:-1]
+    seg5 = np.linspace(10788, 12100, 12)
+    close = np.concatenate([seg0, seg1, seg2, seg3, seg4, seg5])
+    n = len(close)
+    volume = np.linspace(1_500_000, 800_000, n)
+    volume[-1] = 3_000_000.0
+    return _frame(close, volume)
+
+
+@pytest.fixture
+def vcp_two_contraction_df() -> pd.DataFrame:
+    """Two shrinking pullbacks (-10%/-7%) over a 60-day base, then breakout."""
+    lead = np.linspace(11500, 12000, 8)[:-1]
+    seg1 = np.linspace(12000, 10800, 20)[:-1]
+    seg2 = np.linspace(10800, 11600, 10)[:-1]
+    seg3 = np.linspace(11600, 10788, 15)[:-1]
+    seg4 = np.linspace(10788, 12100, 12)
+    close = np.concatenate([lead, seg1, seg2, seg3, seg4])
     n = len(close)
     volume = np.linspace(1_500_000, 800_000, n)
     volume[-1] = 3_000_000.0
@@ -113,6 +148,18 @@ def test_vcp_needs_contraction_sequence(non_vcp_df: pd.DataFrame) -> None:
 
 def test_vcp_detects_shrinking_contractions(vcp_buy_df: pd.DataFrame) -> None:
     assert signal_vcp(vcp_buy_df) == "BUY"
+
+
+def test_vcp_accepts_two_contractions_over_sixty_day_base(
+    vcp_two_contraction_df: pd.DataFrame,
+) -> None:
+    assert signal_vcp(vcp_two_contraction_df) == "BUY"
+
+
+def test_vcp_breaks_run_start_pivot_below_sixty_day_high(
+    vcp_early_spike_df: pd.DataFrame,
+) -> None:
+    assert signal_vcp(vcp_early_spike_df) == "BUY"
 
 
 def test_stop_hit_exits(stop_hit_df: pd.DataFrame) -> None:
