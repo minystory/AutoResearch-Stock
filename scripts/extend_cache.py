@@ -5,6 +5,7 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from itertools import pairwise
 from pathlib import Path
@@ -12,6 +13,7 @@ from pathlib import Path
 import pandas as pd
 
 KST = timezone(timedelta(hours=9))
+FETCH_TIMEOUT_SEC = 120
 
 
 def find_trading_gap(dates: Sequence[str]) -> tuple[str, str] | None:
@@ -27,11 +29,33 @@ def find_trading_gap(dates: Sequence[str]) -> tuple[str, str] | None:
     return None
 
 
+COLUMN_MAP = {"시가": "open", "고가": "high", "저가": "low", "종가": "close", "거래량": "volume"}
+
+
+def normalize_frame(frame: pd.DataFrame) -> pd.DataFrame:
+    """pykrx 한글 컬럼을 영어 OHLCV로 정규화한다."""
+    renamed = frame.rename(columns=COLUMN_MAP)
+    cols = ["open", "high", "low", "close", "volume"]
+    missing = [col for col in cols if col not in renamed.columns]
+    if missing:
+        raise ValueError(f"missing OHLCV columns: {missing}")
+    out = renamed.loc[:, ~renamed.columns.duplicated()].copy()
+    return out[cols].apply(pd.to_numeric, errors="coerce")
+
+
+def drop_bad_append(frame: pd.DataFrame) -> pd.DataFrame:
+    """잘못 붙은 한글 컬럼 봉(영어 종가 NaN)을 제거한다."""
+    frame = frame.drop(columns=[c for c in frame.columns if c in COLUMN_MAP])
+    return frame[frame["open"].notna()]
+
+
 def _fetch_window(ticker: str, start: str, end: str) -> pd.DataFrame | None:
     from pykrx import stock  # noqa: PLC0415 — 임포트 시 로그인 경고를 늦추기 위한 지연 로딩
 
     try:
-        frame = stock.get_market_ohlcv(start, end, ticker)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(stock.get_market_ohlcv, start, end, ticker)
+            frame = future.result(timeout=FETCH_TIMEOUT_SEC)
     except Exception as exc:
         sys.stdout.write(f"  {ticker} fetch failed: {exc}\n")
         return None
@@ -47,7 +71,8 @@ def extend_cache(cache_dir: str, etf_file: str, today: str) -> dict[str, object]
     extended = 0
     for ticker in tickers:
         path = str(Path(cache_dir) / f"{ticker}.pkl")
-        frame = pd.read_pickle(path)
+        frame = drop_bad_append(pd.read_pickle(path))
+        frame = normalize_frame(frame)
         last = frame.index.max().date().isoformat()
         start = (date.fromisoformat(last) + timedelta(days=1)).isoformat()
         if start > today:
@@ -58,11 +83,13 @@ def extend_cache(cache_dir: str, etf_file: str, today: str) -> dict[str, object]
         if fresh is None or fresh.empty:
             failed.append(ticker)
             continue
+        fresh = normalize_frame(fresh)
         frame = pd.concat([frame, fresh[~fresh.index.isin(frame.index)]])
         frame.to_pickle(path)
         extended += 1
 
-    etf = pd.read_pickle(etf_file)
+    etf = drop_bad_append(pd.read_pickle(etf_file))
+    etf = normalize_frame(etf)
     etf_last = etf.index.max().date().isoformat()
     etf_start = (date.fromisoformat(etf_last) + timedelta(days=1)).isoformat()
     if etf_start <= today:
@@ -72,6 +99,7 @@ def extend_cache(cache_dir: str, etf_file: str, today: str) -> dict[str, object]
         if fresh_etf is None or fresh_etf.empty:
             failed.append("ETF:102110")
         else:
+            fresh_etf = normalize_frame(fresh_etf)
             etf = pd.concat([etf, fresh_etf[~fresh_etf.index.isin(etf.index)]])
             etf.to_pickle(etf_file)
 
