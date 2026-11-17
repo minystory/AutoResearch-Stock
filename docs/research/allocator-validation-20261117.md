@@ -92,7 +92,7 @@
  "not_tested": ["long_history_missing", "new_oos_missing"],
  "active_oos_sharpe": -0.4593,
  "all_oos_sharpe": -0.3572,
- "config_fingerprint": "32350c8e8136a6d2d9196dc287c4a22acbc335bca8f167e7d2c8b6e58f673ceb"
+ "config_fingerprint": "61736bd34572494e3f085bd973f09f7f354888372375f71c6053e9afc43a81cf"
 }
 ```
 
