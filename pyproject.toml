@@ -48,6 +48,7 @@ markers = [
 
 [tool.ruff]
 line-length = 100
+extend-exclude = ["src/**/_vendor"]
 target-version = "py313"
 
 [tool.ruff.lint]
@@ -60,6 +61,7 @@ quote-style = "double"
 [tool.mypy]
 python_version = "3.13"
 strict = true
+exclude = ["_vendor"]
 ignore_missing_imports = true
 allow_untyped_defs = false
 disallow_any_unimported = false
@@ -67,3 +69,7 @@ disallow_any_expr = false
 disallow_any_decorated = false
 disallow_any_explicit = false
 warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["src.portfolio._vendor.*", "src.research._vendor.*"]
+ignore_errors = true
