@@ -1,9 +1,20 @@
 """캐시 연장 거래일 공백 감지 테스트."""
 from __future__ import annotations
 
-import pandas as pd
+import sys
+from pathlib import Path
 
-from scripts.extend_cache import drop_bad_append, find_trading_gap, is_fresh_enough, normalize_frame
+import pandas as pd
+import pytest
+
+import scripts.extend_cache as extend_cache_mod
+from scripts.extend_cache import (
+    drop_bad_append,
+    extend_cache,
+    find_trading_gap,
+    is_fresh_enough,
+    normalize_frame,
+)
 
 
 def test_cache_gap_aborts_extension() -> None:
@@ -48,3 +59,59 @@ def test_drop_bad_append_removes_korean_bars() -> None:
 def test_stale_tail_fails_freshness_guard() -> None:
     assert is_fresh_enough("2026-11-16", "2026-11-17", max_lag_days=7) is True
     assert is_fresh_enough("2026-11-01", "2026-11-17", max_lag_days=7) is False
+
+
+def _mini_frame(idx: pd.DatetimeIndex, close: float) -> pd.DataFrame:
+    n = len(idx)
+    return pd.DataFrame(
+        {
+            "open": [close] * n,
+            "high": [close] * n,
+            "low": [close] * n,
+            "close": [close] * n,
+            "volume": [1000] * n,
+        },
+        index=idx,
+    )
+
+
+def test_stale_etf_is_recorded_as_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    idx = pd.date_range("2026-10-01", periods=5, freq="D")
+    (tmp_path / "kospi_ohlcv").mkdir()
+    pd.to_pickle(_mini_frame(idx, 100.0), tmp_path / "kospi_ohlcv" / "005930.pkl")
+    etf_path = tmp_path / "102110.pkl"
+    _mini_frame(idx, 30000.0).to_pickle(etf_path)
+    monkeypatch.setattr(extend_cache_mod, "_fetch_window", lambda *_: None)
+    result = extend_cache(str(tmp_path / "kospi_ohlcv"), str(etf_path), "2026-11-17")
+    assert "ETF:stale" in result["failed"]
+
+
+def test_main_exits_when_failures_exist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    idx = pd.date_range("2026-10-01", periods=5, freq="D")
+    (tmp_path / "kospi_ohlcv").mkdir()
+    pd.to_pickle(_mini_frame(idx, 100.0), tmp_path / "kospi_ohlcv" / "005930.pkl")
+    etf_path = tmp_path / "102110.pkl"
+    _mini_frame(idx, 30000.0).to_pickle(etf_path)
+    out_path = tmp_path / "manifest.json"
+    monkeypatch.setattr(extend_cache_mod, "_fetch_window", lambda *_: None)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "extend_cache.py",
+            "--cache-dir",
+            str(tmp_path / "kospi_ohlcv"),
+            "--etf-file",
+            str(etf_path),
+            "--out",
+            str(out_path),
+            "--today",
+            "2026-11-17",
+        ],
+    )
+    with pytest.raises(SystemExit):
+        extend_cache_mod.main()
