@@ -113,6 +113,31 @@ def exposure_pct(out: BacktestOutput, days: list[date], start: date, end: date) 
     return round(100.0 * len(held) / len(window), 1)
 
 
+def capital_exposure_pct(
+    out: BacktestOutput, days: list[date], start: date, end: date
+) -> float:
+    """일별 총자산 대비 투자 평가액 비중(%) 평균. invested 기록이 없으면 0.0."""
+    window = [d for d in days if start <= d <= end]
+    if not window or not out.invested:
+        return 0.0
+    index_dates = [pd.Timestamp(d).date() for d in out.equity_curve.index]
+    if len(index_dates) != len(out.invested):
+        return 0.0
+    equity_by_date = {
+        day: float(value)
+        for day, value in zip(index_dates, out.equity_curve["equity"], strict=True)
+    }
+    invested_by_date = {
+        day: float(value) for day, value in zip(index_dates, out.invested, strict=True)
+    }
+    ratios = [
+        invested_by_date[day] / equity_by_date[day] * 100.0
+        for day in window
+        if day in equity_by_date and equity_by_date[day] > 0
+    ]
+    return round(sum(ratios) / len(ratios), 2) if ratios else 0.0
+
+
 def run_strategy(
     prices: dict[str, pd.DataFrame],
     universe: dict[date, list[str]],
@@ -149,6 +174,7 @@ def run_strategy(
         "total_trades": s.total_trades,
         "avg_hold_days": s.avg_hold_days,
         "exposure_pct": exposure_pct(out, days, start, end),
+        "capital_exposure_pct": capital_exposure_pct(out, days, start, end),
     }
 
 
@@ -157,13 +183,14 @@ def metric_row(label: str, m: dict[str, float | int]) -> str:
         f"| {label} | {m['net_return_pct']:.1f} | {m['cagr_pct']:.1f} | "
         f"{m['max_drawdown_pct']:.1f} | {m['sharpe_ratio']:.2f} | "
         f"{m['profit_factor']:.2f} | {m['hit_ratio_pct']:.1f} | "
-        f"{m['exposure_pct']:.1f} | {m['total_trades']} |"
+        f"{m['exposure_pct']:.1f} | {m.get('capital_exposure_pct', 0.0):.1f} | "
+        f"{m['total_trades']} |"
     )
 
 
 TABLE_HEADER = [
-    "| strategy | net% | CAGR% | MDD% | Sharpe | PF | win% | exposure% | trades |",
-    "|---|---|---|---|---|---|---|---|---|",
+    "| strategy | net% | CAGR% | MDD% | Sharpe | PF | win% | exposure% | capExpo% | trades |",
+    "|---|---|---|---|---|---|---|---|---|---|",
 ]
 
 

@@ -111,13 +111,9 @@ def detect_regime(features: pd.DataFrame) -> Regime:
         return Regime.RANGE
 
     if trend_dir > 0.55 and momentum > 0.45:
-        if 0.45 <= trend_dir <= 0.55:
-            return Regime.TRANSITION
         return Regime.BULLISH_TREND
 
     if trend_dir < 0.45 and momentum < 0.55:
-        if 0.45 <= trend_dir <= 0.55:
-            return Regime.TRANSITION
         return Regime.BEARISH_TREND
 
     return Regime.TRANSITION

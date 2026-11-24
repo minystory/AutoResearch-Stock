@@ -280,6 +280,7 @@ def run_backtest(
         return empty_output(capital)
 
     equity: list[float] = [float(capital)]
+    invested_track: list[float] = [0.0]
     trades: list[TradeRecord] = []
     positions: list[_OpenPosition] = []
     dates_processed: list[date] = [all_dates[0]]
@@ -811,6 +812,7 @@ def run_backtest(
             positions_value += current_price * pos.quantity
 
         equity.append(float(_cash + positions_value))
+        invested_track.append(float(positions_value))
         dates_processed.append(today)
 
         if debug_equity:
@@ -891,7 +893,7 @@ def run_backtest(
             w.writeheader()
             w.writerows(_equity_debug)
 
-    return BacktestOutput(summary=summary, equity_curve=eq_df, trades=trades)
+    return BacktestOutput(summary=summary, equity_curve=eq_df, trades=trades, invested=tuple(invested_track))
 
 
 # ── Helpers ──────────────────────────────────────────────────────────
