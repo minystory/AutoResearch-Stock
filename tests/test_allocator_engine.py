@@ -66,9 +66,11 @@ def _run(  # noqa: PLR0913 — 테스트 픽스처 인자
     codes: tuple[str, ...] = ("005930",),
     capital: int = 10_000_000,
     slots_per_leg: int = 2,
+    prices: dict[str, pd.DataFrame] | None = None,
 ) -> BacktestOutput:
     monkeypatch.setattr(engine, "kmomentum_dispatch", lambda _df, _s: "BUY")
-    prices = _prices(codes)
+    if prices is None:
+        prices = _prices(codes)
     universe = {d.date(): list(codes) for d in prices[codes[0]].index}
     config = AllocatorConfig(
         market=_market(closes),
@@ -298,3 +300,62 @@ def test_cash_guard_blocks_third_buy_with_day_start_cash(
         slots_per_leg=4,
     )
     assert out.summary.total_trades == TWO_TRADES
+
+
+class _EnterAlways:
+    """항상 진입을 허용하는 테스트 리스크 매니저."""
+
+    def evaluate(self, _state: object, _equity: object) -> RiskDecision:
+        return RiskDecision(RiskAction.ENTER)
+
+
+def _drop_prices(codes: tuple[str, ...]) -> dict[str, pd.DataFrame]:
+    """70일차에 10000원에서 100원으로 폭락하는 테스트 가격."""
+    idx = pd.date_range("2024-01-01", periods=90, freq="D")
+    close = [10000.0] * 70 + [100.0] * 20
+    frame = pd.DataFrame(
+        {
+            "open": close,
+            "high": [c * 1.01 for c in close],
+            "low": [c * 0.99 for c in close],
+            "close": close,
+            "volume": [1_000_000] * len(close),
+        },
+        index=idx,
+    )
+    return dict.fromkeys(codes, frame)
+
+
+def test_slot_count_blocks_third_entry_after_price_drop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _hold_exits(monkeypatch)
+    closes = [100.0] * 90
+    out = _run(
+        monkeypatch,
+        _Policy(AllocationTarget(0.80, {"growth": 0.80})),
+        _EnterAlways,
+        closes,
+        codes=("005930", "000660", "035420"),
+        slots_per_leg=2,
+        prices=_drop_prices(("005930", "000660", "035420")),
+    )
+    assert out.summary.total_trades == TWO_TRADES
+    assert {trade.code for trade in out.trades} == {"005930", "000660"}
+
+
+def test_same_day_third_candidate_is_blocked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _hold_exits(monkeypatch)
+    closes = [100.0] * 90
+    out = _run(
+        monkeypatch,
+        _Policy(AllocationTarget(0.40, {"growth": 0.40})),
+        _EnterAlways,
+        closes,
+        codes=("005930", "000660", "035420"),
+        slots_per_leg=2,
+    )
+    assert out.summary.total_trades == TWO_TRADES
+    assert "035420" not in {trade.code for trade in out.trades}

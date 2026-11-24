@@ -618,6 +618,15 @@ def run_backtest(
                         if chosen is None:
                             continue
                         km_strategy = chosen
+                        # 동일 leg 동시 보유 슬롯 상한: 가치 상한과 무관하게 개수 차단.
+                        if allocator is not None:
+                            leg_open_count = sum(
+                                1
+                                for p in positions
+                                if (p.km_strategy or strategy) == km_strategy
+                            )
+                            if leg_open_count >= allocator.slots_per_leg:
+                                continue
                     elif kmomentum_dispatch(prev_df, strategy) != "BUY":
                         continue
                     if km_strategy == "avwap_pullback":
