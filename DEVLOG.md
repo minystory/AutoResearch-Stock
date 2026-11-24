@@ -1,6 +1,21 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-11-24] 작업자: AI Agent — 컨설팅 레드팀 Rev.2 5건 수정 완료 (어댑테이션 적용).
+
+**범위**: `docs/audit/2026-11-24-REDTEAM-REV2-CONSISTENCY-REVIEW.md` Phase 0~6.
+원문 패치는 식별자·시그니처 불일치로 그대로 적용 불가 → 현행 코드에 맞춰 재작성.
+
+- RT-NEW-01: 최종 청산 후 `equity[-1] = _cash + 잔여 MTM` 동기화 (종료 사유 TIME_STOP 유지)
+- RT-NEW-02: leg당 보유 종목 수 상한 (`slots_per_leg` 초과 진입 차단)
+- RT-NEW-03: ETF 7일 미갱신 abort 유지, 달력 gap 검사는 진단용으로 한정
+- RT-NEW-04: 0원봉 유입 시 `DataGapError`로 중단 (S-003 임계값 무변경, ValueError 대신 채널 통일)
+- RT-NEW-05: 죽은 분기 제거(실제 enum명 기준) + `capital_exposure_pct` 추가
+- 검증: tests 424 passed, trading_engine 230 passed, ruff/mypy 신규 위반 0,
+  `position_tracker.py` 0줄 변경, S-003 임계값 무변경 확인.
+- 판정 유지: gate FAIL → paper only. 실거래 전환 별도 승인 필요.
+
+---
 ## [2026-11-17] 작업자: AI Agent — allocator v3 재검증(용량 게이트·슬롯 사이징·연장 OOS), 게이트 FAIL 유지.
 
 **범위**: `docs/superpowers/specs/2026-11-17-allocator-capacity-oos-design.md`,
