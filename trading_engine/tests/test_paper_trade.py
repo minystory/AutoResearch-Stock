@@ -185,3 +185,30 @@ def test_main_empty_fetch_tags_data_gap(
     monkeypatch.setattr(sys, "argv", ["paper_trade.py"])
     assert paper_trade.main() == 1
     assert "[DATA_GAP]" in capsys.readouterr().out
+
+
+def _halted_entry_data() -> dict:
+    """ENTRY 조건 충족 종목 1곳의 최근 3봉을 0원으로 만든 데이터."""
+    data = full_entry_data()
+    target = SYMBOLS[0]
+    frame = data[target].copy()
+    for col in ("open", "high", "low", "close"):
+        frame.iloc[-3:, frame.columns.get_loc(col)] = 0
+    data[target] = frame
+    return data
+
+
+def test_compute_signals_blocks_zero_price_bars() -> None:
+    """0원 봉이 최근 21봉에 있으면 신호 계산을 중단한다(임계값 무변경)."""
+    with pytest.raises(DataGapError):
+        compute_signals(_halted_entry_data())
+
+
+def test_main_zero_price_bars_tag_data_gap(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """0원 봉 유입 시 main이 [DATA_GAP] 태그와 함께 exit 1로 종료한다."""
+    monkeypatch.setattr(paper_trade, "fetch_data", lambda *_args, **_kwargs: _halted_entry_data())
+    monkeypatch.setattr(sys, "argv", ["paper_trade.py"])
+    assert paper_trade.main() == 1
+    assert "[DATA_GAP]" in capsys.readouterr().out

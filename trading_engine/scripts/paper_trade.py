@@ -89,6 +89,11 @@ def compute_signals(data):
     if set(data) != set(SYMBOLS):
         missing = sorted(set(SYMBOLS) - set(data))
         raise DataGapError(f"partial fetch: missing symbols {','.join(missing)}")
+    for sym in SYMBOLS:
+        # 거래정지 등으로 0원 이하 봉이 유입되면 신호 계산을 중단한다(임계값 무변경).
+        recent = data[sym].tail(21)
+        if (recent["open"] <= 0).any() or (recent["close"] <= 0).any():
+            raise DataGapError(f"zero-price bars halted: code={sym}")
     closes_arr = np.column_stack([np.array(d["close"]) for d in data.values()])
     bench = np.mean(closes_arr, axis=1)
     signals = []
