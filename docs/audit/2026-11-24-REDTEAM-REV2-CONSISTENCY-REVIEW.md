@@ -84,9 +84,11 @@
 
 ### Phase 4: RT-NEW-04 — 0원봉 가드
 - 실패 테스트(`trading_engine/tests/test_paper_trade.py`): `open <= 0` 또는
-  `close <= 0` 포함 시 예외로 신호 차단.
-- 구현: `compute_signals` 초입에 최근 21봉 검사 추가. 임계값·공식 무변경은
-  `git diff` 로 확인한다.
+  `close <= 0` 포함 시 예외로 신호 차단 + main `[DATA_GAP]` exit 1 검증.
+- 구현: `compute_signals` 초입에 최근 21봉 검사 추가. 예외는 계획서 문구의
+  `ValueError`가 아니라 기존 loud-fail 채널인 `DataGapError`를 사용한다 —
+  `main()`이 이를 포착해 정상 종료하므로 크론 트레이스백보다 운용 일관성이 높다.
+  임계값·공식 무변경은 `git diff` 로 확인한다.
 - 통과 후 단일 커밋.
 
 ### Phase 5: RT-NEW-05 — 죽은 분기 제거 + 자본 노출률
