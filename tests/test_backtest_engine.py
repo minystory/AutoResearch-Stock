@@ -223,6 +223,63 @@ def test_total_fees_are_recorded_for_a_round_trip() -> None:
     assert out.summary.total_fees_krw == 12420
 
 
+def _s003_open_at_end_prices() -> dict[str, pd.DataFrame]:
+    dates = pd.date_range(start="2024-01-01", periods=115, freq="D")
+    close = [10000.0] * 80
+    close += [10000.0 * (1.0 + 0.01 * i) for i in range(1, 21)]
+    last = close[-1]
+    close += [last * (1.0 - 0.013 * i) for i in range(1, 6)]
+    tail = close[-1]
+    close += [tail * (1.0 - 0.001 * i) for i in range(1, 11)]
+    frame = pd.DataFrame(
+        {
+            "open": close,
+            "high": [c * 1.01 for c in close],
+            "low": [c * 0.99 for c in close],
+            "close": close,
+            "volume": [1_000_000] * len(close),
+        },
+        index=dates,
+    )
+    return {"005930": frame}
+
+
+def test_final_liquidation_syncs_equity_with_cash() -> None:
+    """Given an open position at the last date, equity[-1] reflects post-sale cash."""
+    prices = _s003_open_at_end_prices()
+    universe = {d.date(): ["005930"] for d in prices["005930"].index}
+    out = run_backtest(
+        prices, universe, strategy="s003", use_kmomentum=True, year_tax_table=True
+    )
+    assert out.summary.total_trades == 1
+    last_date = prices["005930"].index[-1].date()
+    assert out.trades[0].exit_date == last_date
+    expected = 10_000_000 + sum(t.profit_krw for t in out.trades)
+    assert out.equity_curve["equity"].iloc[-1] == expected
+
+
+def test_final_suspended_bar_keeps_position_valued() -> None:
+    """Given a fully halted final bar, no phantom liquidation occurs."""
+    prices = _s003_open_at_end_prices()
+    frame = prices["005930"].copy()
+    for col in ("open", "high", "low", "close"):
+        frame.iloc[-1, frame.columns.get_loc(col)] = 0
+    halted = {"005930": frame}
+    universe = {d.date(): ["005930"] for d in frame.index}
+    halted_out = run_backtest(
+        halted, universe, strategy="s003", use_kmomentum=True, year_tax_table=True
+    )
+    normal_out = run_backtest(
+        prices, universe, strategy="s003", use_kmomentum=True, year_tax_table=True
+    )
+    assert halted_out.summary.total_trades == 0
+    assert normal_out.summary.total_trades == 1
+    halted_equity = halted_out.equity_curve["equity"].iloc[-1]
+    normal_equity = normal_out.equity_curve["equity"].iloc[-1]
+    assert halted_equity < normal_equity
+    assert halted_equity > 0
+
+
 def test_zero_cost_model_records_zero_fees() -> None:
     prices = _s003_round_trip_prices()
     universe = {d.date(): ["005930"] for d in prices["005930"].index}

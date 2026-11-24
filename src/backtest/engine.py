@@ -821,6 +821,7 @@ def run_backtest(
 
     # ── Close remaining positions at last close ──
     last_date = all_dates[-1]
+    liquidated: set[str] = set()
     for pos in positions:
         df = _get_price_df(prices, pos.code, last_date)
         if df is None:
@@ -846,6 +847,15 @@ def run_backtest(
         )
         _cumulative_realized_pnl += profit
         _cash += exit_price * pos.quantity
+        liquidated.add(pos.code)
+
+    # 최종 청산 후 매도 비용과 잔여 미청산 평가액을 equity[-1]에 동기화한다.
+    remaining_value = sum(
+        _position_value(pos, prices, last_date)
+        for pos in positions
+        if pos.code not in liquidated
+    )
+    equity[-1] = float(_cash + remaining_value)
 
     summary = compute_summary(equity, trades, all_dates, capital, total_fees=_fees)
     eq_df = build_equity_curve(all_dates, equity)
