@@ -66,6 +66,7 @@ class BacktestOutput:
     equity_curve: pd.DataFrame
     trades: list[TradeRecord] = field(default_factory=list)
     invested: tuple[float, ...] = ()
+    diagnostics: dict[str, int] = field(default_factory=dict)
 
 
 def compute_summary(

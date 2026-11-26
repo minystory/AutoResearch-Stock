@@ -62,6 +62,7 @@ from src.backtest.summary import (
 )
 
 MIN_DATA_LENGTH = 60
+OVERLAY_RECOVERY_MA_WINDOW = 20
 
 # ── Cost model ───────────────────────────────────────────────────────
 
@@ -295,6 +296,12 @@ def run_backtest(
         ensemble_regimes = regime_history(build_market_index(prices), all_dates)
 
     _fees: int = 0  # 누적 거래비용 원장 (매수 수수료·슬리피지 + 매도 비용)
+    diagnostics: dict[str, int] = {
+        "price_exceeds_slot_skips": 0,
+        "all_legs_full_skips": 0,
+    }
+    overlay_qty: int = 0  # CoreOverlay 보유 ETF 수량 (주식 max_positions와 분리 추적)
+    overlay_last_close: int = 0  # CoreOverlay 평가용 직전 종가 (시장 결측일 대비)
 
     # allocator 사전 계산: 전 구간 레짐 상태와 리스크 매니저.
     allocator_states: dict[date, RegimeState] = {}
@@ -320,13 +327,26 @@ def run_backtest(
         prev_exposure = 1.0
         positions_value_prev = 0
         intraday_buy_value = 0
+        overlay_cash_freed = 0
+        # CoreOverlay 회복 신호: 시장 종가가 20일 이동평균 위에 있으면 준비 완료.
+        recovery_ready = False
+        if allocator is not None and "close" in allocator.market.columns:
+            mhist = allocator.market.loc[
+                allocator.market.index <= pd.Timestamp(prev_date), "close"
+            ]
+            if len(mhist) >= OVERLAY_RECOVERY_MA_WINDOW:
+                recovery_ready = float(mhist.iloc[-1]) > float(
+                    mhist.iloc[-OVERLAY_RECOVERY_MA_WINDOW:].mean()
+                )
         if allocator is not None and allocator_risk is not None:
             regime_state = allocator_states.get(prev_date)
             if regime_state is None:
                 risk_decision = RiskDecision(RiskAction.STOP_NEW_ENTRIES)
             else:
                 alloc_target = allocator.policy.target(regime_state.phase)
-                risk_decision = allocator_risk.evaluate(regime_state, equity)
+                risk_decision = allocator_risk.evaluate(
+                    regime_state, equity, recovery_ready=recovery_ready
+                )
             # 전일 종가 기준 노출·전략별 평가액 (당일 종가 미사용 — 룩어헤드 없음)
             for pos in positions:
                 value = _position_value(pos, prices, prev_date)
@@ -521,6 +541,46 @@ def run_backtest(
                     pos.scaled_level += 1
                     _cash -= buy_price * add_qty
 
+        # ── CoreOverlay: 유휴 목표 익스포저의 ETF 운용 (당일 시가 체결·종가 평가) ──
+        overlay_ratio = allocator.overlay_ratio if allocator is not None else 0.0
+        overlay_open = 0
+        overlay_close = 0
+        if overlay_ratio > 0.0 and allocator is not None and len(allocator.market) > 0:
+            mkt_hist = allocator.market.loc[
+                allocator.market.index <= pd.Timestamp(today)
+            ]
+            if len(mkt_hist) > 0:
+                overlay_close = int(mkt_hist["close"].iloc[-1])
+                if mkt_hist.index[-1] == pd.Timestamp(today):
+                    overlay_open = int(mkt_hist["open"].iloc[-1])
+        if overlay_close > 0:
+            overlay_last_close = overlay_close
+        if allocator is not None and allocator.overlay_tax_exempt:
+            overlay_sell_cost = CostModel(
+                commission_rate=cost.commission_rate,
+                tax_rate_sell=0.0,
+                slippage_rate=cost.slippage_rate,
+            )
+        elif year_tax_table:
+            overlay_sell_cost = _cost_for_year(cost, today.year)
+        else:
+            overlay_sell_cost = cost
+        # BEARISH(목표 0) 또는 DD 스톱 시 ETF를 당일 종가에 전량 청산한다.
+        if (
+            overlay_ratio > 0.0
+            and overlay_qty > 0
+            and alloc_target is not None
+            and overlay_close > 0
+            and (
+                risk_decision.action is RiskAction.REDUCE
+                or alloc_target.exposure <= 0.0
+            )
+        ):
+            overlay_net = overlay_sell_cost.sell_cost(overlay_close)
+            _fees += (overlay_close - overlay_net) * overlay_qty
+            _cash += overlay_net * overlay_qty
+            overlay_qty = 0
+
         # ── Check entries: evaluate at prev day close, buy at today's open ──
         if len(positions) < max_positions:
             current_equity = equity[-1]
@@ -608,10 +668,27 @@ def run_backtest(
                             continue
                         legs = alloc_target.legs
                         ordered = sorted(legs, key=lambda leg: legs[leg], reverse=True)
+                        # 만석 leg를 먼저 걸러내고 여유 leg에서만 신호를 평가한다.
+                        # 한 leg가 가득 찼다고 다른 활성 leg 진입까지 막지 않는다.
+                        if allocator is not None:
+                            leg_open_counts: dict[str, int] = {}
+                            for pos in positions:
+                                key = pos.km_strategy or strategy
+                                leg_open_counts[key] = leg_open_counts.get(key, 0) + 1
+                            available = [
+                                sub
+                                for sub in ordered
+                                if leg_open_counts.get(sub, 0) < allocator.slots_per_leg
+                            ]
+                            if not available:
+                                diagnostics["all_legs_full_skips"] += 1
+                                continue
+                        else:
+                            available = ordered
                         chosen = next(
                             (
                                 sub
-                                for sub in ordered
+                                for sub in available
                                 if kmomentum_dispatch(prev_df, sub) == "BUY"
                             ),
                             None,
@@ -619,15 +696,6 @@ def run_backtest(
                         if chosen is None:
                             continue
                         km_strategy = chosen
-                        # 동일 leg 동시 보유 슬롯 상한: 가치 상한과 무관하게 개수 차단.
-                        if allocator is not None:
-                            leg_open_count = sum(
-                                1
-                                for p in positions
-                                if (p.km_strategy or strategy) == km_strategy
-                            )
-                            if leg_open_count >= allocator.slots_per_leg:
-                                continue
                     elif kmomentum_dispatch(prev_df, strategy) != "BUY":
                         continue
                     if km_strategy == "avwap_pullback":
@@ -736,15 +804,42 @@ def run_backtest(
                 else:
                     qty = int((risk_budget * ap["position_scale"]) // stop_dist)
                 if qty <= 0:
+                    # 슬롯 배정액보다 주가가 높으면 주문 자체가 성립하지 않는다.
+                    # 기회 부족과 단가 제약을 분리 계측한다.
+                    if allocator is not None and alloc_target is not None:
+                        diagnostics["price_exceeds_slot_skips"] += 1
                     continue
 
                 if scaled_entry:
                     qty = max(1, int(qty * 0.3))  # 30% initial position
 
+                # CoreOverlay: 주식 매수분만큼 ETF를 대체 환매한다(F2 수정).
+                # 부족분만 환매하면 주식+ETF 합산이 목표를 초과하므로,
+                # 매수 금액 전액을 ETF에서 먼저 조달해 합산 노출을 목표에 묶는다.
+                # 보유분으로 모자란 나머지는 기존 현금 가드로 처리한다.
+                if (
+                    overlay_ratio > 0.0
+                    and overlay_qty > 0
+                    and overlay_open > 0
+                ):
+                    need = buy_price * qty
+                    overlay_net = overlay_sell_cost.sell_cost(overlay_open)
+                    if overlay_net > 0:
+                        redeem = min(
+                            overlay_qty, (need + overlay_net - 1) // overlay_net
+                        )
+                        if redeem > 0:
+                            _fees += (overlay_open - overlay_net) * redeem
+                            _cash += overlay_net * redeem
+                            overlay_qty -= redeem
+                            overlay_cash_freed += overlay_net * redeem
+
                 # allocator: 일자 시작 현금에서 당일 기집행분을 뺀 가용 현금으로 제한한다.
+                # CoreOverlay 환매분은 가용 현금에 합산한다 (비활성 시 0이라 동일).
                 if (
                     allocator is not None
-                    and buy_price * qty > cash_at_open - intraday_buy_value
+                    and buy_price * qty
+                    > cash_at_open - intraday_buy_value + overlay_cash_freed
                 ):
                     continue
 
@@ -801,6 +896,34 @@ def run_backtest(
                         strategy_values.get(km_strategy, 0.0) + spent
                     )
 
+        # ── CoreOverlay: 목표 대비 잔여 여유가 1주 이상이면 당일 시가에 매수 ──
+        if (
+            overlay_ratio > 0.0
+            and allocator is not None
+            and alloc_target is not None
+            and risk_decision.action is RiskAction.ENTER
+            and alloc_target.exposure > 0.0
+            and overlay_open > 0
+            and equity[-1] > 0
+        ):
+            target_overlay_value = (
+                max(
+                    0.0,
+                    alloc_target.exposure * equity[-1]
+                    - (positions_value_prev + intraday_buy_value),
+                )
+                * overlay_ratio
+            )
+            current_overlay_value = overlay_qty * overlay_last_close
+            spare = target_overlay_value - current_overlay_value
+            overlay_buy_px = cost.buy_cost(overlay_open)
+            if spare >= overlay_open and overlay_buy_px > 0:
+                add = min(int(spare // overlay_buy_px), _cash // overlay_buy_px)
+                if add > 0:
+                    _fees += (overlay_buy_px - overlay_open) * add
+                    _cash -= overlay_buy_px * add
+                    overlay_qty += add
+
         # ── Record daily equity ──
         positions_value = 0
         for pos in positions:
@@ -810,9 +933,10 @@ def run_backtest(
             else:
                 current_price = pos.entry_price
             positions_value += current_price * pos.quantity
+        overlay_value = overlay_qty * overlay_last_close
 
-        equity.append(float(_cash + positions_value))
-        invested_track.append(float(positions_value))
+        equity.append(float(_cash + positions_value + overlay_value))
+        invested_track.append(float(positions_value + overlay_value))
         dates_processed.append(today)
 
         if debug_equity:
@@ -860,13 +984,32 @@ def run_backtest(
         _cash += exit_price * pos.quantity
         liquidated.add(pos.code)
 
+    # CoreOverlay: 종료일에 잔여 ETF를 최종 종가로 강제 청산하고 현금에 동기화한다.
+    if overlay_qty > 0 and overlay_last_close > 0:
+        if allocator is not None and allocator.overlay_tax_exempt:
+            overlay_final_cost = CostModel(
+                commission_rate=cost.commission_rate,
+                tax_rate_sell=0.0,
+                slippage_rate=cost.slippage_rate,
+            )
+        elif year_tax_table:
+            overlay_final_cost = _cost_for_year(cost, last_date.year)
+        else:
+            overlay_final_cost = cost
+        overlay_final_net = overlay_final_cost.sell_cost(overlay_last_close)
+        _fees += (overlay_last_close - overlay_final_net) * overlay_qty
+        _cash += overlay_final_net * overlay_qty
+        overlay_qty = 0
+
     # 최종 청산 후 매도 비용과 잔여 미청산 평가액을 equity[-1]에 동기화한다.
+    # 투자 기록도 같은 기준으로 동기화한다(F1: 강제 청산분은 0, 정지 봉 잔여만 유지).
     remaining_value = sum(
         _position_value(pos, prices, last_date)
         for pos in positions
         if pos.code not in liquidated
     )
     equity[-1] = float(_cash + remaining_value)
+    invested_track[-1] = float(remaining_value)
 
     summary = compute_summary(equity, trades, all_dates, capital, total_fees=_fees)
     eq_df = build_equity_curve(all_dates, equity)
@@ -893,7 +1036,13 @@ def run_backtest(
             w.writeheader()
             w.writerows(_equity_debug)
 
-    return BacktestOutput(summary=summary, equity_curve=eq_df, trades=trades, invested=tuple(invested_track))
+    return BacktestOutput(
+        summary=summary,
+        equity_curve=eq_df,
+        trades=trades,
+        invested=tuple(invested_track),
+        diagnostics=diagnostics,
+    )
 
 
 # ── Helpers ──────────────────────────────────────────────────────────

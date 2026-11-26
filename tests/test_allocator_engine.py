@@ -97,13 +97,95 @@ def _hold_exits(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(engine, "_KM_EXIT", holding)
 
 
+def _coded_prices(
+    codes: tuple[str, ...] = ("005930", "000660"), days: int = 90
+) -> dict[str, pd.DataFrame]:
+    """코드별 독립 프레임. dispatch 식별용 attrs를 코드별로 분리한다."""
+    out: dict[str, pd.DataFrame] = {}
+    for code in codes:
+        frame = _prices((code,), days)[code].copy()
+        frame.attrs["code"] = code
+        out[code] = frame
+    return out
+
+
+def test_multileg_falls_back_to_second_active_leg(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _hold_exits(monkeypatch)
+    # growth는 모든 종목에 BUY지만 1슬롯 제한이 먼저 찬다.
+    # 000660은 vcp도 BUY이므로 vcp 슬롯으로 폴백 진입해야 한다.
+    calls: dict[str, set[str]] = {"growth": {"005930", "000660"}, "vcp": {"000660"}}
+    monkeypatch.setattr(
+        engine,
+        "kmomentum_dispatch",
+        lambda df, strat: "BUY"
+        if str(df.attrs.get("code", "")) in calls.get(strat, set())
+        else "HOLD",
+    )
+    prices = _coded_prices(("005930", "000660"))
+    universe = {d.date(): ["005930", "000660"] for d in prices["005930"].index}
+    config = AllocatorConfig(
+        market=_market([100.0] * 90),
+        policy=_Policy(AllocationTarget(0.80, {"growth": 0.40, "vcp": 0.40})),
+        machine=RegimeStateMachine(
+            ma_window=5, buffer=0.02, confirm=2, min_stay=1, strong_threshold=0.0
+        ),
+        risk_factory=_EnterAlways,
+        slots_per_leg=1,
+    )
+    out = run_backtest(
+        prices, universe, strategy="allocator", use_kmomentum=True, allocator=config
+    )
+    assert {t.code for t in out.trades} == {"005930", "000660"}
+
+
+def test_multileg_stops_when_all_active_legs_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _hold_exits(monkeypatch)
+    out = _run(
+        monkeypatch,
+        _Policy(AllocationTarget(0.80, {"growth": 0.40, "vcp": 0.40})),
+        _EnterAlways,
+        [100.0] * 90,
+        codes=("005930", "000660", "035420"),
+        slots_per_leg=1,
+    )
+    assert out.summary.total_trades == TWO_TRADES
+    assert out.diagnostics.get("all_legs_full_skips", 0) > 0
+
+
+def test_price_exceeds_slot_recorded_in_diagnostics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _hold_exits(monkeypatch)
+    high_prices = _prices(("005930",))
+    for col in ("open", "high", "low", "close"):
+        high_prices["005930"][col] = 5_000_000.0
+    out = _run(
+        monkeypatch,
+        _Policy(AllocationTarget(0.40, {"vcp": 0.40})),
+        _EnterAlways,
+        [100.0] * 90,
+        codes=("005930",),
+        capital=10_000_000,
+        slots_per_leg=2,
+        prices=high_prices,
+    )
+    assert out.summary.total_trades == 0
+    assert out.diagnostics.get("price_exceeds_slot_skips", 0) > 0
+
+
 class _ReduceLate:
     """진입이 가능해진 뒤 늦게 REDUCE를 돌려주는 테스트 리스크 매니저."""
 
     def __init__(self) -> None:
         self.calls = 0
 
-    def evaluate(self, _state: object, _equity: object) -> RiskDecision:
+    def evaluate(
+        self, _state: object, _equity: object, *, recovery_ready: bool = False  # noqa: ARG002
+    ) -> RiskDecision:
         self.calls += 1
         if self.calls >= REDUCE_LATE_CALL:
             return RiskDecision(RiskAction.REDUCE, 1.0)
@@ -154,7 +236,9 @@ def test_reduce_liquidates_at_close_and_blocks_same_day_entries(
         def __init__(self) -> None:
             self.calls = 0
 
-        def evaluate(self, _state: object, _equity: object) -> RiskDecision:
+        def evaluate(
+            self, _state: object, _equity: object, *, recovery_ready: bool = False  # noqa: ARG002
+        ) -> RiskDecision:
             self.calls += 1
             # 60봉이 쌓여야 진입이 가능하므로 그 이후부터 강제 청산을 건다.
             if self.calls >= REDUCE_AFTER_CALLS:
@@ -179,7 +263,9 @@ def test_leg_cap_counts_same_day_entries(monkeypatch: pytest.MonkeyPatch) -> Non
         def __init__(self) -> None:
             self.calls = 0
 
-        def evaluate(self, _state: object, _equity: object) -> RiskDecision:
+        def evaluate(
+            self, _state: object, _equity: object, *, recovery_ready: bool = False  # noqa: ARG002
+        ) -> RiskDecision:
             self.calls += 1
             if self.calls >= REDUCE_AFTER_CALLS:
                 return RiskDecision(RiskAction.REDUCE, 1.0)
@@ -305,7 +391,9 @@ def test_cash_guard_blocks_third_buy_with_day_start_cash(
 class _EnterAlways:
     """항상 진입을 허용하는 테스트 리스크 매니저."""
 
-    def evaluate(self, _state: object, _equity: object) -> RiskDecision:
+    def evaluate(
+        self, _state: object, _equity: object, *, recovery_ready: bool = False  # noqa: ARG002
+    ) -> RiskDecision:
         return RiskDecision(RiskAction.ENTER)
 
 
@@ -342,6 +430,23 @@ def test_slot_count_blocks_third_entry_after_price_drop(
     )
     assert out.summary.total_trades == TWO_TRADES
     assert {trade.code for trade in out.trades} == {"005930", "000660"}
+
+
+def test_final_liquidation_zeroes_invested_track(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _hold_exits(monkeypatch)
+    closes = [100.0] * 90
+    out = _run(
+        monkeypatch,
+        _Policy(AllocationTarget(0.70, {"growth": 0.70})),
+        _EnterAlways,
+        closes,
+        codes=("005930",),
+    )
+    # F1 회귀: 최종일까지 보유해도 강제 청산 후 투자 기록은 0이다.
+    assert out.summary.total_trades >= 1
+    assert out.invested[-1] == 0.0
 
 
 def test_same_day_third_candidate_is_blocked(
