@@ -14,6 +14,7 @@ from src.research.allocator_validation import (
     GateInput,
     build_gate_input,
     build_manifest,
+    compute_residual_attribution,
     config_fingerprint,
     count_active_days,
     evaluate_gate,
@@ -376,3 +377,45 @@ def test_manifest_is_paper_only_and_reports_split_failures() -> None:
     assert thresholds["capacity_days"] == pytest.approx(7.3)
     assert "trades_per_active_day" not in thresholds
     assert len(str(manifest["config_fingerprint"])) == SHA256_HEX_LENGTH
+
+
+def test_residual_attribution_from_equity_and_market() -> None:
+    idx = pd.date_range("2024-01-01", periods=80, freq="B")
+    # 시장 +0.1%/일 내외, 전략은 시장 0.5배 + 알파 +0.05%/일 + 교대 노이즈.
+    market_rets = [0.001 + (0.00005 if i % 2 == 0 else -0.00005) for i in range(80)]
+    strategy_rets = [
+        0.5 * market_rets[i] + 0.0005 + (0.0001 if i % 2 == 0 else -0.0001)
+        for i in range(80)
+    ]
+    market_close = pd.Series(market_rets).add(1.0).cumprod().mul(100.0)
+    strategy_equity = pd.Series(strategy_rets).add(1.0).cumprod().mul(10_000_000.0)
+    market_df = pd.DataFrame({"close": market_close.values}, index=idx)
+    equity_df = pd.DataFrame({"equity": strategy_equity.values}, index=idx)
+    result = compute_residual_attribution(
+        equity_df, market_df, start=idx[0].date(), end=idx[-1].date()
+    )
+    assert "alpha_annualized" in result
+    assert "alpha_t_stat" in result
+    assert "residual_edge_ratio" in result
+    assert "verdict" in result
+
+
+FOLDS_FOR_CAPACITY_CHECK = 8
+FULL_WINDOW_DAYS = 60
+TRADES_BELOW_CAPACITY = 12
+MDD_PCT_FOR_CAPACITY_CHECK = -5.0
+OOS_SHARPE_FOR_CAPACITY_CHECK = 0.8
+
+
+def test_gate_input_respects_slots_per_leg_capacity() -> None:
+    # slots_per_leg=3, avg_hold_days=14.6 → capacity_days = 4.866... → 60일 요구 13.
+    gate = build_gate_input(
+        [OOS_SHARPE_FOR_CAPACITY_CHECK] * FOLDS_FOR_CAPACITY_CHECK,
+        [TRADES_BELOW_CAPACITY] * FOLDS_FOR_CAPACITY_CHECK,
+        [MDD_PCT_FOR_CAPACITY_CHECK] * FOLDS_FOR_CAPACITY_CHECK,
+        [FULL_WINDOW_DAYS] * FOLDS_FOR_CAPACITY_CHECK,
+        [FULL_WINDOW_DAYS] * FOLDS_FOR_CAPACITY_CHECK,
+        long_history_ok=True, new_oos_ok=True,
+        avg_hold_days=14.6, slots_per_leg=3,
+    )
+    assert gate.trades_shortfall_folds == FOLDS_FOR_CAPACITY_CHECK

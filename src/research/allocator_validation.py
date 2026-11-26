@@ -13,6 +13,7 @@ import pandas as pd
 
 from src.portfolio.allocation import AllocationPolicy
 from src.regime.state_machine import RegimeStateMachine, scan_regimes
+from src.research.attribution import AttributionError, decompose_returns
 
 MIN_ELIGIBLE_OOS_DAYS = 45
 MIN_ACTIVE_DAYS = 5
@@ -257,7 +258,45 @@ def config_fingerprint(payload: Mapping[str, object]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def build_manifest(gate: GateReport, config: Mapping[str, object]) -> dict[str, object]:
+def compute_residual_attribution(
+    equity_curve: pd.DataFrame,
+    market: pd.DataFrame,
+    *,
+    start: date,
+    end: date,
+) -> dict[str, float | str | None]:
+    """순자산 곡선과 시장 지수에서 잔여 알파를 분해한다.
+
+    일자 교집합을 일별 수익률로 변환해 시장 베이스라인 대비 회귀 분해한다.
+    관측치 부족·상수열 등으로 적합이 불가하면
+    ``{"verdict": "INSUFFICIENT_DATA", ...}``를 돌려준다.
+    """
+    equity_close = equity_curve["equity"].astype(float)
+    market_close = market["close"].astype(float)
+    common = equity_close.index.intersection(market_close.index).sort_values()
+    window = common[(common >= pd.Timestamp(start)) & (common <= pd.Timestamp(end))]
+    strategy_rets = equity_close.loc[window].pct_change().dropna().tolist()
+    market_rets = market_close.loc[window].pct_change().dropna().tolist()
+    try:
+        result = decompose_returns(strategy_rets, {"market": market_rets})
+    except AttributionError as exc:
+        return {"verdict": "INSUFFICIENT_DATA", "error": str(exc)}
+    return {
+        "alpha_annualized": result.alpha_annualized,
+        "alpha_t_stat": result.alpha_t_stat,
+        "residual_edge_ratio": result.residual_edge_ratio,
+        "r_squared": result.r_squared,
+        "beta_market": result.beta.get("market"),
+        "observation_count": float(result.observation_count),
+        "verdict": result.verdict,
+    }
+
+
+def build_manifest(
+    gate: GateReport,
+    config: Mapping[str, object],
+    attribution: Mapping[str, object] | None = None,
+) -> dict[str, object]:
     """게이트 결과와 설정 지문을 담은 재현용 매니페스트."""
     return {
         "step": "D5",
@@ -280,4 +319,5 @@ def build_manifest(gate: GateReport, config: Mapping[str, object]) -> dict[str, 
         },
         "config_fingerprint": config_fingerprint(config),
         "config": dict(config),
+        "attribution": dict(attribution) if attribution is not None else None,
     }
