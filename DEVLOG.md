@@ -1,6 +1,37 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-11-26] 작업자: AI Agent — allocator v4 구현(Task 1~8) 완료, 실데이터 동결·판정은 차단.
+
+**범위**: `docs/superpowers/specs/2026-11-26-allocator-utilization-universe-design.md`,
+`docs/superpowers/plans/2026-11-26-allocator-utilization-universe.md` Task 1~9.
+
+**완료(Task 1~8, 단위 커밋 보류)**:
+- Task 1: v4r 기준선 확정(OOS -10.82%/샤프 -0.37, WFO 19폴드, gate FAIL).
+  오염본(ETF 혼입 +50.96%)은 `-contam.json`으로 분리 폐기.
+- Task 2: 엔진 다중 leg 폴백 + `diagnostics` 계측(`all_legs_full_skips`, `price_exceeds_slot_skips`).
+- Task 3: `PolicyV4PureEquity`(WEAK 분산·STRONG 가중) + DD 쿨다운 2차 해제 옵션.
+- Task 4: CoreOverlay 유휴 ETF 루프(시가 체결·종가 평가, BEARISH/REDUCE 전량 청산, 비용 원장 반영).
+- Task 5: 잔여 알파 분해(`compute_residual_attribution`) + `build_manifest` attribution 부착.
+- Task 6: 러너 v4 정책·슬롯·오버레이·복귀 옵션 + `--official`(빈 WFO 거부, 게이트 자동 부착).
+- Task 7: PIT 스냅샷 빌더 + `make_universe_pit` + `--pit-universe` + 과거일 스냅샷 적재.
+- Task 8: 장기 캐시 역방향 확장(`--start-date`, `--tickers`, `skipped_backward` 분리).
+
+**합성 스모크(v4_overlay, ratio 1.0, slots 3)**: OOS 자본 노출 45.68%(기존 8~13% 대비),
+WFO 5폴드 meanOOS +0.23, 게이트·잔여 알파 자동 부착 확인. 실데이터 아님.
+
+**차단(Task 9 Step 1~3)**: pykrx `get_market_cap`·`get_market_ticker_list`가
+인코딩 파손(KeyError)으로 동작 불가 → 실 PIT·2015~2020 수집 불가.
+FDR KRX 상장목록도 응답 파싱 실패. OOS 격리 원칙상 Phase 2 비교·단 1회 OOS 실행 미수행.
+
+**검증**: tests/ 468 passed·1 skipped, trading_engine 230 passed,
+ruff 신규 규칙 위반 0(복잡도 지표 1건 증가만, 사전 위반 범주),
+mypy 베이스라인과 동일(14건, 기존 파일), S-003 2파일 diff 0줄.
+
+**판정 유지**: gate FAIL → paper only. OOS 격리 유지(2024-01-01 이후 실데이터 미참조 설계·선별).
+실데이터 확보 후 Phase 2(IS+장기 동결) → Phase 3(단 1회 OOS) 순서로 진행한다.
+
+---
 ## [2026-11-24] 작업자: AI Agent — 컨설팅 레드팀 Rev.2 5건 수정 완료 (어댑테이션 적용).
 
 **범위**: `docs/audit/2026-11-24-REDTEAM-REV2-CONSISTENCY-REVIEW.md` Phase 0~6.
