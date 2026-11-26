@@ -1,7 +1,11 @@
 import pandas as pd
 import pytest
 
-from src.portfolio.allocation import AllocatorConfig, FixedAllocationPolicy
+from src.portfolio.allocation import (
+    AllocatorConfig,
+    FixedAllocationPolicy,
+    PolicyV4PureEquity,
+)
 from src.portfolio.risk import PortfolioRiskManager
 from src.regime.state_machine import RegimePhase, RegimeStateMachine
 
@@ -43,4 +47,29 @@ def test_slots_per_leg_must_be_positive() -> None:
             machine=RegimeStateMachine(),
             risk_factory=PortfolioRiskManager,
             slots_per_leg=0,
+        )
+
+
+def test_policy_v4_pure_equity_diversifies_bullish_weak_without_avwap() -> None:
+    policy = PolicyV4PureEquity()
+    strong = policy.target(RegimePhase.BULLISH_STRONG)
+    weak = policy.target(RegimePhase.BULLISH_WEAK)
+    assert strong.exposure == pytest.approx(0.80)
+    assert strong.legs == {"growth": 0.45, "vcp": 0.35}
+    assert weak.exposure == pytest.approx(0.50)
+    assert weak.legs == {"growth": 0.25, "vcp": 0.25}
+    for phase in RegimePhase:
+        target = policy.target(phase)
+        assert "avwap_pullback" not in target.legs
+        assert sum(target.legs.values()) == pytest.approx(target.exposure)
+
+
+def test_allocator_config_validates_overlay_ratio() -> None:
+    with pytest.raises(ValueError):
+        AllocatorConfig(
+            market=_market(),
+            policy=FixedAllocationPolicy(),
+            machine=RegimeStateMachine(),
+            risk_factory=PortfolioRiskManager,
+            overlay_ratio=1.5,
         )

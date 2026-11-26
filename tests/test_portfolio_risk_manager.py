@@ -56,3 +56,26 @@ def test_drawdown_latch_holds_when_already_bullish() -> None:
         _state(RegimePhase.BULLISH_STRONG), [870_000.0, 880_000.0]
     )
     assert decision.action is RiskAction.REDUCE
+
+
+def test_dd_recovery_cooldown_unlatches_inside_bullish_when_ready() -> None:
+    manager = PortfolioRiskManager(dd_recovery_cooldown_days=3)
+    strong = _state(RegimePhase.BULLISH_STRONG)
+    assert manager.evaluate(strong, [1_000_000.0]).action is RiskAction.ENTER
+    assert (
+        manager.evaluate(strong, [1_000_000.0, 870_000.0]).action is RiskAction.REDUCE
+    )
+    # 1, 2일차: 쿨다운 미달 → REDUCE 유지
+    assert (
+        manager.evaluate(strong, [870_000.0, 875_000.0], recovery_ready=True).action
+        is RiskAction.REDUCE
+    )
+    assert (
+        manager.evaluate(strong, [875_000.0, 880_000.0], recovery_ready=True).action
+        is RiskAction.REDUCE
+    )
+    # 3일차 + recovery_ready=True → 래치 해제
+    assert (
+        manager.evaluate(strong, [880_000.0, 885_000.0], recovery_ready=True).action
+        is RiskAction.ENTER
+    )

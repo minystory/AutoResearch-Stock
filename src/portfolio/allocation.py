@@ -46,6 +46,22 @@ class FixedAllocationPolicy:
         return self._TABLE[phase]
 
 
+class PolicyV4PureEquity:
+    """v4 순수 주식 다변화 정책. WEAK 분산·BULLISH 가중·RANGE 슬롯 확장은 러너에서."""
+
+    _TABLE: ClassVar[dict[RegimePhase, AllocationTarget]] = {
+        RegimePhase.BULLISH_STRONG: AllocationTarget(0.80, {"growth": 0.45, "vcp": 0.35}),
+        RegimePhase.BULLISH_WEAK: AllocationTarget(0.50, {"growth": 0.25, "vcp": 0.25}),
+        RegimePhase.TRANSITION: AllocationTarget(0.30, {"volume_momentum": 0.30}),
+        RegimePhase.RANGE: AllocationTarget(0.40, {"vcp": 0.40}),
+        RegimePhase.BEARISH: AllocationTarget(0.00, {}),
+    }
+
+    def target(self, phase: RegimePhase) -> AllocationTarget:
+        """phase에 대한 v4 주식 배분 목표를 반환한다."""
+        return self._TABLE[phase]
+
+
 @dataclass(frozen=True, slots=True)
 class AllocatorConfig:
     """한 실행(run)의 시장 데이터·정책·상태 기계·리스크 팩토리 묶음."""
@@ -55,7 +71,11 @@ class AllocatorConfig:
     machine: RegimeStateMachine
     risk_factory: Callable[[], PortfolioRiskManager]
     slots_per_leg: int = 2
+    overlay_ratio: float = 0.0
+    overlay_tax_exempt: bool = True
 
     def __post_init__(self) -> None:
         if self.slots_per_leg < 1:
             raise ValueError("slots_per_leg must be >= 1")
+        if not 0.0 <= self.overlay_ratio <= 1.0:
+            raise ValueError("overlay_ratio must be between 0.0 and 1.0")

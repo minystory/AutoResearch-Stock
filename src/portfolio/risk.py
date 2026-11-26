@@ -40,19 +40,32 @@ class PortfolioRiskManager:
     드로다운 래치는 래치 이후 처음으로 비-불 국면에서
     불 국면(BULLISH_STRONG/BULLISH_WEAK)으로 전이할 때만 해제된다.
     이미 래치된 상태에서 불 국면이 유지되면 ``REDUCE``가 유지된다.
+    ``dd_recovery_cooldown_days``를 지정하면 동일 불 국면 안에서도
+    쿨다운 경과 + ``recovery_ready`` 충족 시 2차 해제가 가능하다.
     """
 
     def __init__(
         self,
         max_daily_loss_pct: float = 0.03,
         portfolio_dd_stop: float = 0.12,
+        dd_recovery_cooldown_days: int | None = None,
     ) -> None:
+        if dd_recovery_cooldown_days is not None and (
+            isinstance(dd_recovery_cooldown_days, bool)
+            or not isinstance(dd_recovery_cooldown_days, int)
+            or dd_recovery_cooldown_days < 1
+        ):
+            raise ValueError("dd_recovery_cooldown_days must be None or an integer >= 1")
         self.max_daily_loss_pct = max_daily_loss_pct
         self.portfolio_dd_stop = portfolio_dd_stop
+        self.dd_recovery_cooldown_days = dd_recovery_cooldown_days
         self._dd_latched = False
+        self._latch_bars = 0
         self._last_phase: RegimePhase | None = None
 
-    def evaluate(self, state: RegimeState, equity: Sequence[float]) -> RiskDecision:
+    def evaluate(
+        self, state: RegimeState, equity: Sequence[float], *, recovery_ready: bool = False
+    ) -> RiskDecision:
         """주어진 국면과 순자산 시계열에 대한 리스크 결정을 반환한다.
 
         양수 값만 유효 표본으로 사용하며, 전부 비어 있으면 ``ENTER``다.
@@ -67,6 +80,11 @@ class PortfolioRiskManager:
         if not values:
             return RiskDecision(RiskAction.ENTER)
 
+        if self._dd_latched:
+            self._latch_bars += 1
+        else:
+            self._latch_bars = 0
+
         peak = max(values)
         drawdown = values[-1] / peak - 1.0
         was_latched = self._dd_latched
@@ -77,6 +95,16 @@ class PortfolioRiskManager:
         self._last_phase = state.phase
         if was_latched and was_non_bullish and state.phase in BULLISH:
             self._dd_latched = False
+            self._latch_bars = 0
+        if (
+            self._dd_latched
+            and self.dd_recovery_cooldown_days is not None
+            and state.phase in BULLISH
+            and recovery_ready
+            and self._latch_bars >= self.dd_recovery_cooldown_days
+        ):
+            self._dd_latched = False
+            self._latch_bars = 0
 
         if self._dd_latched:
             return RiskDecision(RiskAction.REDUCE, 1.0)
