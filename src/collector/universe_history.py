@@ -41,7 +41,15 @@ class UniverseHistoryCollector:
         Skips (code, snapshot_date) combinations already present in the DB.
         Returns the number of new records inserted.
         """
-        today = datetime.now(UTC).date()
+        return await self.build_snapshot_for_date(datetime.now(UTC).date())
+
+    async def build_snapshot_for_date(self, target: date) -> int:
+        """특정 과거 기준일(target)의 스냅샷을 적재한다.
+
+        ``build_snapshot()``과 동일한 수집 규칙을 쓰되 기준일만 바꾼다.
+        일별 시가총액 스냅샷 누적 적재의 진입점이다.
+        """
+        today = target
         existing_keys = await self._existing_keys_for_today(today)
         pykrx = self._ensure_pykrx()
         tickers_seen: set[str] = set()
