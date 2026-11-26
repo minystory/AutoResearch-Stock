@@ -1,6 +1,19 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-11-26] 작업자: AI Agent — 레드팀 리뷰 조치(F1·F2) 완료, 단위 커밋.
+
+**범위**: 레드팀 리뷰 Findings F1·F2·F3(일부) 조치. 브랜치 `sdd/allocator-v4-redteam-fixes`, main 무변경.
+
+- F2: CoreOverlay 환매를 부족분에서 전액 대체(1:1)로 변경. 합성 스트레스(목표 70%)
+  최대 100.73%·평균 90.65% → 최대 73.2%·평균 70.61%(잔여분은 MTM 드리프트).
+- F1: 최종 청산 후 `invested_track[-1]`을 잔여 평가액으로 동기화(기존 v3 동작 포함 수정).
+- F3(일부): BEARISH 전이 청산·세율 비교·PIT 빌더 단위 테스트 추가.
+- 검증: tests/ 473 통과·1 스킵, trading_engine 230 통과, ruff 신규 규칙 0건,
+  mypy 베이스라인 동일, S-003 2파일 diff 0줄.
+- 판정 유지: gate FAIL → paper only. 푸시 미수행.
+
+---
 ## [2026-11-26] 작업자: AI Agent — allocator v4 구현(Task 1~8) 완료, 실데이터 동결·판정은 차단.
 
 **범위**: `docs/superpowers/specs/2026-11-26-allocator-utilization-universe-design.md`,
