@@ -1,0 +1,184 @@
+"""4중 엣지 스트레스 게이트 테스트."""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from src.backtest.engine import CostModel
+from src.backtest.summary import (
+    BacktestOutput,
+    TradeRecord,
+    build_equity_curve,
+    compute_summary,
+)
+from src.research.attribution import decompose_returns
+from src.research.edge_stress import (
+    ALPHA_T_STAT_MIN,
+    EdgeStressReport,
+    evaluate_edge_stress,
+    run_placebo_baseline,
+)
+from src.rule_engine.exit import ExitReason
+
+N_DAYS = 120
+ENTRY_PROB = 0.2
+HOLD_DAYS = 3
+SEED_A = 7
+
+
+def _prices(n: int = N_DAYS, start: str = "2024-01-01") -> dict[str, pd.DataFrame]:
+    idx = pd.bdate_range(start, periods=n)
+    close = [100.0 + 0.1 * i for i in range(n)]
+    return {
+        "A": pd.DataFrame(
+            {
+                "open": close,
+                "high": [c * 1.005 for c in close],
+                "low": [c * 0.995 for c in close],
+                "close": close,
+                "volume": [1_000_000] * n,
+            },
+            index=idx,
+        )
+    }
+
+
+def _universe(prices: dict[str, pd.DataFrame]) -> dict:
+    days = sorted({ts.date() for df in prices.values() for ts in df.index})
+    return {day: sorted(prices) for day in days}
+
+
+def test_placebo_baseline_is_deterministic_and_matches_hold_window() -> None:
+    prices = _prices()
+    universe = _universe(prices)
+    first = run_placebo_baseline(
+        prices, universe, entry_prob=ENTRY_PROB, hold_days=HOLD_DAYS
+    )
+    second = run_placebo_baseline(
+        prices, universe, entry_prob=ENTRY_PROB, hold_days=HOLD_DAYS
+    )
+    assert first == second
+    assert set(first) == {"median_sharpe", "median_net_return_pct"}
+
+    falling_idx = pd.bdate_range("2024-01-01", periods=N_DAYS)
+    falling = [100.0 * (0.99**i) for i in range(N_DAYS)]
+    down_prices = {
+        "A": pd.DataFrame(
+            {
+                "open": falling,
+                "high": falling,
+                "low": falling,
+                "close": falling,
+                "volume": [1_000_000] * N_DAYS,
+            },
+            index=falling_idx,
+        )
+    }
+    down = run_placebo_baseline(
+        down_prices,
+        _universe(down_prices),
+        entry_prob=1.0,
+        hold_days=HOLD_DAYS,
+    )
+    assert down["median_net_return_pct"] < 0.0
+
+
+def _made_output(
+    equity: list[float], idx: pd.DatetimeIndex, profit: float, n_trades: int
+) -> BacktestOutput:
+    trades = [
+        TradeRecord(
+            code="A",
+            entry_date=idx[0].date(),
+            exit_date=idx[-1].date(),
+            entry_price=100,
+            exit_price=100 + int(profit / max(n_trades, 1)),
+            exit_reason=ExitReason.TIME_STOP,
+            return_pct=1.0 if profit > 0 else -1.0,
+            profit_krw=int(profit / max(n_trades, 1)),
+        )
+        for _ in range(n_trades)
+    ]
+    summary = compute_summary(equity, trades, [d.date() for d in idx], 10_000_000, total_fees=0)
+    return BacktestOutput(
+        summary=summary,
+        equity_curve=build_equity_curve([d.date() for d in idx], equity),
+        trades=trades,
+        invested=tuple([0.0] * len(idx)),
+    )
+
+
+def _correlated_pair(n: int = N_DAYS) -> tuple[pd.DataFrame, pd.DataFrame]:
+    rng = np.random.default_rng(SEED_A)
+    idx = pd.bdate_range("2024-01-01", periods=n)
+    market_rets = rng.normal(0.0005, 0.01, n)
+    market_close = 100.0 * np.cumprod(1.0 + market_rets)
+    strat_rets = 0.5 * market_rets + 0.001 + rng.normal(0.0, 0.0015, n)
+    strat_equity = 10_000_000.0 * np.cumprod(1.0 + strat_rets)
+    market_df = pd.DataFrame({"close": market_close}, index=idx)
+    equity_df = pd.DataFrame({"equity": strat_equity}, index=idx)
+    return equity_df, market_df
+
+
+def test_evaluate_edge_stress_requires_all_four_gates() -> None:
+    equity_df, market_df = _correlated_pair()
+    idx = equity_df.index
+    base = _made_output(list(equity_df["equity"]), idx, profit=500_000.0, n_trades=5)
+    jitter_ok = [
+        _made_output(list(equity_df["equity"]), idx, profit=100_000.0, n_trades=3),
+        _made_output(list(equity_df["equity"]), idx, profit=200_000.0, n_trades=4),
+    ]
+    jitter_bad = [
+        _made_output(list(equity_df["equity"]), idx, profit=100_000.0, n_trades=3),
+        _made_output(list(equity_df["equity"]), idx, profit=-50_000.0, n_trades=2),
+    ]
+    def _rich(_cost: CostModel) -> BacktestOutput:
+        return _made_output(list(equity_df["equity"]), idx, profit=300_000.0, n_trades=5)
+
+    def _poor(_cost: CostModel) -> BacktestOutput:
+        return _made_output(
+            [10_000_000.0 - 10_000.0 * i for i in range(len(idx))],
+            idx,
+            profit=-10_000.0,
+            n_trades=5,
+        )
+    attribution = decompose_returns(
+        equity_df["equity"].pct_change().dropna().tolist(),
+        {"market": market_df["close"].pct_change().dropna().tolist()},
+    )
+    assert attribution.alpha_t_stat is not None and attribution.alpha_t_stat >= ALPHA_T_STAT_MIN
+
+    passed = evaluate_edge_stress(
+        "candidate",
+        base,
+        market_df,
+        runner_with_cost=_rich,
+        jitter_outputs=jitter_ok,
+        placebo_summary={"median_sharpe": -1.0, "median_net_return_pct": -2.0},
+    )
+    assert isinstance(passed, EdgeStressReport)
+    assert passed.passed is True
+    assert passed.beats_placebo and passed.cost_2x_positive
+    assert passed.jitter_stable and passed.residual_alpha_ok
+
+    broken_cost = evaluate_edge_stress(
+        "candidate",
+        base,
+        market_df,
+        runner_with_cost=_poor,
+        jitter_outputs=jitter_ok,
+        placebo_summary={"median_sharpe": -1.0, "median_net_return_pct": -2.0},
+    )
+    assert broken_cost.passed is False
+    assert broken_cost.cost_2x_positive is False
+
+    broken_jitter = evaluate_edge_stress(
+        "candidate",
+        base,
+        market_df,
+        runner_with_cost=_rich,
+        jitter_outputs=jitter_bad,
+        placebo_summary={"median_sharpe": -1.0, "median_net_return_pct": -2.0},
+    )
+    assert broken_jitter.passed is False
+    assert broken_jitter.jitter_stable is False
