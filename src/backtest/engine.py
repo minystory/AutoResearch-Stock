@@ -27,6 +27,15 @@ from src.backtest.kr_guard import (
     is_limit_up,
     is_vi_suspect,
 )
+from src.rule_engine.advanced import CooldownTracker, compute_trailing_stop, is_weekly_trending
+from src.rule_engine.alpha_candidates import (
+    SHORT_REVERSION_MAX_HOLD as SHORT_REVERSION_MAX_HOLD_BARS,
+)
+from src.rule_engine.alpha_candidates import (
+    SHORT_REVERSION_STOP_PCT as SHORT_REVERSION_STOP_LOSS_PCT,
+)
+from src.rule_engine.alpha_candidates import exit_short_reversion, signal_short_reversion
+from src.rule_engine.ensemble import active_strategies, build_market_index, regime_history
 from src.rule_engine.entry import evaluate_entry
 from src.rule_engine.exit import ExitReason, ExitSignal, Position, evaluate_exit
 from src.rule_engine.kmomentum import (
@@ -36,10 +45,8 @@ from src.rule_engine.kmomentum import (
     exit_volume_momentum,
     exit_vcp,
 )
-from src.rule_engine.ensemble import active_strategies, build_market_index, regime_history
 from src.rule_engine.s003_proxy import STOP_LOSS_PCT as S003_STOP_PCT
 from src.rule_engine.s003_proxy import exit_s003, signal_s003
-from src.rule_engine.advanced import CooldownTracker, compute_trailing_stop, is_weekly_trending
 from src.indicators.technical import resolve_anchor
 from src.regime.state import (
     ATR_RATIO_BARS,
@@ -224,6 +231,7 @@ def run_backtest(
     use_kmomentum: bool = False,
     year_tax_table: bool = False,
     allocator: AllocatorConfig | None = None,
+    strategy_params: dict[str, float] | None = None,
 ) -> BacktestOutput:
     """Run a full backtest over multi-stock OHLCV data.
 
@@ -273,8 +281,13 @@ def run_backtest(
         "s003",
         "ensemble",
         "allocator",
+        "short_reversion",
     ):
         raise ValueError(f"unknown k-momentum strategy: {strategy}")
+    if strategy_params is not None:
+        unknown_params = set(strategy_params) - {"rsi2_max", "r5_max"}
+        if unknown_params or strategy != "short_reversion":
+            raise ValueError(f"unsupported strategy_params: {sorted(strategy_params)}")
 
     all_dates = sorted(universe.keys())
     if not all_dates:
@@ -430,6 +443,19 @@ def run_backtest(
                             km_action = exit_avwap_pullback(
                                 pos.entry_price, df, pos.anchor_date
                             )
+                        elif (pos.km_strategy or strategy) == "short_reversion":
+                            if exit_short_reversion(pos.entry_price, df, days_held) == "EXIT":
+                                exit_close = int(df["close"].iloc[-1])
+                                if exit_close <= pos.entry_price * (
+                                    1 - SHORT_REVERSION_STOP_LOSS_PCT
+                                ):
+                                    reason = ExitReason.STOP_LOSS
+                                elif days_held >= SHORT_REVERSION_MAX_HOLD_BARS:
+                                    reason = ExitReason.TIME_STOP
+                                else:
+                                    reason = ExitReason.TAKE_PROFIT
+                                signal = ExitSignal(reason, exit_close)
+                            km_action = "HOLD"
                         else:
                             km_exit = _KM_EXIT[pos.km_strategy or strategy]
                             km_action = km_exit(pos.entry_price, df)
@@ -696,6 +722,10 @@ def run_backtest(
                         if chosen is None:
                             continue
                         km_strategy = chosen
+                    elif strategy == "short_reversion":
+                        entry_kwargs = dict(strategy_params) if strategy_params else {}
+                        if signal_short_reversion(prev_df, **entry_kwargs) != "BUY":
+                            continue
                     elif kmomentum_dispatch(prev_df, strategy) != "BUY":
                         continue
                     if km_strategy == "avwap_pullback":
