@@ -1,6 +1,26 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-11-27] 작업자: AI Agent — 엣지 전략 발굴 파이프라인 구축 및 IS 탐색, 승격 후보 없음.
+
+**범위**: `docs/superpowers/specs/2026-11-27-edge-discovery-ic-strategy-design.md`,
+`docs/superpowers/plans/2026-11-27-edge-discovery-ic-strategy.md` Task 1~7.
+브랜치 `sdd/edge-discovery-ic-strategy`, 커밋 보류(승인 대기).
+
+**구축**: Rank IC 하네스(`factor_ic.py`) → 후보 3종(`short_reversion` 엔진 직결,
+위험조정 단면 모멘텀 + 턴오버 버퍼, KRX 수급 + DART PIT 필터) → 4중 스트레스
+게이트(`edge_stress.py`) → IS 전용 CLI(`run_edge_discovery.py`, OOS 차단 내장).
+
+**IS(2021~2023) 결과**: Rank IC는 2종 모두 Fast-Fail 통과(short_reversion H1/H10/H20,
+risk_adj_momentum 전구간 음의 IC 절댓값 기준 통과). 그러나 스트레스 게이트 전건 FAIL —
+short_reversion 순수익 -56.88%/샤프 -1.81(잔여 알파 음수, t=-3.6),
+risk_adj_momentum +22.6%/0.38이나 잔여 알파 t=0.75 미달. flow_drift는 수급
+수집 불가(pyrkx 빈 응답)로 스킵. **OOS 단 1회 검증 자격 부여 없음.**
+
+**검증**: 관련 스위트 전 통과, ruff 신규 규칙 위반 0건(복잡도 지표만 계획서 사양으로 수용),
+mypy 신규 0건, S-003 2파일 diff 0줄. 전체 스위트 실행 후 최종 확정.
+
+---
 ## [2026-11-26] 작업자: AI Agent — 레드팀 리뷰 조치(F1·F2) 완료, 단위 커밋.
 
 **범위**: 레드팀 리뷰 Findings F1·F2·F3(일부) 조치. 브랜치 `sdd/allocator-v4-redteam-fixes`, main 무변경.
