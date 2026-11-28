@@ -1,6 +1,44 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-11-29] 작업자: AI Agent — Paseo 어드바이저(IS 해석) 2회, 수급 경로 복구 착수: ohlcv_server 모듈+테스트 신규, DEVLOG 기록
+
+### 변경 파일
+- src/collector/ohlcv_server.py (신규)
+- tests/test_ohlcv_server.py (신규 5건)
+- DEVLOG.md
+- sessions/session_latest.json
+
+### Wiki 갱신
+- 해당 없음
+
+
+## [2026-11-28] 작업자: AI Agent — 수급 수집 경로 복구 착수(가격만 전환), OHLCV 서버 클라이언트 추상화 추가.
+
+**범위**: KRX 7일 차단에 따른 `flow_drift` 수급 경로 복구. 가격만 OHLCV 서버로 전환,
+수급은 차단 해제까지 NOT_TESTED(`skipped_no_flow_data`) 유지.
+
+**근본원인(Phase 1)**: `fetch_investor_flow` → pykrx `get_market_trading_value_by_date` →
+KRX MDC 백엔드(`krx.get_market_trading_value_and_volume_on_ticker_by_date`)로,
+차단과 기존 MDC 파손이 겹친 외부 장애. OHLCV 서버는 캔들 전용이라 수급
+엔드포인트가 없음(토큰 없이 확인 불가 — `OHLCV_MCP_TOKEN` 미사용 진행).
+
+**변경**:
+- `src/collector/ohlcv_server.py` — 신규. 서버 심볼 매핑(`005930` →
+  `stock:krx:005930@Asia/Seoul`), 캔들 정규화(pkl 스키마 일치), transport 주입식
+  `refresh_cache_from_server`. 토큰은 환경변수 런타임 읽기, 네트워크 직접 호출 없음.
+- `tests/test_ohlcv_server.py` — 신규 5건(매핑·정규화·캐시 기록·토큰 안내).
+- 가격 캐시 재고: `data/shared_cache/kospi_ohlcv` 295종목, IS 시작 커버 265·2023년 봉 283.
+  당분간 로컬 캐시로 IS/진단 진행 가능, 서버 실연동은 토큰 확보 후.
+
+**검증**: 신규 5건 + `test_investor_flow_and_pit` + `test_run_edge_discovery` 총 10 passed,
+ruff 신규 2파일 clean, mypy 신규 1파일 clean. GitNexus impact는 인덱스 stale
+(`_load_flows`·`load_cache` 미색인, grep으로 호출자 확인)로 기존 스크립트 무수정.
+
+**미완료**: 실서버 연동 검증(토큰 필요), `filter_pit_fundamentals` CLI 연결,
+flow 재수집(차단 해제 후). 커밋 보류(승인 대기).
+
+---
 ## [2026-11-27] 작업자: AI Agent — 엣지 전략 발굴 파이프라인 구축 및 IS 탐색, 승격 후보 없음.
 
 **범위**: `docs/superpowers/specs/2026-11-27-edge-discovery-ic-strategy-design.md`,
