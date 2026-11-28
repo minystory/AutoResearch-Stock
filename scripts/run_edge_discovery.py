@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 from typing import Any, cast
@@ -18,10 +19,15 @@ from scripts.compare_kmomentum_s003 import load_cache, make_universe, trading_da
 from src.backtest.cross_sectional import run_cross_sectional_backtest
 from src.backtest.engine import CostModel, run_backtest
 from src.backtest.summary import BacktestOutput
-from src.collector.investor_flow import fetch_investor_flow, load_or_flow_cache
+from src.collector.investor_flow import (
+    PitFundamentalRecord,
+    fetch_investor_flow,
+    load_or_flow_cache,
+)
 from src.research.edge_stress import evaluate_edge_stress, run_placebo_baseline
 from src.research.factor_ic import evaluate_factor_ic
 from src.rule_engine.alpha_candidates import (
+    filter_pit_fundamentals,
     score_flow_drift,
     score_risk_adj_momentum,
     score_short_reversion,
@@ -86,6 +92,66 @@ def _flow_panel(
     return pd.DataFrame(rows).T.sort_index()
 
 
+def load_pit_records(path: str) -> list[PitFundamentalRecord]:
+    """JSON PIT 파일을 읽어 레코드 목록으로 돌려준다."""
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(raw, list):
+        raise ValueError("pit file must contain a JSON list")
+    records: list[PitFundamentalRecord] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ValueError("pit record must be an object")
+        code = str(item.get("code", "")).strip()
+        if not code:
+            raise ValueError("pit record missing code")
+        available = date.fromisoformat(str(item["available_date"]))
+        operating = item.get("operating_income")
+        debt = item.get("debt_ratio")
+        records.append(
+            PitFundamentalRecord(
+                code=code,
+                available_date=available,
+                operating_income=None if operating is None else float(operating),
+                debt_ratio=None if debt is None else float(debt),
+            )
+        )
+    return records
+
+
+def apply_pit_universe_filter(
+    universe: dict[date, list[str]],
+    records: Sequence[PitFundamentalRecord],
+    *,
+    max_debt_ratio: float,
+) -> dict[date, list[str]]:
+    """일자별 유니버스를 PIT 부정 스크리닝으로 축소한다."""
+    filtered: dict[date, list[str]] = {}
+    for day, codes in universe.items():
+        kept = filter_pit_fundamentals(codes, records, day, max_debt_ratio=max_debt_ratio)
+        if kept:
+            filtered[day] = sorted(kept)
+    return filtered
+
+
+def _universe_with_pit_filter(
+    args: argparse.Namespace,
+    universe: dict[date, list[str]],
+) -> tuple[dict[date, list[str]], list[PitFundamentalRecord]]:
+    """`--pit-file` 지정 시 일자별 PIT 스크리닝을 적용한다."""
+    if args.pit_file is None:
+        return universe, []
+    try:
+        records = load_pit_records(args.pit_file)
+    except (OSError, ValueError, KeyError) as exc:
+        raise SystemExit(f"invalid --pit-file: {exc}") from exc
+    return (
+        apply_pit_universe_filter(
+            universe, records, max_debt_ratio=args.pit_max_debt_ratio
+        ),
+        records,
+    )
+
+
 def _load_flows(
     codes: list[str], start: date, end: date, cache_dir: str | None, fetch: bool
 ) -> dict[str, pd.DataFrame]:
@@ -127,6 +193,8 @@ def main() -> None:
     ap.add_argument("--top-k", type=int, default=10)
     ap.add_argument("--buffer-rank", type=int, default=25)
     ap.add_argument("--rebalance-days", type=int, default=10)
+    ap.add_argument("--pit-file", default=None)
+    ap.add_argument("--pit-max-debt-ratio", type=float, default=300.0)
     args = ap.parse_args()
 
     start = date.fromisoformat(args.start)
@@ -139,7 +207,9 @@ def main() -> None:
         tickers = json.loads(Path(args.tickers).read_text(encoding="utf-8"))
     prices = load_cache(args.data, tickers)
     days = _window_days(prices, start, end)
-    universe = make_universe(prices, days, start, end)
+    universe, pit_records = _universe_with_pit_filter(
+        args, make_universe(prices, days, start, end)
+    )
     market = pd.read_pickle(args.market_file)
 
     flows = _load_flows(sorted(prices), start, end, args.flow_cache, args.fetch_flow)
@@ -313,6 +383,9 @@ def main() -> None:
             "run_all_candidates": args.run_all_candidates,
             "top_k": args.top_k, "buffer_rank": args.buffer_rank,
             "rebalance_days": args.rebalance_days,
+            "pit_file": args.pit_file,
+            "pit_records": len(pit_records),
+            "pit_max_debt_ratio": args.pit_max_debt_ratio,
         },
         "ic_reports": ic_reports,
         "candidates": candidates,

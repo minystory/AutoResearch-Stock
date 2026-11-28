@@ -1,6 +1,31 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-11-29] 작업자: AI Agent — 미완료 작업 진행: PIT CLI 연결 구현·검증, risk_adj 진단 2건 (F1·F3 차단 유지)
+
+### 변경 파일
+- `scripts/run_edge_discovery.py` — `--pit-file`·`--pit-max-debt-ratio` 추가, 일자별 universe PIT 스크리닝, payload config 기록
+- `tests/test_pit_cli.py` (신규 4건) — JSON 로더·universe 필터·빈 일자 제거·정렬 결정성
+- `.superpowers/sdd/followup-2026-11-29/progress.md` (스크래치, 미커밋)
+
+### 작업 내용 (What)
+F2 `filter_pit_fundamentals` CLI 연결을 TDD로 구현했다 (RED ImportError 확인 → GREEN). 미제공 시 기존 동작 0 변경. F4 `risk_adj_momentum` 진단 2건을 IS 기존 수치로 수행했다 (D1: 유의한 음의 IC vs long +22.6% 불일치 — 랭킹 알파 아닌 저회전·노출 기여 가능, 잔여 알파 t=0.75로 FAIL 유지 / D2: jitter top_k 8·10·12 수익 전건 양수이나 비단조 — 최선 채택은 사후튜닝이므로 미채택). 코드·파라미터 변경 없음.
+
+### 작업 이유 (Why)
+세션 미완료 4건 중 실행 가능 2건 해소. OOS 격리·S-003 동결·사후튜닝 금지를 준수하며, 차단 2건(F1 토큰 미설정, F3 수급 캐시 없음·KRX 차단 중)은 소급 없이 대기한다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 호출자 grep: CLI 사용자·`test_run_edge_discovery.py`만 영향, 운영 서비스 무관. S-003 diff 0줄
+- [x] Feature flag 적용 — `--pit-file` 미제공 시 기존 경로 그대로 (기본값 None)
+- [x] 테스트 추가 — 신규 4건 + 관련 9건 전 통과 (최종 코드 기준)
+- [x] AGENT_GUIDELINES.md 업데이트 불필요 (규칙 변경 없음)
+
+### 미완료 / 다음 작업
+- F1 `OHLCV_MCP_TOKEN` 확보 후 `refresh_cache_from_server` 실측 (토큰 값 요구·출력 금지)
+- F3 KRX 차단 해제 후 `flow_drift` IS 1회 실행 (`data/shared_cache/investor_flow` 적재 후)
+- 커밋 보류 (승인 대기): `scripts/run_edge_discovery.py` 수정 + `tests/test_pit_cli.py` 신규
+
+---
 ## [2026-11-29] 작업자: AI Agent — Paseo 어드바이저(IS 해석) 2회, 수급 경로 복구 착수: ohlcv_server 모듈+테스트 신규, DEVLOG 기록
 
 ### 변경 파일
