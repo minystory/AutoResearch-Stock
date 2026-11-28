@@ -61,7 +61,104 @@ def _sell_cost_for_year(base: CostModel, year: int, year_tax_table: bool) -> Cos
     )
 
 
-def run_placebo_baseline(
+def _run_placebo_multi(  # noqa: PLR0912, PLR0913, PLR0915
+    prices: dict[str, pd.DataFrame],
+    universe: dict[date, list[str]],
+    *,
+    entry_prob: float,
+    hold_days: int,
+    max_positions: int,
+    cost: CostModel,
+    year_tax_table: bool,
+    seed: int,
+    capital: int,
+) -> tuple[list[TradeRecord], int, list[float]]:
+    """다중 포지션 플라시보 1회 실행(시드 고정)."""
+    rng = random.Random(seed)
+    days = sorted(universe)
+    cash = float(capital)
+    holdings: dict[str, tuple[int, int, int]] = {}
+    pending: list[tuple[str, int]] = []
+    trades: list[TradeRecord] = []
+    fees = 0
+    equity = [float(capital)]
+    for pos, day in enumerate(days):
+        ts = pd.Timestamp(day)
+        for code, buy_idx in pending:
+            if pos <= 0 or code in holdings or len(holdings) >= max_positions:
+                continue
+            df = prices.get(code)
+            if df is None or ts not in df.index:
+                continue
+            raw = int(df.loc[[ts]]["open"].iloc[0])
+            if raw <= 0:
+                continue
+            prev = df[df.index < ts]
+            if prev.empty or is_limit_up(df.loc[[ts]].iloc[0], float(prev["close"].iloc[-1])):
+                continue
+            buy_price = cost.buy_cost(raw)
+            notional = int(equity[-1] // max_positions)
+            qty = (
+                min(notional // buy_price, int(cash) // buy_price)
+                if buy_price > 0
+                else 0
+            )
+            if qty <= 0:
+                continue
+            fees += (buy_price - raw) * qty
+            cash -= buy_price * qty
+            holdings[code] = (qty, buy_price, buy_idx + hold_days)
+        pending = []
+        for code, (qty, entry_price, exit_idx) in list(holdings.items()):
+            if pos < exit_idx:
+                continue
+            df = prices.get(code)
+            if df is None or ts not in df.index:
+                continue
+            raw = int(df.loc[[ts]]["close"].iloc[-1])
+            if raw <= 0:
+                continue
+            sell_price = _sell_cost_for_year(cost, day.year, year_tax_table).sell_cost(raw)
+            fees += (raw - sell_price) * qty
+            cash += sell_price * qty
+            trades.append(
+                TradeRecord(
+                    code=code,
+                    entry_date=days[exit_idx - hold_days],
+                    exit_date=day,
+                    entry_price=entry_price,
+                    exit_price=sell_price,
+                    exit_reason=ExitReason.TIME_STOP,
+                    return_pct=round((sell_price / entry_price - 1.0) * 100, 2),
+                    profit_krw=(sell_price - entry_price) * qty,
+                )
+            )
+            del holdings[code]
+        slots = max_positions - len(holdings) - len(pending)
+        if slots > 0 and pos + 1 < len(days):
+            blocked = set(holdings) | {code for code, _ in pending}
+            available = [
+                code for code in sorted(universe.get(day, [])) if code not in blocked
+            ]
+            for _ in range(slots):
+                if not available:
+                    break
+                if rng.random() < entry_prob:
+                    choice = rng.choice(available)
+                    pending.append((choice, pos + 1))
+                    available.remove(choice)
+        held_value = 0
+        for code, (qty, entry_price, _) in holdings.items():
+            df = prices.get(code)
+            if df is not None and ts in df.index:
+                held_value += int(df.loc[[ts]]["close"].iloc[0]) * qty
+            else:
+                held_value += entry_price * qty
+        equity.append(float(cash + held_value))
+    return trades, fees, equity
+
+
+def run_placebo_baseline(  # noqa: PLR0912, PLR0913, PLR0915
     prices: dict[str, pd.DataFrame],
     universe: dict[date, list[str]],
     *,
@@ -70,24 +167,48 @@ def run_placebo_baseline(
     seeds: tuple[int, ...] = PLACEBO_SEEDS,
     cost: CostModel | None = None,
     year_tax_table: bool = True,
+    max_positions: int = 1,
+    capital: int = PLACEBO_CAPITAL,
 ) -> dict[str, float]:
     """동일 회전율 무작위 진입 기준선의 중앙값 Sharpe·순수익률.
 
     D일 종가 판정 → D+1 시가 매수(상한가·0원봉 제외) → 진입+H일 종가 청산.
-    `seeds` 고정 시 완전 결정적이다.
+    `seeds` 고정 시 완전 결정적이다. ``max_positions``가 1이면 기존
+    단일 포지션 동작을 그대로 유지하고, 2 이상이면 동시 보유 슬롯을
+    허용해 전략의 실제 분산도(top_k)에 맞춘 기준선을 만든다.
     """
+    if max_positions < 1:
+        raise ValueError("max_positions must be at least 1")
     cost = cost or CostModel()
     days = sorted(universe)
     sharpes: list[float] = []
     nets: list[float] = []
     for seed in seeds:
+        if max_positions > 1:
+            multi_trades, multi_fees, multi_equity = _run_placebo_multi(
+                prices,
+                universe,
+                entry_prob=entry_prob,
+                hold_days=hold_days,
+                max_positions=max_positions,
+                cost=cost,
+                year_tax_table=year_tax_table,
+                seed=seed,
+                capital=capital,
+            )
+            multi_summary = compute_summary(
+                multi_equity, multi_trades, days, capital, total_fees=multi_fees
+            )
+            sharpes.append(multi_summary.sharpe_ratio)
+            nets.append(multi_summary.net_return_pct)
+            continue
         rng = random.Random(seed)
-        cash = float(PLACEBO_CAPITAL)
+        cash = float(capital)
         holding: tuple[str, int, int, int] | None = None
         pending: tuple[str, int] | None = None
         trades: list[TradeRecord] = []
         fees = 0
-        equity = [float(PLACEBO_CAPITAL)]
+        equity = [float(capital)]
         for pos, day in enumerate(days):
             if pending is not None and pos > 0:
                 code, buy_idx = pending
@@ -143,7 +264,7 @@ def run_placebo_baseline(
                 else:
                     held_value = holding[2] * holding[1]
             equity.append(float(cash + held_value))
-        summary = compute_summary(equity, trades, days, PLACEBO_CAPITAL, total_fees=fees)
+        summary = compute_summary(equity, trades, days, capital, total_fees=fees)
         sharpes.append(summary.sharpe_ratio)
         nets.append(summary.net_return_pct)
     if not sharpes:
@@ -154,7 +275,7 @@ def run_placebo_baseline(
     }
 
 
-def evaluate_edge_stress(
+def evaluate_edge_stress(  # noqa: PLR0913 — 공개 계약 고정
     strategy: str,
     base_output: BacktestOutput,
     market: pd.DataFrame,

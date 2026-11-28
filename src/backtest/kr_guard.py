@@ -37,6 +37,23 @@ def is_limit_up(df_row: pd.Series, prev_close: float) -> bool:
     return bool(df_row["close"] / prev_close - 1 >= LIMIT_UP_THRESHOLD)
 
 
+def is_open_limit_up(df_row: pd.Series, prev_close: float) -> bool:
+    """D+1 시가가 전일 종가 대비 상한가인지 판정한다.
+
+    D+1 종가로 상한가를 판정하면 당일 종가 정보를 매수 판정에 사용하는
+    룩어헤드가 생긴다. 시가 체결을 가정하는 경로에서는 시가 기준으로
+    매수 가능 여부를 판단해야 한다. ``prev_close <= 0``이면 판정 불가로
+    False를 돌려준다.
+
+    Args:
+        df_row: D+1 단일 일봉(``open`` 필드 필요).
+        prev_close: D일 종가(호출자가 전달).
+    """
+    if prev_close <= 0:
+        return False
+    return bool(float(df_row["open"]) / prev_close - 1.0 >= LIMIT_UP_THRESHOLD)
+
+
 def is_vi_suspect(df_row: pd.Series) -> bool:
     """True for wide-range days closing well off the high (VI proxy).
 

@@ -1,6 +1,51 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-11-29] 작업자: AI Agent (DeepSeek V4.1 Flash) — Strategy Discovery Process v2 구현·IS 기준선 1회 실행
+
+### 변경 파일
+- `src/backtest/kr_guard.py` — `is_open_limit_up` 추가(D+1 시가 상한가, 룩어헤드 제거)
+- `src/research/factor_ic.py` — Newey-West HAC t, 5분위 단조성, `expected_sign` Fast-Fail, `limit_up_mode`, `HorizonIcMetrics` 필드 추가
+- `src/backtest/cross_sectional.py` — 시가 상한가 모드, `regime_exposure`, `inv_vol` 가중, `diagnostics` 4종
+- `src/research/edge_stress.py` — `run_placebo_baseline(max_positions, capital)` 다중 포지션 지원
+- `src/rule_engine/factor_library.py` (신규) — 5 OHLCV + 3 사전 등록 합성 + 수급/PIT 패널, z-score/합성
+- `src/research/validation_v2.py` (신규) — DSR, 블록 WFO, Stage 1/2 게이트, 실험 원장
+- `src/collector/dart_pit.py` (신규) — OpenDART PIT 파서·수집기(오프라인 콜백)
+- `src/collector/kis_flow.py` (신규) — KIS 수급 정규화·캐시
+- `scripts/run_strategy_discovery_v2.py` (신규) — IS 전용 v2 CLI
+- `tests/test_factor_ic_v2.py`, `tests/test_factor_library.py`, `tests/test_validation_v2.py`, `tests/test_collectors_non_pykrx.py`, `tests/test_run_strategy_discovery_v2.py` (신규)
+- `tests/test_cross_sectional_backtest.py`, `tests/test_edge_stress.py` — v2 동작 테스트 추가
+- `docs/superpowers/specs/2026-11-29-strategy-process-v2-design.md` (신규)
+- `docs/research/strategy-discovery-v2-is-20261129.md`·`.json`, `docs/research/experiment_ledger.jsonl` (신규, IS 1회 결과)
+
+### 작업 내용 (What)
+v1 탐색 실패의 6개 원인(3년 t검정력, KR 비용 바닥, 단일 모달리티, IC/플라시보/상한가 버그, 좁은 가설 공간, DSR·OOS 부재)을 교정하는 v2 파이프라인을 TDD로 구현했다. 사전 등록 5개 OHLCV 팩터와 3개 합성팩터를 HAC IC → 단면 백테스트(시가 상한가·레짐 방어·역변동성 가중) → top_k 매칭 플라시보·비용 2배·지터 → DSR/블록 WFO 2단계 게이트로 평가하고, 모든 시도를 JSONL 원장에 기록한다. IS(2021-01-01~2023-12-31) 1회 실행 결과 **Stage 1 통과 0건**이다. IC는 8개 중 6개 통과했으나 `low_vol_60` 방어(+9.59%, Sharpe 0.44, MDD -10.28%, WFO 0.40, DSR 0.775)가 플라시보·Sharpe·WFO·단기 잔여알파에서 탈락했고, `idio_vol_60` 방어(+7.96%, Sharpe 0.37)도 미달했다. OOS는 열지 않았고 파라미터를 재조정하지 않았다.
+
+### 작업 이유 (Why)
+v1은 IS 전건 FAIL 후 OOS 자격을 주지 못했지만, 판정 도구 자체의 룩어헤드·다중검정 보정·플라시보 불일치 문제를 함께 안고 있었다. v2는 판정 도구를 먼저 교정하고, 결과를 본 뒤 튜닝하지 않는 거버넌스(사전 등록·원장·DSR·OOS 컷오프)를 코드로 강제하기 위해 필요했다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 기존 공개 시그니처 유지(`is_limit_up`, `HorizonIcMetrics` 선행 필드, `compute_forward_returns` 기본값, `evaluate_factor_ic` 기본값, `run_placebo_baseline` 기본값, `run_cross_sectional_backtest` 기본값). 호출자 grep: `run_edge_discovery.py`, `compare_kmomentum_s003.py`, 기존 테스트. `run_edge_discovery.py`는 기본 `expected_sign=1`로 동작이 바뀌지만 기존 테스트는 통과.
+- [x] Feature flag 적용 — 신규 옵션은 전부 키워드 전용 기본값(`limit_up_mode="close"`, `regime_exposure=None`, `weight_scheme="equal"`, `max_positions=1`). 미지정 시 기존 동작 유지.
+- [x] 테스트 추가 — 신규 39건(5개 신규 파일 + 기존 2개 파일 확장). 루트 537 passed·1 skipped, 엔진 230 passed.
+- [x] S-003 동결 — `trading_engine/` diff 0줄, 금지 파일 diff 0줄.
+- [x] OOS 격리 — `OOS_CUTOFF=2024-01-01` 하드 가드, IS만 1회 실행.
+- [x] 보안 — `.env`/키 미열람·미출력. DART 키는 환경변수 런타임 읽기만.
+
+### 검증 (환경 포함)
+- `pytest tests/ -q --no-cov`: **537 passed, 1 skipped, 1 failed**. 실패 1건은 `tests/test_setup_env.py::test_env_file_constants`로, worktree 폴더명(`feat-strategy-process-v2`)이 `PROJECT_ROOT.name`과 달라 생기는 환경 전용 실패다(코드 변경 무관). `DB_URL`·더미 KIS 자격증명은 셸 환경변수로 주입했다.
+- `pytest trading_engine/tests`: **230 passed**.
+- `ruff check` 신규·수정 파일: **All checks passed**. 전체 `src/ scripts/run_strategy_discovery_v2.py tests/`는 기존 파일의 394건(주로 기존 테스트·gitignored `src/research/tools`)으로 실패 — 신규 위반 0건.
+- `mypy src/ --ignore-missing-imports`: 기존 14건(agent/regime/engine/main/replay/tools) 유지, 신규·수정 파일 0건.
+- GitNexus impact: 인덱스 stale(`factor_library`·`validation_v2` 미색인)로 grep 호출자 확인으로 대체.
+
+### 미완료 / 다음 작업
+- 플라시보 진입확률 정의를 사전 등록으로 교정(현재 `entry_prob` 상한 0.5 도달, `low_vol` 중앙 보유 104일) — 결과를 본 뒤 재실행하지 않음.
+- 2015~2020 장기 이력 또는 2026-12-01 이후 순수 홀드아웃 확보 후 OOS 1회.
+- `--flow-cache`·`--pit-file` 실데이터 연결(수집 캐시 미보유).
+- 커밋은 본 브랜치에만 수행, push/merge 금지.
+
+---
 ## [2026-11-29] 작업자: AI Agent — 미완료 작업 진행: PIT CLI 연결 구현·검증, risk_adj 진단 2건 (F1·F3 차단 유지)
 
 ### 변경 파일

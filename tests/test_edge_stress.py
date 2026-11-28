@@ -83,6 +83,60 @@ def test_placebo_baseline_is_deterministic_and_matches_hold_window() -> None:
     assert down["median_net_return_pct"] < 0.0
 
 
+def test_placebo_max_positions_one_preserves_legacy_result() -> None:
+    prices = _prices()
+    universe = _universe(prices)
+    legacy = run_placebo_baseline(
+        prices, universe, entry_prob=ENTRY_PROB, hold_days=HOLD_DAYS
+    )
+    explicit = run_placebo_baseline(
+        prices,
+        universe,
+        entry_prob=ENTRY_PROB,
+        hold_days=HOLD_DAYS,
+        max_positions=1,
+        capital=10_000_000,
+    )
+    assert explicit == legacy
+
+
+def test_placebo_multi_positions_is_deterministic_and_uses_capital() -> None:
+    idx = pd.bdate_range("2024-01-01", periods=N_DAYS)
+    closes = [100.0 * (1.01**i) for i in range(N_DAYS)]
+    prices = {
+        code: pd.DataFrame(
+            {
+                "open": closes,
+                "high": [c * 1.005 for c in closes],
+                "low": [c * 0.995 for c in closes],
+                "close": closes,
+                "volume": [1_000_000] * N_DAYS,
+            },
+            index=idx,
+        )
+        for code in ("A", "B", "C")
+    }
+    universe = _universe(prices)
+    first = run_placebo_baseline(
+        prices,
+        universe,
+        entry_prob=1.0,
+        hold_days=HOLD_DAYS,
+        max_positions=3,
+        capital=5_000_000,
+    )
+    second = run_placebo_baseline(
+        prices,
+        universe,
+        entry_prob=1.0,
+        hold_days=HOLD_DAYS,
+        max_positions=3,
+        capital=5_000_000,
+    )
+    assert first == second
+    assert first["median_net_return_pct"] > 0.0
+
+
 def _made_output(
     equity: list[float], idx: pd.DatetimeIndex, profit: float, n_trades: int
 ) -> BacktestOutput:
