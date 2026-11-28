@@ -1,6 +1,32 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-11-29] 작업자: AI Agent (DeepSeek V4.1 Flash) — Strategy Process v2 워크트리 완료(go-checker PASS, pro-reviewer-l2 APPROVE) 및 v3 계획 인계
+
+### 변경 파일
+- `sessions/session_latest.json` — v2 워크트리 완료 상태·품질 게이트·v3 후속 작업 반영
+- `DEVLOG.md` — 본 항목
+
+### 작업 내용 (What)
+worktree `wks_5ad753f64250b174` (`feat/strategy-process-v2` @ `cb203eb`)에서 Strategy Discovery Process v2 구현·리뷰 수렴을 완료했다. 커밋 3건: `41a6e76`(HAC IC·DSR 게이트·멀티모달 수집기), `7957a4a`(pro-reviewer H1 + M1~M6 통계·수집기 지적 반영), `cb203eb`(N1~N3 PIT 오염·성능 회귀·placebo regime look-ahead 수정). `go-checker` PASS, `pro-reviewer` 지적 반영 후 `pro-reviewer-l2` APPROVE. 검증: 워크트리 554 passed / 1 skipped / 1 worktree-dir 환경 실패, 78 targeted passed, ruff clean, mypy 신규 오류 0. IS(2021~2023) 1회 측정 결과 승격 0건 — `low_vol_60`(regime 방어)이 +9.59% / Sharpe 0.44 / MDD -10.28%로 최선이나 placebo·Sharpe·WFO·잔여 알파 게이트에서 탈락. Hybrid Strategy Process v3 계획(KRX 멀티에셋 ETF 코어 + 주식 멀티팩터 새틀라이트, Absolute Return + Downside Defense, DART/KIS/10년 ETF 데이터 + `--capital`)을 다음 세션 인계용으로 정리했다.
+
+### 작업 이유 (Why)
+v2 코드·리뷰·IS 측정이 워크트리에서 완결됐으나 `main`에 병합되지 않아 세션 상태가 유실될 위험이 있었다. 병합 여부 결정과 v3 승인·데이터 준비를 다음 세션이 바로 이어받도록 기록한다. 코드·파라미터 변경 없음(문서·세션 상태만).
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 코드 0줄 변경, `.env`·`trading_engine/`·워크트리 미접촉
+- [x] Feature flag 적용 — 해당 없음(문서만)
+- [x] 테스트 추가 — 해당 없음(v2 기존 스위트 결과 기록)
+- [x] OOS 격리 — IS 결과만 기록, OOS 미평가 유지
+- [x] AGENT_GUIDELINES.md 업데이트 불필요 (규칙 변경 없음)
+
+### 미완료 / 다음 작업
+- `feat/strategy-process-v2` (`cb203eb`) → `main` 병합 여부 결정 (미병합)
+- Hybrid Strategy v3 계획 검토·승인
+- `DART_API_KEY` / KIS / `OHLCV_MCP_TOKEN` 데이터 확보 후 멀티모달 IS 검증
+- 기존 차단 2건 유지: `flow_drift`(KRX 수급 차단), `risk_adj_momentum`(사후튜닝 금지)
+
+---
 ## [2026-11-29] 작업자: AI Agent — 미완료 작업 진행: PIT CLI 연결 구현·검증, risk_adj 진단 2건 (F1·F3 차단 유지)
 
 ### 변경 파일
