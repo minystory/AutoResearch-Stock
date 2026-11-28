@@ -25,6 +25,11 @@ N_DAYS = 120
 ENTRY_PROB = 0.2
 HOLD_DAYS = 3
 SEED_A = 7
+REGIME_TRANSITION_TRADE_COUNT = 2
+REGIME_SELL_EXIT_PRICE_FLOOR = 150
+REGIME_TRANSITION_MIN_NET = 0.5
+HALT_DAY_INDEX = 4
+HALT_MIN_NET = -10.0
 
 
 def _prices(n: int = N_DAYS, start: str = "2024-01-01") -> dict[str, pd.DataFrame]:
@@ -175,6 +180,97 @@ def test_placebo_regime_exposure_zero_blocks_entries_single_and_multi() -> None:
     )
     assert single["median_net_return_pct"] == 0.0
     assert multi["median_net_return_pct"] == 0.0
+
+
+def test_placebo_regime_transition_buys_next_open_and_sells_following_open() -> None:
+    """D일 종가 레짐 0은 D+1 시가 청산: D일 시가 매수는 D일 종가 레짐에 취소되지 않는다."""
+    idx = pd.bdate_range("2024-01-01", periods=6)
+    days = [ts.date() for ts in idx]
+    opens = [100.0, 100.0, 200.0, 100.0, 100.0, 100.0]
+    closes = [100.0] * 6
+    frames = {
+        code: pd.DataFrame(
+            {
+                "open": opens,
+                "high": [max(o, c) for o, c in zip(opens, closes, strict=True)],
+                "low": [min(o, c) for o, c in zip(opens, closes, strict=True)],
+                "close": closes,
+                "volume": [1_000_000] * 6,
+            },
+            index=idx,
+        )
+        for code in ("A", "B")
+    }
+    universe = _universe(frames)
+    # Day0 노출 1.0 → Day1 시가 매수 실행, Day1 종가 0.0 → Day2 시가 청산.
+    exposure = {
+        days[0]: 1.0,
+        days[1]: 0.0,
+        days[2]: 0.0,
+        days[3]: 1.0,
+        days[4]: 1.0,
+        days[5]: 1.0,
+    }
+    cost = CostModel()
+    multi_trades, _, _ = _run_placebo_multi(
+        frames,
+        universe,
+        entry_prob=1.0,
+        hold_days=5,
+        max_positions=2,
+        cost=cost,
+        year_tax_table=True,
+        seed=SEED_A,
+        capital=10_000_000,
+        regime_exposure=exposure,
+    )
+    assert len(multi_trades) == REGIME_TRANSITION_TRADE_COUNT
+    assert all(trade.entry_date == days[1] for trade in multi_trades)
+    assert all(trade.exit_date == days[2] for trade in multi_trades)
+    assert all(trade.exit_price > REGIME_SELL_EXIT_PRICE_FLOOR for trade in multi_trades)
+
+    single = run_placebo_baseline(
+        {"A": frames["A"]},
+        _universe({"A": frames["A"]}),
+        entry_prob=1.0,
+        hold_days=5,
+        seeds=(SEED_A,),
+        max_positions=1,
+        regime_exposure=exposure,
+    )
+    # Day2 시가(200) 청산 수익이 없으면 이 임계를 넘길 수 없다(구 코드는 매수 취소 → 0 근처).
+    assert single["median_net_return_pct"] > REGIME_TRANSITION_MIN_NET
+
+
+def test_placebo_single_expiry_halt_keeps_holding_until_bar_resumes() -> None:
+    """만기일 봉이 정지(close=0)면 보유를 유지해 재개 봉에 청산한다(자본 -100% 증발 금지)."""
+    idx = pd.bdate_range("2024-01-01", periods=8)
+    closes = [100.0] * 8
+    closes[HALT_DAY_INDEX] = 0.0
+    prices = {
+        "A": pd.DataFrame(
+            {
+                "open": [100.0] * 8,
+                "high": [100.0] * 8,
+                "low": [0.0 if i == HALT_DAY_INDEX else 99.0 for i in range(8)],
+                "close": closes,
+                "volume": [1_000_000] * 8,
+            },
+            index=idx,
+        )
+    }
+    universe = _universe(prices)
+    summary = run_placebo_baseline(
+        prices,
+        universe,
+        entry_prob=1.0,
+        hold_days=HOLD_DAYS,
+        seeds=(SEED_A,),
+        max_positions=1,
+    )
+    # 정지 만기일에 청산 실패해도 보유를 유지해 -100% 증발 없이 재개 봉에 청산된다.
+    # (정상 왕복 비용 약 -1.0%, 구 버그는 자본 대부분 소실로 약 -100%)
+    assert HALT_MIN_NET < summary["median_net_return_pct"] < 0.0
 
 
 def test_placebo_limit_up_mode_open_allows_close_limit_but_blocks_open_limit() -> None:

@@ -1,6 +1,36 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-11-29] 작업자: AI Agent (DeepSeek V4 Pro) — pro-reviewer N1–N3 + L1/L2/L4 수정
+
+### 변경 파일
+- `src/rule_engine/factor_library.py` — PIT 패널 순수 파이썬 종목별 그룹핑·Timsort 정렬·merge_asof 정렬 (교차 종목 NaN 오염 제거, O(N_codes×N_days) 중첩 정렬 제거)
+- `src/research/edge_stress.py` — `_sell_placebo_at_open` 헬퍼, 인과적 일일 순서(D일 종가 레짐 0 → D+1 시가 청산, D일 시가 매수 보존), 단일 포지션 정지 만기 보유 유지
+- `tests/test_factor_library.py` — 혼합 종목 None 부채비율·100종목×500일 성능 회귀 테스트
+- `tests/test_edge_stress.py` — 레짐 전환 인과 순서·단일 포지션 정지 만기 회귀 테스트
+- `tests/test_factor_ic_v2.py` — HAC 시차 하드코딩(38) → `_hac_max_lag(overlap, n)`
+- `docs/superpowers/specs/2026-11-29-strategy-process-v2-design.md` — §4 `n_trials` 문장을 §5 패밀리 단위 정의와 일치
+
+### 작업 내용 (What)
+pro-reviewer 지적(N1–N3, L1/L2/L4)을 TDD(RED→GREEN)로 반영했다. PIT 품질 패널은 레코드를 종목별로 순수 파이썬에서 그룹화·안정 정렬·동일자 마지막 기록 승리로 정리한 뒤 종목별 merge_asof로 목표일에 정렬해, 교차 종목 float 열 강제 변환(`None`→NaN→-1.0)과 O(N_codes×N_days) 중첩 정렬을 제거했다(100종목×500일 43초→0.55초). 플라시보는 D일 종가 레짐 0 판정을 D+1 시가 청산으로 지연하되 D-1 노출 1.0으로 예약된 D일 시가 매수는 취소하지 않는 인과적 순서로 재작성했고, 단일 포지션 만기일 정지(close≤0) 시 보유를 유지해 재개 봉에 청산하도록 했다. `regime_exposure=None`이면 기존 동작과 100% 동일하다.
+
+### 작업 이유 (Why)
+N1은 A 종목 `debt_ratio=None`이 B 종목 float 열에 의해 NaN으로 강제 변환돼 -1.0으로 오염되는 데이터 손상, N2는 종목×일수 중첩 정렬로 패널 구축이 수십 초 걸리는 성능 회귀, N3는 레짐 룩어헤드(D일 종가 레짐이 D일 시가 매수를 취소·당일 종가 청산)로 인과성 위반, L1은 정지 봉에서 청산 실패 시 보유를 소실해 자본이 -100% 증발하는 버그다. L2/L4는 문서·테스트의 정의 불일치다. **원본 IS 기준선 3파일은 수정·재실행하지 않았다.**
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 공개 시그니처 유지. `panel_pit_quality` 출력 의미 동일(동일자 마지막 기록 승리 유지). `regime_exposure=None`·`limit_up_mode` 기본값에서 기존 동작 100% 보존(레거시 결과 동일 테스트 통과).
+- [x] Feature flag 적용 — `regime_exposure=None` 기본값으로 신규 인과 순서는 비활성 상태.
+- [x] 테스트 추가 — N1/N2/N3/L1 회귀 테스트 추가, 기존 테스트 전부 유지.
+- [x] OOS 격리 — `OOS_CUTOFF=2024-01-01` 유지, 실데이터 재실행 없음.
+- [x] 기준선 보존 — `strategy-discovery-v2-is-20261129.*`·`experiment_ledger.jsonl` 41a6e76 대비 diff 0.
+- [x] S-003 동결 — `trading_engine/` 및 금지 파일 diff 0.
+
+### 미완료 / 다음 작업
+- 수정된 통계·플라시보 정의로 새 IS 기준선이 필요하면 별도 승인 후 1회 실행(기존 기준선 덮어쓰기 금지).
+- `--flow-cache`·`--pit-file` 실데이터 연결.
+- push/merge 금지.
+
+---
 ## [2026-11-29] 작업자: AI Agent (DeepSeek V4.1 Flash) — pro-reviewer H1 + M1–M6 + L1/L6/L7/L8/L9 수정
 
 ### 변경 파일

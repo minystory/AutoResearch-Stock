@@ -125,6 +125,40 @@ def _sell_placebo_at_close(  # noqa: PLR0913, PLR0917 — 청산 컨텍스트
     return sell_price * quantity, fees, trade
 
 
+def _sell_placebo_at_open(  # noqa: PLR0913, PLR0917 — 청산 컨텍스트
+    code: str,
+    quantity: int,
+    entry_price: int,
+    buy_idx: int,
+    day: date,
+    days: list[date],
+    prices: dict[str, pd.DataFrame],
+    cost: CostModel,
+    year_tax_table: bool,
+) -> tuple[int, int, TradeRecord] | None:
+    """플라시보 보유분을 당일 시가에 청산한다(체결 불가 시 None)."""
+    df = prices.get(code)
+    timestamp = pd.Timestamp(day)
+    if df is None or timestamp not in df.index:
+        return None
+    raw = int(df.loc[[timestamp]]["open"].iloc[-1])
+    if raw <= 0:
+        return None
+    sell_price = _sell_cost_for_year(cost, day.year, year_tax_table).sell_cost(raw)
+    fees = (raw - sell_price) * quantity
+    trade = TradeRecord(
+        code=code,
+        entry_date=days[buy_idx],
+        exit_date=day,
+        entry_price=entry_price,
+        exit_price=sell_price,
+        exit_reason=ExitReason.TIME_STOP,
+        return_pct=round((sell_price / entry_price - 1.0) * 100, 2),
+        profit_krw=(sell_price - entry_price) * quantity,
+    )
+    return sell_price * quantity, fees, trade
+
+
 def _run_placebo_multi(  # noqa: PLR0912, PLR0913, PLR0915
     prices: dict[str, pd.DataFrame],
     universe: dict[date, list[str]],
@@ -141,79 +175,78 @@ def _run_placebo_multi(  # noqa: PLR0912, PLR0913, PLR0915
 ) -> tuple[list[TradeRecord], int, list[float]]:
     """다중 포지션 플라시보 1회 실행(시드 고정).
 
-    ``regime_exposure`` 누락일은 1.0, 0.0 이하인 날은 신규 진입을 막고
-    보유분을 당일 종가에 청산한다. 상한가 차단은 ``limit_up_mode``를
-    따른다.
+    ``regime_exposure`` 누락일은 1.0으로 간주한다. D일 종가 노출이 0.0
+    이하면 D일 종가에는 신규 진입을 예약하지 않고 다음날(D+1) 시가에
+    보유분을 청산한다(정지 종목은 유지). D일 시가 매수는 전일(D-1) 종가
+    노출이 1.0이었으면 D일 종가가 0.0이 되더라도 그대로 실행되는 인과적
+    순서를 따른다. 상한가 차단은 ``limit_up_mode``를 따른다.
     """
     rng = random.Random(seed)
     days = sorted(universe)
     cash = float(capital)
     holdings: dict[str, tuple[int, int, int]] = {}
     pending: list[tuple[str, int]] = []
+    pending_regime_sell = False
     trades: list[TradeRecord] = []
     fees = 0
     equity = [float(capital)]
     for pos, day in enumerate(days):
         ts = pd.Timestamp(day)
-        if _placebo_exposure(regime_exposure, day) <= 0.0:
+        if pos > 0:
+            # 아침 시가: 전일 종가 레짐이 켜졌다면 진입 없이 보유분만 시가 청산.
+            if not pending_regime_sell:
+                for code, buy_idx in pending:
+                    if code in holdings or len(holdings) >= max_positions:
+                        continue
+                    df = prices.get(code)
+                    if df is None or ts not in df.index:
+                        continue
+                    raw = int(df.loc[[ts]]["open"].iloc[0])
+                    if raw <= 0:
+                        continue
+                    prev = df[df.index < ts]
+                    if prev.empty or _entry_blocked(
+                        df.loc[[ts]].iloc[0],
+                        float(prev["close"].iloc[-1]),
+                        limit_up_mode,
+                    ):
+                        continue
+                    buy_price = cost.buy_cost(raw)
+                    notional = int(equity[-1] // max_positions)
+                    qty = (
+                        min(notional // buy_price, int(cash) // buy_price)
+                        if buy_price > 0
+                        else 0
+                    )
+                    if qty <= 0:
+                        continue
+                    fees += (buy_price - raw) * qty
+                    cash -= buy_price * qty
+                    holdings[code] = (qty, buy_price, buy_idx + hold_days)
             pending = []
-            for code, (qty, entry_price, exit_idx) in list(holdings.items()):
-                sale = _sell_placebo_at_close(
-                    code,
-                    qty,
-                    entry_price,
-                    exit_idx - hold_days,
-                    day,
-                    days,
-                    prices,
-                    cost,
-                    year_tax_table,
-                )
-                if sale is None:
-                    continue
-                proceeds, sale_fees, trade = sale
-                cash += proceeds
-                fees += sale_fees
-                trades.append(trade)
-                del holdings[code]
-            held_value = 0
-            for code, (qty, entry_price, _) in holdings.items():
-                df = prices.get(code)
-                if df is not None and ts in df.index:
-                    held_value += int(df.loc[[ts]]["close"].iloc[0]) * qty
-                else:
-                    held_value += entry_price * qty
-            equity.append(float(cash + held_value))
-            continue
-        for code, buy_idx in pending:
-            if pos <= 0 or code in holdings or len(holdings) >= max_positions:
-                continue
-            df = prices.get(code)
-            if df is None or ts not in df.index:
-                continue
-            raw = int(df.loc[[ts]]["open"].iloc[0])
-            if raw <= 0:
-                continue
-            prev = df[df.index < ts]
-            if prev.empty or _entry_blocked(
-                df.loc[[ts]].iloc[0],
-                float(prev["close"].iloc[-1]),
-                limit_up_mode,
-            ):
-                continue
-            buy_price = cost.buy_cost(raw)
-            notional = int(equity[-1] // max_positions)
-            qty = (
-                min(notional // buy_price, int(cash) // buy_price)
-                if buy_price > 0
-                else 0
-            )
-            if qty <= 0:
-                continue
-            fees += (buy_price - raw) * qty
-            cash -= buy_price * qty
-            holdings[code] = (qty, buy_price, buy_idx + hold_days)
-        pending = []
+            # 아침 시가: 전일 종가 레짐 0 → 보유분 시가 청산(정지 종목은 유지).
+            if pending_regime_sell:
+                for code, (qty, entry_price, exit_idx) in list(holdings.items()):
+                    sale = _sell_placebo_at_open(
+                        code,
+                        qty,
+                        entry_price,
+                        exit_idx - hold_days,
+                        day,
+                        days,
+                        prices,
+                        cost,
+                        year_tax_table,
+                    )
+                    if sale is None:
+                        continue
+                    proceeds, sale_fees, trade = sale
+                    cash += proceeds
+                    fees += sale_fees
+                    trades.append(trade)
+                    del holdings[code]
+                pending_regime_sell = False
+        # 종가 만기 청산.
         for code, (qty, entry_price, exit_idx) in list(holdings.items()):
             if pos < exit_idx:
                 continue
@@ -235,19 +268,26 @@ def _run_placebo_multi(  # noqa: PLR0912, PLR0913, PLR0915
             fees += sale_fees
             trades.append(trade)
             del holdings[code]
-        slots = max_positions - len(holdings) - len(pending)
-        if slots > 0 and pos + 1 < len(days):
-            blocked = set(holdings) | {code for code, _ in pending}
-            available = [
-                code for code in sorted(universe.get(day, [])) if code not in blocked
-            ]
-            for _ in range(slots):
-                if not available:
-                    break
-                if rng.random() < entry_prob:
-                    choice = rng.choice(available)
-                    pending.append((choice, pos + 1))
-                    available.remove(choice)
+        # 종가 레짐 판정 → D+1 진입 스케줄.
+        if _placebo_exposure(regime_exposure, day) <= 0.0:
+            pending = []
+            pending_regime_sell = True
+        else:
+            pending_regime_sell = False
+            slots = max_positions - len(holdings) - len(pending)
+            if slots > 0 and pos + 1 < len(days):
+                blocked = set(holdings) | {code for code, _ in pending}
+                available = [
+                    code for code in sorted(universe.get(day, [])) if code not in blocked
+                ]
+                for _ in range(slots):
+                    if not available:
+                        break
+                    if rng.random() < entry_prob:
+                        choice = rng.choice(available)
+                        pending.append((choice, pos + 1))
+                        available.remove(choice)
+        # 종가 마킹.
         held_value = 0
         for code, (qty, entry_price, _) in holdings.items():
             df = prices.get(code)
@@ -279,9 +319,12 @@ def run_placebo_baseline(  # noqa: PLR0912, PLR0913, PLR0915
     `seeds` 고정 시 완전 결정적이다. ``max_positions``가 1이면 기존
     단일 포지션 동작을 그대로 유지하고, 2 이상이면 동시 보유 슬롯을
     허용해 전략의 실제 분산도(top_k)에 맞춘 기준선을 만든다.
-    ``regime_exposure`` 누락일은 1.0, 0.0 이하인 날은 신규 진입을 막고
-    보유분을 당일 종가에 청산한다. ``limit_up_mode``는 진입 차단 판정을
-    시가/종가 중 무엇으로 할지 고른다.
+    ``regime_exposure`` 누락일은 1.0으로 간주한다. D일 종가 노출이 0.0
+    이하면 D일 종가에는 신규 진입을 예약하지 않고 다음날(D+1) 시가에
+    보유분을 청산한다(정지 종목은 유지). D일 시가 매수는 전일(D-1) 종가
+    노출이 1.0이었으면 D일 종가가 0.0이 되더라도 그대로 실행되는 인과적
+    순서를 따른다. ``limit_up_mode``는 진입 차단 판정을 시가/종가 중
+    무엇으로 할지 고른다.
     """
     if max_positions < 1:
         raise ValueError("max_positions must be at least 1")
@@ -316,34 +359,15 @@ def run_placebo_baseline(  # noqa: PLR0912, PLR0913, PLR0915
         cash = float(capital)
         holding: tuple[str, int, int, int, int] | None = None
         pending: tuple[str, int] | None = None
+        pending_regime_sell = False
         trades: list[TradeRecord] = []
         fees = 0
         equity = [float(capital)]
         for pos, day in enumerate(days):
             timestamp = pd.Timestamp(day)
-            if _placebo_exposure(regime_exposure, day) <= 0.0:
-                pending = None
-                if holding is not None:
-                    code, qty, entry_price, buy_idx, _ = holding
-                    sale = _sell_placebo_at_close(
-                        code,
-                        qty,
-                        entry_price,
-                        buy_idx,
-                        day,
-                        days,
-                        prices,
-                        cost,
-                        year_tax_table,
-                    )
-                    if sale is not None:
-                        proceeds, sale_fees, trade = sale
-                        cash += proceeds
-                        fees += sale_fees
-                        trades.append(trade)
-                        holding = None
-            else:
-                if pending is not None and pos > 0:
+            if pos > 0:
+                # 아침 시가: 전일 종가 레짐이 켜졌다면 진입 없이 보유분만 시가 청산.
+                if pending is not None and not pending_regime_sell:
                     code, buy_idx = pending
                     pending = None
                     df = prices.get(code)
@@ -368,29 +392,59 @@ def run_placebo_baseline(  # noqa: PLR0912, PLR0913, PLR0915
                                         buy_idx,
                                         buy_idx + hold_days,
                                     )
-                if holding is not None and pos >= holding[4]:
-                    code, qty, entry_price, buy_idx, _ = holding
+                # 아침 시가: 전일 종가 레짐 0 → 보유분 시가 청산(정지 종목은 유지).
+                if pending_regime_sell:
+                    if holding is not None:
+                        code, qty, entry_price, buy_idx, _ = holding
+                        sale = _sell_placebo_at_open(
+                            code,
+                            qty,
+                            entry_price,
+                            buy_idx,
+                            day,
+                            days,
+                            prices,
+                            cost,
+                            year_tax_table,
+                        )
+                        if sale is not None:
+                            proceeds, sale_fees, trade = sale
+                            cash += proceeds
+                            fees += sale_fees
+                            trades.append(trade)
+                            holding = None
+                    pending_regime_sell = False
+            # 종가 만기 청산(정지·결측 봉이면 보유 유지).
+            if holding is not None and pos >= holding[4]:
+                code, qty, entry_price, buy_idx, _ = holding
+                sale = _sell_placebo_at_close(
+                    code,
+                    qty,
+                    entry_price,
+                    buy_idx,
+                    day,
+                    days,
+                    prices,
+                    cost,
+                    year_tax_table,
+                )
+                if sale is not None:
+                    proceeds, sale_fees, trade = sale
+                    cash += proceeds
+                    fees += sale_fees
+                    trades.append(trade)
                     holding = None
-                    sale = _sell_placebo_at_close(
-                        code,
-                        qty,
-                        entry_price,
-                        buy_idx,
-                        day,
-                        days,
-                        prices,
-                        cost,
-                        year_tax_table,
-                    )
-                    if sale is not None:
-                        proceeds, sale_fees, trade = sale
-                        cash += proceeds
-                        fees += sale_fees
-                        trades.append(trade)
+            # 종가 레짐 판정 → D+1 진입 스케줄.
+            if _placebo_exposure(regime_exposure, day) <= 0.0:
+                pending = None
+                pending_regime_sell = True
+            else:
+                pending_regime_sell = False
                 if holding is None and pending is None and pos + 1 < len(days):
                     candidates = sorted(universe.get(day, []))
                     if candidates and rng.random() < entry_prob:
                         pending = (rng.choice(candidates), pos + 1)
+            # 종가 마킹.
             held_value = 0
             if holding is not None:
                 df = prices.get(holding[0])

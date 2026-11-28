@@ -92,7 +92,9 @@ def test_newey_west_lag_is_consistent_for_overlapping_ma_returns() -> None:
     # H개 일수익률의 합은 계수 합이 H인 MA(H-1)이므로 장기분산은 H^2*sigma^2.
     true_long_run_variance = (overlap**2) * shock_std**2
     theoretical_t = sample_mean / math.sqrt(true_long_run_variance / n)
-    hac_t = _newey_west_t_stat(list(overlapping), max_lag=38)
+    hac_t = _newey_west_t_stat(
+        list(overlapping), max_lag=_hac_max_lag(overlap, len(overlapping))
+    )
     ratio = hac_t / theoretical_t
     assert HAC_RATIO_MIN <= ratio <= HAC_RATIO_MAX
 

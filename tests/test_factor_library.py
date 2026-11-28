@@ -1,6 +1,7 @@
 """Strategy Discovery v2 — 사전 등록 팩터 패널·합성팩터 테스트."""
 from __future__ import annotations
 
+import time
 from datetime import date
 
 import numpy as np
@@ -24,6 +25,7 @@ from src.rule_engine.factor_library import (
 
 CLIP_LIMIT = 3.0
 DEFAULT_REBALANCE_DAYS = 20
+PIT_PANEL_TIME_BUDGET_S = 2.0
 
 
 def _frame(
@@ -181,6 +183,55 @@ def test_pit_quality_same_day_amended_record_wins_deterministically() -> None:
     ]
     panel = panel_pit_quality({"A": df}, [day], records)
     assert panel.iloc[0, 0] == pytest.approx(0.5)
+
+
+def test_pit_quality_mixed_tickers_none_debt_keeps_half_score() -> None:
+    """교차 종목 float 열 강제 변환으로 debt_ratio=None이 -1.0으로 오염되면 안 된다."""
+    df_a = _frame([10_000.0] * 80)
+    df_b = _frame([10_000.0] * 80)
+    day = df_a.index[30].date()
+    records = [
+        PitFundamentalRecord("A", date(2022, 1, 3), 100.0, None),
+        PitFundamentalRecord("B", date(2022, 1, 3), 100.0, 150.0),
+    ]
+    panel = panel_pit_quality({"A": df_a, "B": df_b}, [day], records)
+    assert panel.loc[pd.Timestamp(day), "A"] == pytest.approx(0.5)
+    assert panel.loc[pd.Timestamp(day), "B"] == pytest.approx(0.5)
+
+
+def test_pit_quality_panel_scales_linear_not_quadratic() -> None:
+    """100 종목 x 500일 패널이 2초 이내에 완성되고 동일자 정정은 마지막 기록이 이긴다."""
+    n_days = 500
+    idx = pd.bdate_range("2022-01-03", periods=20 + n_days)
+    days = [ts.date() for ts in idx[20 : 20 + n_days]]
+    codes = [f"C{i:03d}" for i in range(100)]
+    prices = {
+        code: pd.DataFrame(
+            {
+                "open": [10_000.0] * len(idx),
+                "high": [10_100.0] * len(idx),
+                "low": [9_900.0] * len(idx),
+                "close": [10_000.0] * len(idx),
+                "volume": [100_000_000.0] * len(idx),
+            },
+            index=idx,
+        )
+        for code in codes
+    }
+    records = [
+        PitFundamentalRecord(code, day, 100.0, 150.0)
+        for code in codes
+        for day in days
+    ]
+    # C000 첫날 정정공시: 마지막 기록(부채비율 100)이 승리해야 한다.
+    records.append(PitFundamentalRecord(codes[0], days[0], 200.0, 100.0))
+    start = time.perf_counter()
+    panel = panel_pit_quality(prices, days, records)
+    elapsed = time.perf_counter() - start
+    assert elapsed < PIT_PANEL_TIME_BUDGET_S
+    assert panel.loc[pd.Timestamp(days[0]), codes[0]] == pytest.approx(
+        1.0 - 100.0 / 300.0
+    )
 
 
 def test_cross_sectional_zscore_clips_and_nan_rules() -> None:

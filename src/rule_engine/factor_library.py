@@ -250,46 +250,47 @@ def panel_pit_quality(
     *,
     max_debt_ratio: float = DEFAULT_MAX_DEBT_RATIO,
 ) -> pd.DataFrame:
-    """D일까지 공시된 최신 PIT 재무만 사용하는 품질 패널."""
+    """D일까지 공시된 최신 PIT 재무만 사용하는 품질 패널.
+
+    레코드를 순수 파이썬에서 종목별로 그룹화·정렬·중복 제거한 뒤 점수를
+    계산한다. 교차 종목 float 열 강제 변환으로 `debt_ratio=None`이 NaN이
+    되어 -1.0으로 오염되는 것을 막고, 정렬은 종목별 1회라 O(N_codes*N_days)
+    중첩 정렬을 제거한다.
+    """
     if max_debt_ratio <= 0.0:
         raise ValueError("max_debt_ratio must be positive")
     target = pd.DatetimeIndex([pd.Timestamp(day) for day in days]).sort_values()
-    frame = pd.DataFrame(
-        {
-            "code": [record.code for record in pit_records],
-            "available_date": [
-                pd.Timestamp(record.available_date) for record in pit_records
-            ],
-            "operating_income": [
-                record.operating_income for record in pit_records
-            ],
-            "debt_ratio": [record.debt_ratio for record in pit_records],
-        }
-    )
-    frame = frame.sort_values("available_date", kind="stable")
+    by_code: dict[str, list[PitFundamentalRecord]] = {}
+    for record in pit_records:
+        by_code.setdefault(record.code, []).append(record)
 
     def compute(code: str, df: pd.DataFrame) -> pd.Series | None:
-        code_records = frame[frame["code"] == code]
-        if code_records.empty:
+        records = by_code.get(code)
+        if not records:
             return None
-        qualities: list[float] = []
-        for day in target:
-            eligible = code_records[
-                code_records["available_date"] <= day
-            ].sort_values("available_date", kind="stable")
-            if eligible.empty:
-                qualities.append(float("nan"))
-                continue
-            latest = eligible.drop_duplicates(subset=["code"], keep="last").iloc[-1]
-            qualities.append(
-                _pit_quality_value(
-                    latest["operating_income"],
-                    latest["debt_ratio"],
-                    max_debt_ratio,
-                )
+        # 파이썬 Timsort는 안정 정렬이므로 같은 날 정정공시는 입력 순서가 유지된다.
+        records.sort(key=lambda r: r.available_date)
+        dedup: dict[date, PitFundamentalRecord] = {}
+        for record in records:
+            dedup[record.available_date] = record
+        unique_days = sorted(dedup)
+        dates = [pd.Timestamp(day) for day in unique_days]
+        qualities = [
+            _pit_quality_value(
+                dedup[day].operating_income, dedup[day].debt_ratio, max_debt_ratio
             )
-        values = pd.Series(qualities, index=target)
-        return values.reindex(df.index)
+            for day in unique_days
+        ]
+        src_df = pd.DataFrame({"available_date": dates, "quality": qualities})
+        target_df = pd.DataFrame({"date": target})
+        merged = pd.merge_asof(
+            target_df,
+            src_df,
+            left_on="date",
+            right_on="available_date",
+            direction="backward",
+        )
+        return pd.Series(merged["quality"].to_numpy(), index=target).reindex(df.index)
 
     return _assemble(prices, days, compute)
 
