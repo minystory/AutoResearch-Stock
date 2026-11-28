@@ -151,3 +151,42 @@
   심사한다.
 - **실행 모드**: `ExecutorMode.PAPER_ONLY` 고정. Stage 2 통과도 실거래
   활성화가 아니라 paper 승격 자격이다.
+
+---
+
+## 5. v2.0.1 리뷰 반영 이력 (2026-11-29)
+
+`pro-reviewer` 지적(H1 + M1–M6 + L1/L6/L7/L8/L9)을 TDD로 반영했다.
+원본 IS 기준선(`docs/research/strategy-discovery-v2-is-20261129.md`·
+`.json`, `docs/research/experiment_ledger.jsonl`)은 **수정·재실행하지
+않았다**(41a6e76 대비 diff 0).
+
+- **H1 자본잠식**: DART `equity <= 0`이면 유한한
+  `CAPITAL_IMPAIRED_DEBT_RATIO=1,000,000`으로 표시한다. 음수·비유한
+  부채비율은 `filter_pit_fundamentals`와 `_pit_quality_value`에서
+  배제/`-1.0` 처리한다. `Infinity`/음수 부채비율이 품질 점수를
+  높이는 경로를 차단했다.
+- **M1 플라시보 진입률**: `free_slot_days = n_days * slots - trades * hold`
+  기준으로 `entry_prob`를 계산해 0.5 상한 포화를 제거했다.
+- **M2/L1 플라시보 레짐·상한가**: `run_placebo_baseline`에
+  `limit_up_mode`, `regime_exposure`를 추가했다. 노출 0 이하인 날은
+  신규 진입을 막고 보유분을 당일 종가에 청산한다(누락일 1.0).
+- **M3 DSR 시도 수**: 후보 순서와 무관한 패밀리 단위
+  `family_trials = prior + len(panels) * (2 if regime_defense else 1)`를
+  모든 후보에 동일 적용한다. 전역 원장 집계는 의도적으로 보수적이다.
+- **M4 HAC 시차**: H=1은 0, H>1은
+  `min(n-2, max(2*(H-1), int(4*(n/100)^(2/9))))`를 사용해 겹치는
+  MA(H-1) 수익률의 자기상관을 보정한다.
+- **M5 후방 호환**: `evaluate_factor_ic` 기본값을
+  `expected_sign=0, use_hac=False`로 되돌려 기존 iid t·절댓값 계약을
+  100% 유지한다. v2 CLI만 `expected_sign=spec.expected_sign,
+  use_hac=True`를 명시한다.
+- **M6 DART PIT 계약**: `rcept_dt_by_code` 매핑 필수, 비어 있지 않은
+  `year: str`, `reprt_code` 전달, `fs_div`(CFS/OFS) 우선 필터를 적용했다.
+  정정공시는 정정 접수일을 써야 한다는 주의를 docstring에 명시했다.
+- **L6**: KIS 수급 빈 결과는 pkl 캐시를 쓰지 않는다.
+- **L7**: PIT 동일자 정정 레코드는 stable sort 후 마지막 레코드가
+  결정적으로 선택된다.
+- **L8**: 모듈 docstring의 유동성 기준을 50억 원으로 정정했다.
+- **L9**: `evaluate_block_wfo`는 파라미터 재적합 없는 비중첩 블록
+  안정성 검사임을 docstring에 명시했다.

@@ -20,6 +20,7 @@ from src.collector.investor_flow import PitFundamentalRecord
 
 DART_API_KEY_ENV = "DART_API_KEY"
 DART_DATE_LENGTH = 8
+CAPITAL_IMPAIRED_DEBT_RATIO = 1_000_000.0
 OPERATING_INCOME_NAMES = ("영업이익", "영업이익(손실)")
 OPERATING_INCOME_IDS = (
     "ifrs-full_ProfitLossFromOperatingActivities",
@@ -122,11 +123,16 @@ def parse_fnltt_rows(
     *,
     code: str,
     rcept_dt: str,
+    fs_div: str = "CFS",
 ) -> PitFundamentalRecord | None:
     """DART 재무제표 행을 PIT 레코드로 변환한다.
 
-    영업이익과 부채비율(부채총계/자본총계 x 100 또는 명시 부채비율)을
-    파싱한다. 둘 다 없으면 None을 돌려준다.
+    ``fs_div``가 행에 존재하면 요청한 재무제표 구분(CFS 연결/ OFS 별도)을
+    우선 사용하고, 일치 행이 없을 때만 전체 행으로 후퇴한다. ``sj_div``
+    (재무상태표/손익계산서 등)와 정정공시는 호출자가 실제 접수일
+    (``rcept_dt``)을 정정 접수일로 넘겨 처리해야 한다. 자본총계가 0 이하인
+    자본잠식은 유한한 ``CAPITAL_IMPAIRED_DEBT_RATIO``로 표시해 JSON에
+    ``Infinity``/``NaN``이 남지 않게 한다.
     """
     if not rows:
         return None
@@ -139,19 +145,33 @@ def parse_fnltt_rows(
     except (TypeError, ValueError) as exc:
         raise ValueError(f"invalid rcept_dt: {rcept_dt!r}") from exc
 
+    matching_statement = [
+        row
+        for row in rows
+        if str(row.get("fs_div", "")).strip() == fs_div
+    ]
+    if matching_statement:
+        rows = matching_statement
+
     operating_income = _find_amount(
         rows,
         names=OPERATING_INCOME_NAMES,
         account_ids=OPERATING_INCOME_IDS,
     )
     debt_ratio = _find_amount(rows, names=("부채비율",), account_ids=())
-    if debt_ratio is None:
-        liabilities = _find_amount(
-            rows, names=LIABILITY_NAMES, account_ids=LIABILITY_IDS
-        )
-        equity = _find_amount(rows, names=EQUITY_NAMES, account_ids=EQUITY_IDS)
-        if liabilities is not None and equity is not None and equity != 0.0:
-            debt_ratio = liabilities / equity * 100.0
+    liabilities = _find_amount(
+        rows, names=LIABILITY_NAMES, account_ids=LIABILITY_IDS
+    )
+    equity = _find_amount(rows, names=EQUITY_NAMES, account_ids=EQUITY_IDS)
+    if (
+        debt_ratio is None
+        and liabilities is not None
+        and equity is not None
+        and equity != 0.0
+    ):
+        debt_ratio = liabilities / equity * 100.0
+    if equity is not None and equity <= 0.0:
+        debt_ratio = CAPITAL_IMPAIRED_DEBT_RATIO
     if operating_income is None and debt_ratio is None:
         return None
     return PitFundamentalRecord(
@@ -187,12 +207,23 @@ def collect_dart_pit_for_codes(  # noqa: PLR0913 — 주입식 콜백 계약
     codes: Sequence[str],
     *,
     fetch_corp_map: Callable[[], bytes | Mapping[str, str]],
-    fetch_accounts: Callable[[str, str], Sequence[Mapping[str, Any]]],
-    rcept_dt: str | Mapping[str, str],
-    year: int | str = "",
+    fetch_accounts: Callable[[str, str, str], Sequence[Mapping[str, Any]]],
+    rcept_dt_by_code: Mapping[str, str],
+    year: str,
+    reprt_code: str = "11011",
     api_key: str | None = None,
 ) -> list[PitFundamentalRecord]:
-    """주입식 콜백으로 종목별 PIT 레코드를 수집한다(오프라인 테스트 가능)."""
+    """주입식 콜백으로 종목별 PIT 레코드를 수집한다(오프라인 테스트 가능).
+
+    ``rcept_dt_by_code``는 종목별 **실제 접수일** 매핑이어야 한다. 정정·
+    재작성 공시는 원공시일이 아니라 정정 접수일을 사용해야 미래 정보가
+    과거에 노출되지 않는다. ``year``와 ``reprt_code``는 DART 조회 조건이며
+    ``fetch_accounts(corp_code, year, reprt_code)``로 전달된다.
+    """
+    if not isinstance(rcept_dt_by_code, Mapping):
+        raise TypeError("rcept_dt_by_code must be a mapping of code -> rcept_dt")
+    if not isinstance(year, str) or not year.strip():
+        raise ValueError("year must be a non-empty string")
     del api_key  # 실제 호출 콜백이 키를 소유한다. 여기서는 값은 사용하지 않는다.
     raw_map = fetch_corp_map()
     corp_map = raw_map if isinstance(raw_map, Mapping) else parse_corp_code_xml(raw_map)
@@ -201,10 +232,10 @@ def collect_dart_pit_for_codes(  # noqa: PLR0913 — 주입식 콜백 계약
         corp_code = corp_map.get(code)
         if not corp_code:
             continue
-        receipt = rcept_dt.get(code) if isinstance(rcept_dt, Mapping) else rcept_dt
+        receipt = rcept_dt_by_code.get(code)
         if not receipt:
             continue
-        rows = fetch_accounts(corp_code, str(year))
+        rows = fetch_accounts(corp_code, year, reprt_code)
         record = parse_fnltt_rows(rows, code=code, rcept_dt=receipt)
         if record is not None:
             records.append(record)

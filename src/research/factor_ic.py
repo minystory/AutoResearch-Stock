@@ -171,6 +171,18 @@ def _quintile_monotonicity(scores: pd.Series, rets: pd.Series) -> float | None:
     return float(correlation)
 
 
+def _hac_max_lag(horizon: int, n: int) -> int:
+    """겹치는 MA(horizon-1) 수익률을 보정하는 HAC 최대 시차.
+
+    H=1은 자기상관이 없으므로 0, H>1은 이론적 겹침(2*(H-1))과
+    표본 크기 기반 Newey-West 규칙을 함께 고려한다. n<=2는 0이다.
+    """
+    if n <= MIN_HAC_OBSERVATIONS or horizon <= 1:
+        return 0
+    data_dependent = int(4.0 * (n / 100.0) ** (2.0 / 9.0))
+    return min(n - 2, max(2 * (horizon - 1), data_dependent))
+
+
 def _summarize(
     horizon: int,
     ics: list[float],
@@ -189,7 +201,9 @@ def _summarize(
         ic_std = 0.0
     ic_ir = mean_ic / ic_std * math.sqrt(TRADING_DAYS_PER_YEAR) if ic_std > 0 else 0.0
     ic_t_stat = mean_ic / (ic_std / math.sqrt(n)) if ic_std > 0 else 0.0
-    hac_t_stat = _newey_west_t_stat(ics, max_lag=max(0, horizon - 1))
+    hac_t_stat = _newey_west_t_stat(
+        ics, max_lag=_hac_max_lag(horizon, n)
+    )
     spread = sum(spreads) / len(spreads) if spreads else 0.0
     monotonicity = (
         sum(monotonicities) / len(monotonicities) if monotonicities else 0.0
@@ -214,15 +228,17 @@ def evaluate_factor_ic(  # noqa: PLR0913 — 기존 공개 계약 유지
     *,
     horizons: tuple[int, ...] = (1, 5, 10, 20),
     min_cross_section: int = 10,
-    expected_sign: int = 1,
+    expected_sign: int = 0,
+    use_hac: bool = False,
     limit_up_mode: LimitUpMode = "close",
 ) -> FactorIcReport:
     """팩터 패널의 횡단면 Rank IC를 기간별로 집계한다.
 
     일자별 교집합 종목이 `min_cross_section` 미만이거나 스코어·수익률
     표준편차가 0이면 해당 일자를 건너뛴다(NaN 전파 없음).
-    Fast-Fail은 사전 등록한 `expected_sign` 방향과 HAC t-통계량을 함께
-    사용한다. ``expected_sign=0``은 절댓값 기준이다.
+    기본값(``expected_sign=0, use_hac=False``)은 기존 iid t-통계량과
+    절댓값 기준 Fast-Fail을 그대로 유지한다. ``use_hac=True``이면
+    Newey-West HAC t-통계량과 사전 등록 방향(``expected_sign``)을 쓴다.
     """
     if expected_sign not in (-1, 0, 1):
         raise ValueError("expected_sign must be one of -1, 0, 1")
@@ -258,22 +274,22 @@ def evaluate_factor_ic(  # noqa: PLR0913 — 기존 공개 계약 유지
             if monotonicity is not None:
                 monotonicities.append(monotonicity)
         results.append(_summarize(horizon, ics, spreads, monotonicities))
-    if expected_sign == 1:
-        passed = any(
-            m.mean_ic >= FAST_FAIL_MIN_ABS_IC
-            and m.hac_t_stat >= FAST_FAIL_MIN_ABS_T_STAT
-            for m in results
+    def _uses_threshold(metrics: HorizonIcMetrics) -> bool:
+        t_stat = metrics.hac_t_stat if use_hac else metrics.ic_t_stat
+        if expected_sign == 1:
+            return (
+                metrics.mean_ic >= FAST_FAIL_MIN_ABS_IC
+                and t_stat >= FAST_FAIL_MIN_ABS_T_STAT
+            )
+        if expected_sign == -1:
+            return (
+                metrics.mean_ic <= -FAST_FAIL_MIN_ABS_IC
+                and t_stat <= -FAST_FAIL_MIN_ABS_T_STAT
+            )
+        return (
+            abs(metrics.mean_ic) >= FAST_FAIL_MIN_ABS_IC
+            and abs(t_stat) >= FAST_FAIL_MIN_ABS_T_STAT
         )
-    elif expected_sign == -1:
-        passed = any(
-            m.mean_ic <= -FAST_FAIL_MIN_ABS_IC
-            and m.hac_t_stat <= -FAST_FAIL_MIN_ABS_T_STAT
-            for m in results
-        )
-    else:
-        passed = any(
-            abs(m.mean_ic) >= FAST_FAIL_MIN_ABS_IC
-            and abs(m.hac_t_stat) >= FAST_FAIL_MIN_ABS_T_STAT
-            for m in results
-        )
+
+    passed = any(_uses_threshold(metrics) for metrics in results)
     return FactorIcReport(factor_name, tuple(results), passed)

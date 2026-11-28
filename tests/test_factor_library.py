@@ -161,6 +161,28 @@ def test_pit_quality_only_uses_records_available_by_day() -> None:
     )
 
 
+def test_pit_quality_penalizes_negative_or_nonfinite_debt() -> None:
+    df = _frame([10_000.0] * 80)
+    day = df.index[30].date()
+    negative = PitFundamentalRecord("A", date(2022, 1, 3), 100.0, -1_000.0)
+    nonfinite = PitFundamentalRecord("A", date(2022, 1, 3), 100.0, float("nan"))
+    negative_panel = panel_pit_quality({"A": df}, [day], [negative])
+    nonfinite_panel = panel_pit_quality({"A": df}, [day], [nonfinite])
+    assert negative_panel.iloc[0, 0] == -1.0
+    assert nonfinite_panel.iloc[0, 0] == -1.0
+
+
+def test_pit_quality_same_day_amended_record_wins_deterministically() -> None:
+    df = _frame([10_000.0] * 80)
+    day = df.index[30].date()
+    records = [
+        PitFundamentalRecord("A", date(2022, 1, 3), -1.0, 10.0),
+        PitFundamentalRecord("A", date(2022, 1, 3), 100.0, 150.0),
+    ]
+    panel = panel_pit_quality({"A": df}, [day], records)
+    assert panel.iloc[0, 0] == pytest.approx(0.5)
+
+
 def test_cross_sectional_zscore_clips_and_nan_rules() -> None:
     panel = pd.DataFrame(
         {

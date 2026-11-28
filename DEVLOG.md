@@ -1,6 +1,40 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-11-29] 작업자: AI Agent (DeepSeek V4.1 Flash) — pro-reviewer H1 + M1–M6 + L1/L6/L7/L8/L9 수정
+
+### 변경 파일
+- `src/collector/dart_pit.py` — 자본잠식 유한 부채비율, `fs_div` 필터, `rcept_dt_by_code`/`year`/`reprt_code` 계약
+- `src/rule_engine/factor_library.py` — 음수/비유한 부채비율 `-1.0`, PIT 동일자 정정 stable 정렬, 50억 원 docstring
+- `src/rule_engine/alpha_candidates.py` — 음수/비유한/과다 부채비율 배제
+- `src/research/factor_ic.py` — 겹침 MA용 HAC 시차, `expected_sign=0, use_hac=False` 레거시 기본값 복원
+- `src/research/edge_stress.py` — 플라시보 `limit_up_mode`·`regime_exposure`, 청산 헬퍼
+- `src/research/validation_v2.py` — DSR/원장/WFO docstring 명확화
+- `src/collector/kis_flow.py` — 빈 결과 캐시 금지, 거래대금 단위 주석
+- `scripts/run_strategy_discovery_v2.py` — free-slot 진입확률, 패밀리 단위 `n_trials`, v2 `use_hac=True`
+- 테스트: `test_collectors_non_pykrx.py`, `test_factor_library.py`, `test_investor_flow_and_pit.py`, `test_factor_ic_v2.py`, `test_edge_stress.py`, `test_run_strategy_discovery_v2.py`
+- `docs/superpowers/specs/2026-11-29-strategy-process-v2-design.md` — v2.0.1 리뷰 반영 이력
+
+### 작업 내용 (What)
+pro-reviewer 지적을 TDD(RED→GREEN)로 반영했다. DART 자본총계 0 이하는 유한한 `CAPITAL_IMPAIRED_DEBT_RATIO`로 표시하고 음수·비유한 부채비율을 필터/품질 점수에서 fail-closed 했다. 플라시보는 자유 슬롯 기준 진입확률, 시가/종가 상한가 모드, 레짐 노출 0 청산을 지원한다. DSR `n_trials`는 후보 순서와 무관한 패밀리 단위로 고정했고, HAC 시차는 겹치는 MA(H-1)를 반영하며, `evaluate_factor_ic` 기본값은 기존 iid t·절댓값 계약으로 복원했다. DART PIT는 종목별 접수일 매핑·연도·보고서 코드·재무제표 구분을 명시적으로 요구한다. **원본 IS 기준선 3파일은 수정·재실행하지 않았다.**
+
+### 작업 이유 (Why)
+리뷰 지적은 통계적 편향(HAC 시차, DSR 시도 수), 수집기 룩어헤드/자본잠식 왜곡, 플라시보 불일치, 레거시 호환성 파괴를 다룬다. 특히 음수 부채비율이 품질 점수를 높이거나 자본잠식이 JSON `Infinity`로 남는 경로, 플라시보가 0.5 상한에 포화되는 경로를 제거해야 IS 판정의 신뢰가 유지된다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 기존 공개 시그니처 유지. `evaluate_factor_ic` 기본값은 레거시 계약으로 복원, `run_placebo_baseline` 신규 인자는 기본값으로 기존 동작 유지.
+- [x] Feature flag 적용 — `limit_up_mode="close"`, `regime_exposure=None`, `use_hac=False` 기본값.
+- [x] 테스트 추가 — H1/M1–M6/L1/L6/L7 회귀 테스트 추가, 기존 테스트 유지.
+- [x] OOS 격리 — `OOS_CUTOFF=2024-01-01` 유지, 실데이터 재실행 없음.
+- [x] 기준선 보존 — `strategy-discovery-v2-is-20261129.*`·`experiment_ledger.jsonl` 41a6e76 대비 diff 0.
+- [x] S-003 동결 — `trading_engine/` 및 금지 파일 diff 0.
+
+### 미완료 / 다음 작업
+- 수정된 통계·플라시보 정의로 새 IS 기준선이 필요하면 별도 승인 후 1회 실행(기존 기준선 덮어쓰기 금지).
+- `--flow-cache`·`--pit-file` 실데이터 연결.
+- push/merge 금지.
+
+---
 ## [2026-11-29] 작업자: AI Agent (DeepSeek V4.1 Flash) — Strategy Discovery Process v2 구현·IS 기준선 1회 실행
 
 ### 변경 파일

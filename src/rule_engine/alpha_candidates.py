@@ -157,7 +157,11 @@ def filter_pit_fundamentals(
             continue
         if known.operating_income is not None and known.operating_income <= 0:
             continue
-        if known.debt_ratio is not None and known.debt_ratio > max_debt_ratio:
+        if known.debt_ratio is not None and (
+            not math.isfinite(known.debt_ratio)
+            or known.debt_ratio < 0.0
+            or known.debt_ratio > max_debt_ratio
+        ):
             continue
         qualified.add(code)
     return qualified

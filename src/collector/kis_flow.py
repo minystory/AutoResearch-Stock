@@ -3,6 +3,8 @@
 KIS API 응답의 외국인·기관 순매수 대금을 표준 컬럼으로 정규화하고
 기존 investor_flow 캐시 규약(`{ticker}_{start}_{end}.pkl`)을 그대로
 재사용한다. 네트워크 호출은 주입식 `fetch_rows`로 분리한다.
+``frgn_ntby_tr_pbmn``/``orgn_ntby_tr_pbmn``은 거래대금(백만 원 단위)
+컬럼이며 수량 컬럼과 혼용하지 않는다.
 """
 from __future__ import annotations
 
@@ -80,7 +82,7 @@ def fetch_kis_investor_flow(
             return cached
     rows = fetch_rows(ticker, start, end)
     out = normalize_kis_investor_rows(rows)
-    if cache_dir is not None:
+    if cache_dir is not None and not out.empty:
         Path(cache_dir).mkdir(parents=True, exist_ok=True)
         out.to_pickle(_cache_path(cache_dir, ticker, start, end))
     return out

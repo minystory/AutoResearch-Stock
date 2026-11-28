@@ -1,7 +1,7 @@
 """Strategy Discovery v2 — 사전 등록 팩터 패널 라이브러리.
 
 모든 패널 빌더는 D일까지의 봉만 사용한다(룩어헤드 0). 유동성(ADTV20)
-5억 원 미만·거래정지(open<=0) 종목은 NaN으로 마스킹한다. 단일 종목
+50억 원 미만·거래정지(open<=0) 종목은 NaN으로 마스킹한다. 단일 종목
 시계열의 롤링 연산은 인과적이므로 미래 봉을 변형해도 과거 행은
 바뀌지 않는다.
 """
@@ -219,14 +219,20 @@ def _pit_quality_value(
     debt_ratio: float | None,
     max_debt_ratio: float,
 ) -> float:
-    """PIT 재무 레코드 하나를 방어적 품질 점수로 변환한다."""
-    debt = None if debt_ratio is None or pd.isna(debt_ratio) else float(debt_ratio)
+    """PIT 재무 레코드 하나를 방어적 품질 점수로 변환한다.
+
+    음수·비유한 부채비율은 자본잠식/데이터 오류로 간주해 -1.0으로
+    fail-closed 한다.
+    """
+    debt = None if debt_ratio is None else float(debt_ratio)
     income = (
         None
         if operating_income is None or pd.isna(operating_income)
         else float(operating_income)
     )
-    if debt is not None and debt > max_debt_ratio:
+    if debt is not None and (
+        not math.isfinite(debt) or debt < 0.0 or debt > max_debt_ratio
+    ):
         return -1.0
     if income is None:
         return float("nan")
@@ -248,45 +254,41 @@ def panel_pit_quality(
     if max_debt_ratio <= 0.0:
         raise ValueError("max_debt_ratio must be positive")
     target = pd.DatetimeIndex([pd.Timestamp(day) for day in days]).sort_values()
-    records_by_code: dict[str, list[PitFundamentalRecord]] = {}
-    for record in pit_records:
-        records_by_code.setdefault(record.code, []).append(record)
+    frame = pd.DataFrame(
+        {
+            "code": [record.code for record in pit_records],
+            "available_date": [
+                pd.Timestamp(record.available_date) for record in pit_records
+            ],
+            "operating_income": [
+                record.operating_income for record in pit_records
+            ],
+            "debt_ratio": [record.debt_ratio for record in pit_records],
+        }
+    )
+    frame = frame.sort_values("available_date", kind="stable")
 
     def compute(code: str, df: pd.DataFrame) -> pd.Series | None:
-        records = records_by_code.get(code)
-        if not records:
+        code_records = frame[frame["code"] == code]
+        if code_records.empty:
             return None
-        frame = pd.DataFrame(
-            {
-                "available_date": [
-                    pd.Timestamp(record.available_date) for record in records
-                ],
-                "operating_income": [record.operating_income for record in records],
-                "debt_ratio": [record.debt_ratio for record in records],
-            }
-        ).sort_values("available_date")
-        frame = frame.drop_duplicates("available_date", keep="last")
-        quality = pd.Series(
-            [
-                _pit_quality_value(income, debt, max_debt_ratio)
-                for income, debt in zip(
-                    frame["operating_income"], frame["debt_ratio"], strict=True
+        qualities: list[float] = []
+        for day in target:
+            eligible = code_records[
+                code_records["available_date"] <= day
+            ].sort_values("available_date", kind="stable")
+            if eligible.empty:
+                qualities.append(float("nan"))
+                continue
+            latest = eligible.drop_duplicates(subset=["code"], keep="last").iloc[-1]
+            qualities.append(
+                _pit_quality_value(
+                    latest["operating_income"],
+                    latest["debt_ratio"],
+                    max_debt_ratio,
                 )
-            ],
-            index=pd.DatetimeIndex(frame["available_date"]),
-        )
-        right = pd.DataFrame(
-            {"day": quality.index, "quality": quality.values}
-        ).sort_values("day")
-        merged = pd.merge_asof(
-            pd.DataFrame({"day": target}),
-            right,
-            on="day",
-            direction="backward",
-        )
-        values = pd.Series(
-            merged["quality"].to_numpy(dtype=float), index=target
-        )
+            )
+        values = pd.Series(qualities, index=target)
         return values.reindex(df.index)
 
     return _assemble(prices, days, compute)

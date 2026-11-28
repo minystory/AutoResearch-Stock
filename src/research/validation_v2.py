@@ -10,6 +10,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 import pandas as pd
 
@@ -87,6 +88,9 @@ def deflated_sharpe_ratio(
 
     다중 검정 횟수 ``n_trials``가 늘수록 기대 최대 Sharpe 벤치마크가
     커져 DSR은 단조 감소한다. 표본 부족·상수열·비정상 입력은 0.0이다.
+    ``sigma_trials = 1 / sqrt(n - 1)``은 시도 간 분산을 모를 때 쓰는
+    이론적 null-variance 근사이며, 원장 기반 전역 시도 수는 재실행을
+    포함해 의도적으로 보수적이다.
     """
     del periods_per_year  # 입력 수익률은 이미 기간 단위다.
     values = [float(value) for value in returns]
@@ -129,10 +133,12 @@ def evaluate_block_wfo(
     block_days: int = 126,
     purge_days: int = 5,
 ) -> BlockWfoSummary:
-    """비중첩 블록별 Sharpe·MDD를 집계한다.
+    """비중첩 블록별 Sharpe·MDD를 집계하는 블록 안정성 검사.
 
-    블록 사이 ``purge_days`` 거래일을 건너뛰어 인접 블록의 정보 누출을
-    줄인다. 전체 블록을 만들 수 없으면 fail-closed 0건을 돌려준다.
+    블록 내부에서 파라미터를 재적합하지 않는 단순 안정성 점검이며,
+    워크포워드 최적화가 아니다. 블록 사이 ``purge_days`` 거래일을
+    건너뛰어 인접 블록의 정보 누출을 줄인다. 전체 블록을 만들 수 없으면
+    fail-closed 0건을 돌려준다.
     """
     if block_days < MIN_BLOCK_DAYS:
         raise ValueError(f"block_days must be at least {MIN_BLOCK_DAYS}")
@@ -193,8 +199,9 @@ def _residual_alpha(
     normalized.index = pd.to_datetime(normalized.index)
     start = normalized.index.min().date()
     end = normalized.index.max().date()
-    return compute_residual_attribution(
-        normalized, market, start=start, end=end
+    return cast(
+        "Mapping[str, object]",
+        compute_residual_attribution(normalized, market, start=start, end=end),
     )
 
 
@@ -319,7 +326,11 @@ def evaluate_strategy_v2_gate(  # noqa: PLR0912, PLR0913, PLR0915
 
 
 def count_ledger_trials(path: Path) -> int:
-    """실험 원장의 유효 JSON 라인 수를 센다(파일 부재 시 0)."""
+    """실험 원장의 유효 JSON 라인 수를 센다(파일 부재 시 0).
+
+    DSR의 전역 시도 수는 이전 실행의 원장 라인까지 포함하므로 재실행이
+    반복될수록 보수적으로 증가한다.
+    """
     if not path.exists():
         return 0
     count = 0

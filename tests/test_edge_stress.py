@@ -15,6 +15,7 @@ from src.research.attribution import decompose_returns
 from src.research.edge_stress import (
     ALPHA_T_STAT_MIN,
     EdgeStressReport,
+    _run_placebo_multi,
     evaluate_edge_stress,
     run_placebo_baseline,
 )
@@ -135,6 +136,120 @@ def test_placebo_multi_positions_is_deterministic_and_uses_capital() -> None:
     )
     assert first == second
     assert first["median_net_return_pct"] > 0.0
+
+
+def _four_day_frame(opens: list[float], closes: list[float]) -> pd.DataFrame:
+    idx = pd.bdate_range("2024-01-01", periods=4)
+    return pd.DataFrame(
+        {
+            "open": opens,
+            "high": [max(o, c) for o, c in zip(opens, closes, strict=True)],
+            "low": [min(o, c) for o, c in zip(opens, closes, strict=True)],
+            "close": closes,
+            "volume": [1_000_000] * 4,
+        },
+        index=idx,
+    )
+
+
+def test_placebo_regime_exposure_zero_blocks_entries_single_and_multi() -> None:
+    prices = _prices()
+    universe = _universe(prices)
+    exposure = dict.fromkeys(universe, 0.0)
+    single = run_placebo_baseline(
+        prices,
+        universe,
+        entry_prob=1.0,
+        hold_days=HOLD_DAYS,
+        seeds=(SEED_A,),
+        regime_exposure=exposure,
+    )
+    multi = run_placebo_baseline(
+        prices,
+        universe,
+        entry_prob=1.0,
+        hold_days=HOLD_DAYS,
+        seeds=(SEED_A,),
+        max_positions=3,
+        regime_exposure=exposure,
+    )
+    assert single["median_net_return_pct"] == 0.0
+    assert multi["median_net_return_pct"] == 0.0
+
+
+def test_placebo_limit_up_mode_open_allows_close_limit_but_blocks_open_limit() -> None:
+    close_limit = _four_day_frame([100.0, 100.0, 110.0, 110.0], [100.0, 130.0, 110.0, 110.0])
+    open_limit = _four_day_frame([100.0, 130.0, 110.0, 110.0], [100.0, 120.0, 110.0, 110.0])
+    cost = CostModel()
+    universe = {
+        stamp.date(): ["A"] for stamp in close_limit.index
+    }
+    close_mode = _run_placebo_multi(
+        {"A": close_limit},
+        universe,
+        entry_prob=1.0,
+        hold_days=1,
+        max_positions=1,
+        cost=cost,
+        year_tax_table=True,
+        seed=SEED_A,
+        capital=10_000_000,
+        limit_up_mode="close",
+    )
+    open_mode = _run_placebo_multi(
+        {"A": close_limit},
+        universe,
+        entry_prob=1.0,
+        hold_days=1,
+        max_positions=1,
+        cost=cost,
+        year_tax_table=True,
+        seed=SEED_A,
+        capital=10_000_000,
+        limit_up_mode="open",
+    )
+    assert all(
+        trade.entry_date != close_limit.index[1].date()
+        for trade in close_mode[0]
+    )
+    assert any(
+        trade.entry_date == close_limit.index[1].date()
+        for trade in open_mode[0]
+    )
+
+    open_limit_universe = {
+        stamp.date(): ["A"] for stamp in open_limit.index
+    }
+    open_limit_close = _run_placebo_multi(
+        {"A": open_limit},
+        open_limit_universe,
+        entry_prob=1.0,
+        hold_days=1,
+        max_positions=1,
+        cost=cost,
+        year_tax_table=True,
+        seed=SEED_A,
+        capital=10_000_000,
+        limit_up_mode="close",
+    )
+    open_limit_open = _run_placebo_multi(
+        {"A": open_limit},
+        open_limit_universe,
+        entry_prob=1.0,
+        hold_days=1,
+        max_positions=1,
+        cost=cost,
+        year_tax_table=True,
+        seed=SEED_A,
+        capital=10_000_000,
+        limit_up_mode="open",
+    )
+    assert open_limit_close[0]
+    assert open_limit_close[0][0].entry_date == open_limit.index[1].date()
+    assert all(
+        trade.entry_date != open_limit.index[1].date()
+        for trade in open_limit_open[0]
+    )
 
 
 def _made_output(

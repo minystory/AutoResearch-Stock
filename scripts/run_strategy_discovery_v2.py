@@ -68,7 +68,7 @@ PIT_FACTOR = FactorSpec(
     "공시 접수일 기준 영업이익·부채비율 품질이 방어적 알파를 만든다.",
 )
 PLACEBO_MAX_ENTRY_PROB = 0.5
-PLACEBO_MIN_ENTRY_PROB = 0.01
+PLACEBO_MIN_ENTRY_PROB = 0.001
 TRADING_DAYS_PER_YEAR = 252.0
 
 
@@ -264,19 +264,40 @@ def _candidate_allowed(
     return False
 
 
+def _family_trial_count(
+    prior_trials: int, n_factors: int, regime_defense: bool
+) -> int:
+    """패밀리 전체 시도 수(IC 탈락·순수/방어 변형 포함).
+
+    후보 평가 순서와 무관하게 같은 값을 모든 후보의 DSR ``n_trials``로
+    사용해 순서 의존성을 제거한다.
+    """
+    variants = 2 if regime_defense else 1
+    return prior_trials + n_factors * variants
+
+
 def _entry_probability(
     output: BacktestOutput, n_days: int, max_positions: int
 ) -> tuple[float, int]:
-    """전략 회전율에 맞춘 슬롯별 플라시보 진입확률·보유일."""
+    """전략 회전율에 맞춘 슬롯별 플라시보 진입확률·보유일.
+
+    분모는 전체 슬롯-일에서 전략이 점유한 슬롯-일을 뺀 자유 슬롯-일이다.
+    자유 슬롯에서만 신규 진입이 일어나는 플라시보 구조와 일치시킨다.
+    """
     summary = output.summary
-    denominator = max(n_days * max(1, max_positions), 1)
-    probability = (
-        summary.total_trades * max(summary.avg_hold_days, 1.0) / denominator
+    hold_days = max(1, round(summary.avg_hold_days))
+    free_slot_days = max(
+        1.0,
+        float(
+            n_days * max(1, max_positions)
+            - summary.total_trades * hold_days
+        ),
     )
+    probability = summary.total_trades / free_slot_days
     probability = min(
         PLACEBO_MAX_ENTRY_PROB, max(PLACEBO_MIN_ENTRY_PROB, probability)
     )
-    return probability, max(1, round(summary.avg_hold_days))
+    return probability, hold_days
 
 
 def _evaluate_candidate(  # noqa: PLR0913, PLR0917 — 후보 평가 컨텍스트
@@ -290,8 +311,7 @@ def _evaluate_candidate(  # noqa: PLR0913, PLR0917 — 후보 평가 컨텍스�
     regime_exposure: Mapping[date, float] | None,
     ic_report: FactorIcReport,
     *,
-    prior_trials: int,
-    trial_index: int,
+    n_trials: int,
     years_covered: float,
 ) -> tuple[
     dict[str, object],
@@ -316,6 +336,8 @@ def _evaluate_candidate(  # noqa: PLR0913, PLR0917 — 후보 평가 컨텍스�
         hold_days=hold_days,
         max_positions=args.top_k,
         capital=args.capital,
+        limit_up_mode=args.limit_up_mode,
+        regime_exposure=regime_exposure,
     )
     jitter_top_ks = sorted(
         {max(2, args.top_k - 2), args.top_k, args.top_k + 2}
@@ -345,7 +367,6 @@ def _evaluate_candidate(  # noqa: PLR0913, PLR0917 — 후보 평가 컨텍스�
         jitter_outputs=jitter_outputs,
         placebo_summary=placebo,
     )
-    n_trials = prior_trials + trial_index
     gate = evaluate_strategy_v2_gate(
         name,
         base,
@@ -610,6 +631,7 @@ def main() -> None:  # noqa: PLR0915 — CLI 오케스트레이션은 단일 진
             prices,
             min_cross_section=args.min_cross_section,
             expected_sign=specs[name].expected_sign,
+            use_hac=True,
             limit_up_mode=args.limit_up_mode,
         )
     ic_payloads = {
@@ -629,11 +651,13 @@ def main() -> None:  # noqa: PLR0915 — CLI 오케스트레이션은 단일 진
     )
     ledger_path = Path(args.ledger)
     prior_trials = count_ledger_trials(ledger_path)
+    family_trials = _family_trial_count(
+        prior_trials, len(panels), args.regime_defense
+    )
     years_covered = len(days) / TRADING_DAYS_PER_YEAR
     candidates: dict[str, dict[str, object]] = {}
     stress_gates: dict[str, dict[str, object]] = {}
     gates: dict[str, dict[str, object]] = {}
-    trial_index = 0
     for name, spec in specs.items():
         if not _candidate_allowed(
             name, ic_reports, constituents, args.run_all_candidates
@@ -643,7 +667,6 @@ def main() -> None:  # noqa: PLR0915 — CLI 오케스트레이션은 단일 진
             stress_gates[name] = stress_payload
             gates[name] = gate_payload
             continue
-        trial_index += 1
         candidate_payload, stress_payload, gate_payload, _ = _evaluate_candidate(
             name,
             panels[name],
@@ -654,8 +677,7 @@ def main() -> None:  # noqa: PLR0915 — CLI 오케스트레이션은 단일 진
             market,
             regime_exposure,
             ic_reports[name],
-            prior_trials=prior_trials,
-            trial_index=trial_index,
+            n_trials=family_trials,
             years_covered=years_covered,
         )
         candidates[name] = candidate_payload
@@ -687,6 +709,7 @@ def main() -> None:  # noqa: PLR0915 — CLI 오케스트레이션은 단일 진
             "flow_tickers": len(flows),
             "ledger": args.ledger,
             "ledger_trials_before": prior_trials,
+            "family_trials": family_trials,
             "years_covered": years_covered,
         },
         "ic_reports": ic_payloads,

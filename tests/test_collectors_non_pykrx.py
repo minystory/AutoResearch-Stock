@@ -3,14 +3,18 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import zipfile
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
+from typing import cast
 
 import pandas as pd
 import pytest
 
 from src.collector.dart_pit import (
+    CAPITAL_IMPAIRED_DEBT_RATIO,
     DART_API_KEY_ENV,
     collect_dart_pit_for_codes,
     export_pit_records_json,
@@ -24,6 +28,7 @@ from src.collector.kis_flow import (
     normalize_kis_investor_rows,
 )
 
+MAX_DEBT_RATIO = 300.0
 CORP_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
 <result>
   <list>
@@ -101,11 +106,40 @@ def test_parse_fnltt_rows_computes_operating_income_and_debt_ratio() -> None:
     ]
     zero_record = parse_fnltt_rows(zero_equity, code="A", rcept_dt="20230101")
     assert zero_record is not None
-    assert zero_record.debt_ratio is None
+    assert zero_record.debt_ratio == CAPITAL_IMPAIRED_DEBT_RATIO
 
     assert parse_fnltt_rows([], code="A", rcept_dt="20230101") is None
     with pytest.raises(ValueError):
         parse_fnltt_rows(rows, code="A", rcept_dt="bad-date")
+
+
+def test_negative_equity_becomes_finite_capital_impairment_ratio() -> None:
+    rows = [
+        {"account_nm": "영업이익", "thstrm_amount": "100"},
+        {"account_nm": "부채총계", "thstrm_amount": "10,000"},
+        {"account_nm": "자본총계", "thstrm_amount": "-5,000"},
+    ]
+    record = parse_fnltt_rows(rows, code="005930", rcept_dt="20230315")
+    assert record is not None
+    assert record.debt_ratio == CAPITAL_IMPAIRED_DEBT_RATIO
+    assert math.isfinite(record.debt_ratio)
+    assert record.debt_ratio > MAX_DEBT_RATIO
+
+
+def test_parse_fnltt_rows_prefers_requested_financial_statement() -> None:
+    rows = [
+        {"fs_div": "OFS", "account_nm": "영업이익", "thstrm_amount": "100"},
+        {"fs_div": "CFS", "account_nm": "영업이익", "thstrm_amount": "200"},
+        {"fs_div": "CFS", "account_nm": "부채비율", "thstrm_amount": "50"},
+    ]
+    record = parse_fnltt_rows(rows, code="A", rcept_dt="20230315", fs_div="CFS")
+    assert record is not None
+    assert record.operating_income == pytest.approx(200.0)
+    assert record.debt_ratio == pytest.approx(50.0)
+
+    fallback = parse_fnltt_rows(rows, code="A", rcept_dt="20230315", fs_div="SFS")
+    assert fallback is not None
+    assert fallback.operating_income == pytest.approx(100.0)
 
 
 def test_export_pit_records_json_is_loader_compatible(tmp_path: Path) -> None:
@@ -125,10 +159,12 @@ def test_export_pit_records_json_is_loader_compatible(tmp_path: Path) -> None:
 
 
 def test_collect_dart_pit_uses_injected_offline_callbacks() -> None:
-    calls: list[tuple[str, str]] = []
+    calls: list[tuple[str, str, str]] = []
 
-    def fetch_accounts(corp_code: str, year: str) -> list[dict[str, str]]:
-        calls.append((corp_code, year))
+    def fetch_accounts(
+        corp_code: str, year: str, reprt_code: str
+    ) -> list[dict[str, str]]:
+        calls.append((corp_code, year, reprt_code))
         return [
             {"account_nm": "영업이익", "thstrm_amount": "100"},
             {"account_nm": "부채총계", "thstrm_amount": "100"},
@@ -139,13 +175,31 @@ def test_collect_dart_pit_uses_injected_offline_callbacks() -> None:
         ["005930", "999999"],
         fetch_corp_map=lambda: CORP_XML,
         fetch_accounts=fetch_accounts,
-        rcept_dt={"005930": "20230315"},
-        year=2022,
+        rcept_dt_by_code={"005930": "20230315"},
+        year="2022",
+        reprt_code="11012",
     )
     assert len(records) == 1
     assert records[0].code == "005930"
     assert records[0].debt_ratio == pytest.approx(100.0)
-    assert calls == [("00126380", "2022")]
+    assert calls == [("00126380", "2022", "11012")]
+
+    with pytest.raises((TypeError, ValueError)):
+        collect_dart_pit_for_codes(
+            ["005930"],
+            fetch_corp_map=lambda: CORP_XML,
+            fetch_accounts=fetch_accounts,
+            rcept_dt_by_code=cast("Mapping[str, str]", "20230315"),
+            year="2022",
+        )
+    with pytest.raises(ValueError):
+        collect_dart_pit_for_codes(
+            ["005930"],
+            fetch_corp_map=lambda: CORP_XML,
+            fetch_accounts=fetch_accounts,
+            rcept_dt_by_code={"005930": "20230315"},
+            year="",
+        )
 
 
 def test_normalize_kis_investor_rows_sorts_and_derives_net_sum() -> None:
@@ -191,3 +245,18 @@ def test_fetch_kis_investor_flow_uses_and_writes_cache(tmp_path: Path) -> None:
     )
     assert cached is not None
     pd.testing.assert_frame_equal(first, cached)
+
+
+def test_fetch_kis_investor_flow_does_not_cache_empty_result(
+    tmp_path: Path,
+) -> None:
+    cache_dir = tmp_path / "empty-flow"
+    out = fetch_kis_investor_flow(
+        "005930",
+        "20230101",
+        "20230131",
+        fetch_rows=lambda _ticker, _start, _end: [],
+        cache_dir=str(cache_dir),
+    )
+    assert out.empty
+    assert list(cache_dir.glob("*.pkl")) == []
