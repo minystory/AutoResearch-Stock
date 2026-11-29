@@ -15,6 +15,7 @@ from src.research.attribution import decompose_returns
 from src.research.edge_stress import (
     ALPHA_T_STAT_MIN,
     EdgeStressReport,
+    _run_placebo_multi,
     evaluate_edge_stress,
     run_placebo_baseline,
 )
@@ -24,6 +25,11 @@ N_DAYS = 120
 ENTRY_PROB = 0.2
 HOLD_DAYS = 3
 SEED_A = 7
+REGIME_TRANSITION_TRADE_COUNT = 2
+REGIME_SELL_EXIT_PRICE_FLOOR = 150
+REGIME_TRANSITION_MIN_NET = 0.5
+HALT_DAY_INDEX = 4
+HALT_MIN_NET = -10.0
 
 
 def _prices(n: int = N_DAYS, start: str = "2024-01-01") -> dict[str, pd.DataFrame]:
@@ -81,6 +87,265 @@ def test_placebo_baseline_is_deterministic_and_matches_hold_window() -> None:
         hold_days=HOLD_DAYS,
     )
     assert down["median_net_return_pct"] < 0.0
+
+
+def test_placebo_max_positions_one_preserves_legacy_result() -> None:
+    prices = _prices()
+    universe = _universe(prices)
+    legacy = run_placebo_baseline(
+        prices, universe, entry_prob=ENTRY_PROB, hold_days=HOLD_DAYS
+    )
+    explicit = run_placebo_baseline(
+        prices,
+        universe,
+        entry_prob=ENTRY_PROB,
+        hold_days=HOLD_DAYS,
+        max_positions=1,
+        capital=10_000_000,
+    )
+    assert explicit == legacy
+
+
+def test_placebo_multi_positions_is_deterministic_and_uses_capital() -> None:
+    idx = pd.bdate_range("2024-01-01", periods=N_DAYS)
+    closes = [100.0 * (1.01**i) for i in range(N_DAYS)]
+    prices = {
+        code: pd.DataFrame(
+            {
+                "open": closes,
+                "high": [c * 1.005 for c in closes],
+                "low": [c * 0.995 for c in closes],
+                "close": closes,
+                "volume": [1_000_000] * N_DAYS,
+            },
+            index=idx,
+        )
+        for code in ("A", "B", "C")
+    }
+    universe = _universe(prices)
+    first = run_placebo_baseline(
+        prices,
+        universe,
+        entry_prob=1.0,
+        hold_days=HOLD_DAYS,
+        max_positions=3,
+        capital=5_000_000,
+    )
+    second = run_placebo_baseline(
+        prices,
+        universe,
+        entry_prob=1.0,
+        hold_days=HOLD_DAYS,
+        max_positions=3,
+        capital=5_000_000,
+    )
+    assert first == second
+    assert first["median_net_return_pct"] > 0.0
+
+
+def _four_day_frame(opens: list[float], closes: list[float]) -> pd.DataFrame:
+    idx = pd.bdate_range("2024-01-01", periods=4)
+    return pd.DataFrame(
+        {
+            "open": opens,
+            "high": [max(o, c) for o, c in zip(opens, closes, strict=True)],
+            "low": [min(o, c) for o, c in zip(opens, closes, strict=True)],
+            "close": closes,
+            "volume": [1_000_000] * 4,
+        },
+        index=idx,
+    )
+
+
+def test_placebo_regime_exposure_zero_blocks_entries_single_and_multi() -> None:
+    prices = _prices()
+    universe = _universe(prices)
+    exposure = dict.fromkeys(universe, 0.0)
+    single = run_placebo_baseline(
+        prices,
+        universe,
+        entry_prob=1.0,
+        hold_days=HOLD_DAYS,
+        seeds=(SEED_A,),
+        regime_exposure=exposure,
+    )
+    multi = run_placebo_baseline(
+        prices,
+        universe,
+        entry_prob=1.0,
+        hold_days=HOLD_DAYS,
+        seeds=(SEED_A,),
+        max_positions=3,
+        regime_exposure=exposure,
+    )
+    assert single["median_net_return_pct"] == 0.0
+    assert multi["median_net_return_pct"] == 0.0
+
+
+def test_placebo_regime_transition_buys_next_open_and_sells_following_open() -> None:
+    """D일 종가 레짐 0은 D+1 시가 청산: D일 시가 매수는 D일 종가 레짐에 취소되지 않는다."""
+    idx = pd.bdate_range("2024-01-01", periods=6)
+    days = [ts.date() for ts in idx]
+    opens = [100.0, 100.0, 200.0, 100.0, 100.0, 100.0]
+    closes = [100.0] * 6
+    frames = {
+        code: pd.DataFrame(
+            {
+                "open": opens,
+                "high": [max(o, c) for o, c in zip(opens, closes, strict=True)],
+                "low": [min(o, c) for o, c in zip(opens, closes, strict=True)],
+                "close": closes,
+                "volume": [1_000_000] * 6,
+            },
+            index=idx,
+        )
+        for code in ("A", "B")
+    }
+    universe = _universe(frames)
+    # Day0 노출 1.0 → Day1 시가 매수 실행, Day1 종가 0.0 → Day2 시가 청산.
+    exposure = {
+        days[0]: 1.0,
+        days[1]: 0.0,
+        days[2]: 0.0,
+        days[3]: 1.0,
+        days[4]: 1.0,
+        days[5]: 1.0,
+    }
+    cost = CostModel()
+    multi_trades, _, _ = _run_placebo_multi(
+        frames,
+        universe,
+        entry_prob=1.0,
+        hold_days=5,
+        max_positions=2,
+        cost=cost,
+        year_tax_table=True,
+        seed=SEED_A,
+        capital=10_000_000,
+        regime_exposure=exposure,
+    )
+    assert len(multi_trades) == REGIME_TRANSITION_TRADE_COUNT
+    assert all(trade.entry_date == days[1] for trade in multi_trades)
+    assert all(trade.exit_date == days[2] for trade in multi_trades)
+    assert all(trade.exit_price > REGIME_SELL_EXIT_PRICE_FLOOR for trade in multi_trades)
+
+    single = run_placebo_baseline(
+        {"A": frames["A"]},
+        _universe({"A": frames["A"]}),
+        entry_prob=1.0,
+        hold_days=5,
+        seeds=(SEED_A,),
+        max_positions=1,
+        regime_exposure=exposure,
+    )
+    # Day2 시가(200) 청산 수익이 없으면 이 임계를 넘길 수 없다(구 코드는 매수 취소 → 0 근처).
+    assert single["median_net_return_pct"] > REGIME_TRANSITION_MIN_NET
+
+
+def test_placebo_single_expiry_halt_keeps_holding_until_bar_resumes() -> None:
+    """만기일 봉이 정지(close=0)면 보유를 유지해 재개 봉에 청산한다(자본 -100% 증발 금지)."""
+    idx = pd.bdate_range("2024-01-01", periods=8)
+    closes = [100.0] * 8
+    closes[HALT_DAY_INDEX] = 0.0
+    prices = {
+        "A": pd.DataFrame(
+            {
+                "open": [100.0] * 8,
+                "high": [100.0] * 8,
+                "low": [0.0 if i == HALT_DAY_INDEX else 99.0 for i in range(8)],
+                "close": closes,
+                "volume": [1_000_000] * 8,
+            },
+            index=idx,
+        )
+    }
+    universe = _universe(prices)
+    summary = run_placebo_baseline(
+        prices,
+        universe,
+        entry_prob=1.0,
+        hold_days=HOLD_DAYS,
+        seeds=(SEED_A,),
+        max_positions=1,
+    )
+    # 정지 만기일에 청산 실패해도 보유를 유지해 -100% 증발 없이 재개 봉에 청산된다.
+    # (정상 왕복 비용 약 -1.0%, 구 버그는 자본 대부분 소실로 약 -100%)
+    assert HALT_MIN_NET < summary["median_net_return_pct"] < 0.0
+
+
+def test_placebo_limit_up_mode_open_allows_close_limit_but_blocks_open_limit() -> None:
+    close_limit = _four_day_frame([100.0, 100.0, 110.0, 110.0], [100.0, 130.0, 110.0, 110.0])
+    open_limit = _four_day_frame([100.0, 130.0, 110.0, 110.0], [100.0, 120.0, 110.0, 110.0])
+    cost = CostModel()
+    universe = {
+        stamp.date(): ["A"] for stamp in close_limit.index
+    }
+    close_mode = _run_placebo_multi(
+        {"A": close_limit},
+        universe,
+        entry_prob=1.0,
+        hold_days=1,
+        max_positions=1,
+        cost=cost,
+        year_tax_table=True,
+        seed=SEED_A,
+        capital=10_000_000,
+        limit_up_mode="close",
+    )
+    open_mode = _run_placebo_multi(
+        {"A": close_limit},
+        universe,
+        entry_prob=1.0,
+        hold_days=1,
+        max_positions=1,
+        cost=cost,
+        year_tax_table=True,
+        seed=SEED_A,
+        capital=10_000_000,
+        limit_up_mode="open",
+    )
+    assert all(
+        trade.entry_date != close_limit.index[1].date()
+        for trade in close_mode[0]
+    )
+    assert any(
+        trade.entry_date == close_limit.index[1].date()
+        for trade in open_mode[0]
+    )
+
+    open_limit_universe = {
+        stamp.date(): ["A"] for stamp in open_limit.index
+    }
+    open_limit_close = _run_placebo_multi(
+        {"A": open_limit},
+        open_limit_universe,
+        entry_prob=1.0,
+        hold_days=1,
+        max_positions=1,
+        cost=cost,
+        year_tax_table=True,
+        seed=SEED_A,
+        capital=10_000_000,
+        limit_up_mode="close",
+    )
+    open_limit_open = _run_placebo_multi(
+        {"A": open_limit},
+        open_limit_universe,
+        entry_prob=1.0,
+        hold_days=1,
+        max_positions=1,
+        cost=cost,
+        year_tax_table=True,
+        seed=SEED_A,
+        capital=10_000_000,
+        limit_up_mode="open",
+    )
+    assert open_limit_close[0]
+    assert open_limit_close[0][0].entry_date == open_limit.index[1].date()
+    assert all(
+        trade.entry_date != open_limit.index[1].date()
+        for trade in open_limit_open[0]
+    )
 
 
 def _made_output(

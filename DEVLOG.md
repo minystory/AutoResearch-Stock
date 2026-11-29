@@ -27,6 +27,115 @@ v2 코드·리뷰·IS 측정이 워크트리에서 완결됐으나 `main`에 병
 - 기존 차단 2건 유지: `flow_drift`(KRX 수급 차단), `risk_adj_momentum`(사후튜닝 금지)
 
 ---
+## [2026-11-29] 작업자: AI Agent (DeepSeek V4 Pro) — pro-reviewer N1–N3 + L1/L2/L4 수정
+
+### 변경 파일
+- `src/rule_engine/factor_library.py` — PIT 패널 순수 파이썬 종목별 그룹핑·Timsort 정렬·merge_asof 정렬 (교차 종목 NaN 오염 제거, O(N_codes×N_days) 중첩 정렬 제거)
+- `src/research/edge_stress.py` — `_sell_placebo_at_open` 헬퍼, 인과적 일일 순서(D일 종가 레짐 0 → D+1 시가 청산, D일 시가 매수 보존), 단일 포지션 정지 만기 보유 유지
+- `tests/test_factor_library.py` — 혼합 종목 None 부채비율·100종목×500일 성능 회귀 테스트
+- `tests/test_edge_stress.py` — 레짐 전환 인과 순서·단일 포지션 정지 만기 회귀 테스트
+- `tests/test_factor_ic_v2.py` — HAC 시차 하드코딩(38) → `_hac_max_lag(overlap, n)`
+- `docs/superpowers/specs/2026-11-29-strategy-process-v2-design.md` — §4 `n_trials` 문장을 §5 패밀리 단위 정의와 일치
+
+### 작업 내용 (What)
+pro-reviewer 지적(N1–N3, L1/L2/L4)을 TDD(RED→GREEN)로 반영했다. PIT 품질 패널은 레코드를 종목별로 순수 파이썬에서 그룹화·안정 정렬·동일자 마지막 기록 승리로 정리한 뒤 종목별 merge_asof로 목표일에 정렬해, 교차 종목 float 열 강제 변환(`None`→NaN→-1.0)과 O(N_codes×N_days) 중첩 정렬을 제거했다(100종목×500일 43초→0.55초). 플라시보는 D일 종가 레짐 0 판정을 D+1 시가 청산으로 지연하되 D-1 노출 1.0으로 예약된 D일 시가 매수는 취소하지 않는 인과적 순서로 재작성했고, 단일 포지션 만기일 정지(close≤0) 시 보유를 유지해 재개 봉에 청산하도록 했다. `regime_exposure=None`이면 기존 동작과 100% 동일하다.
+
+### 작업 이유 (Why)
+N1은 A 종목 `debt_ratio=None`이 B 종목 float 열에 의해 NaN으로 강제 변환돼 -1.0으로 오염되는 데이터 손상, N2는 종목×일수 중첩 정렬로 패널 구축이 수십 초 걸리는 성능 회귀, N3는 레짐 룩어헤드(D일 종가 레짐이 D일 시가 매수를 취소·당일 종가 청산)로 인과성 위반, L1은 정지 봉에서 청산 실패 시 보유를 소실해 자본이 -100% 증발하는 버그다. L2/L4는 문서·테스트의 정의 불일치다. **원본 IS 기준선 3파일은 수정·재실행하지 않았다.**
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 공개 시그니처 유지. `panel_pit_quality` 출력 의미 동일(동일자 마지막 기록 승리 유지). `regime_exposure=None`·`limit_up_mode` 기본값에서 기존 동작 100% 보존(레거시 결과 동일 테스트 통과).
+- [x] Feature flag 적용 — `regime_exposure=None` 기본값으로 신규 인과 순서는 비활성 상태.
+- [x] 테스트 추가 — N1/N2/N3/L1 회귀 테스트 추가, 기존 테스트 전부 유지.
+- [x] OOS 격리 — `OOS_CUTOFF=2024-01-01` 유지, 실데이터 재실행 없음.
+- [x] 기준선 보존 — `strategy-discovery-v2-is-20261129.*`·`experiment_ledger.jsonl` 41a6e76 대비 diff 0.
+- [x] S-003 동결 — `trading_engine/` 및 금지 파일 diff 0.
+
+### 미완료 / 다음 작업
+- 수정된 통계·플라시보 정의로 새 IS 기준선이 필요하면 별도 승인 후 1회 실행(기존 기준선 덮어쓰기 금지).
+- `--flow-cache`·`--pit-file` 실데이터 연결.
+- push/merge 금지.
+
+---
+## [2026-11-29] 작업자: AI Agent (DeepSeek V4.1 Flash) — pro-reviewer H1 + M1–M6 + L1/L6/L7/L8/L9 수정
+
+### 변경 파일
+- `src/collector/dart_pit.py` — 자본잠식 유한 부채비율, `fs_div` 필터, `rcept_dt_by_code`/`year`/`reprt_code` 계약
+- `src/rule_engine/factor_library.py` — 음수/비유한 부채비율 `-1.0`, PIT 동일자 정정 stable 정렬, 50억 원 docstring
+- `src/rule_engine/alpha_candidates.py` — 음수/비유한/과다 부채비율 배제
+- `src/research/factor_ic.py` — 겹침 MA용 HAC 시차, `expected_sign=0, use_hac=False` 레거시 기본값 복원
+- `src/research/edge_stress.py` — 플라시보 `limit_up_mode`·`regime_exposure`, 청산 헬퍼
+- `src/research/validation_v2.py` — DSR/원장/WFO docstring 명확화
+- `src/collector/kis_flow.py` — 빈 결과 캐시 금지, 거래대금 단위 주석
+- `scripts/run_strategy_discovery_v2.py` — free-slot 진입확률, 패밀리 단위 `n_trials`, v2 `use_hac=True`
+- 테스트: `test_collectors_non_pykrx.py`, `test_factor_library.py`, `test_investor_flow_and_pit.py`, `test_factor_ic_v2.py`, `test_edge_stress.py`, `test_run_strategy_discovery_v2.py`
+- `docs/superpowers/specs/2026-11-29-strategy-process-v2-design.md` — v2.0.1 리뷰 반영 이력
+
+### 작업 내용 (What)
+pro-reviewer 지적을 TDD(RED→GREEN)로 반영했다. DART 자본총계 0 이하는 유한한 `CAPITAL_IMPAIRED_DEBT_RATIO`로 표시하고 음수·비유한 부채비율을 필터/품질 점수에서 fail-closed 했다. 플라시보는 자유 슬롯 기준 진입확률, 시가/종가 상한가 모드, 레짐 노출 0 청산을 지원한다. DSR `n_trials`는 후보 순서와 무관한 패밀리 단위로 고정했고, HAC 시차는 겹치는 MA(H-1)를 반영하며, `evaluate_factor_ic` 기본값은 기존 iid t·절댓값 계약으로 복원했다. DART PIT는 종목별 접수일 매핑·연도·보고서 코드·재무제표 구분을 명시적으로 요구한다. **원본 IS 기준선 3파일은 수정·재실행하지 않았다.**
+
+### 작업 이유 (Why)
+리뷰 지적은 통계적 편향(HAC 시차, DSR 시도 수), 수집기 룩어헤드/자본잠식 왜곡, 플라시보 불일치, 레거시 호환성 파괴를 다룬다. 특히 음수 부채비율이 품질 점수를 높이거나 자본잠식이 JSON `Infinity`로 남는 경로, 플라시보가 0.5 상한에 포화되는 경로를 제거해야 IS 판정의 신뢰가 유지된다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 기존 공개 시그니처 유지. `evaluate_factor_ic` 기본값은 레거시 계약으로 복원, `run_placebo_baseline` 신규 인자는 기본값으로 기존 동작 유지.
+- [x] Feature flag 적용 — `limit_up_mode="close"`, `regime_exposure=None`, `use_hac=False` 기본값.
+- [x] 테스트 추가 — H1/M1–M6/L1/L6/L7 회귀 테스트 추가, 기존 테스트 유지.
+- [x] OOS 격리 — `OOS_CUTOFF=2024-01-01` 유지, 실데이터 재실행 없음.
+- [x] 기준선 보존 — `strategy-discovery-v2-is-20261129.*`·`experiment_ledger.jsonl` 41a6e76 대비 diff 0.
+- [x] S-003 동결 — `trading_engine/` 및 금지 파일 diff 0.
+
+### 미완료 / 다음 작업
+- 수정된 통계·플라시보 정의로 새 IS 기준선이 필요하면 별도 승인 후 1회 실행(기존 기준선 덮어쓰기 금지).
+- `--flow-cache`·`--pit-file` 실데이터 연결.
+- push/merge 금지.
+
+---
+## [2026-11-29] 작업자: AI Agent (DeepSeek V4.1 Flash) — Strategy Discovery Process v2 구현·IS 기준선 1회 실행
+
+### 변경 파일
+- `src/backtest/kr_guard.py` — `is_open_limit_up` 추가(D+1 시가 상한가, 룩어헤드 제거)
+- `src/research/factor_ic.py` — Newey-West HAC t, 5분위 단조성, `expected_sign` Fast-Fail, `limit_up_mode`, `HorizonIcMetrics` 필드 추가
+- `src/backtest/cross_sectional.py` — 시가 상한가 모드, `regime_exposure`, `inv_vol` 가중, `diagnostics` 4종
+- `src/research/edge_stress.py` — `run_placebo_baseline(max_positions, capital)` 다중 포지션 지원
+- `src/rule_engine/factor_library.py` (신규) — 5 OHLCV + 3 사전 등록 합성 + 수급/PIT 패널, z-score/합성
+- `src/research/validation_v2.py` (신규) — DSR, 블록 WFO, Stage 1/2 게이트, 실험 원장
+- `src/collector/dart_pit.py` (신규) — OpenDART PIT 파서·수집기(오프라인 콜백)
+- `src/collector/kis_flow.py` (신규) — KIS 수급 정규화·캐시
+- `scripts/run_strategy_discovery_v2.py` (신규) — IS 전용 v2 CLI
+- `tests/test_factor_ic_v2.py`, `tests/test_factor_library.py`, `tests/test_validation_v2.py`, `tests/test_collectors_non_pykrx.py`, `tests/test_run_strategy_discovery_v2.py` (신규)
+- `tests/test_cross_sectional_backtest.py`, `tests/test_edge_stress.py` — v2 동작 테스트 추가
+- `docs/superpowers/specs/2026-11-29-strategy-process-v2-design.md` (신규)
+- `docs/research/strategy-discovery-v2-is-20261129.md`·`.json`, `docs/research/experiment_ledger.jsonl` (신규, IS 1회 결과)
+
+### 작업 내용 (What)
+v1 탐색 실패의 6개 원인(3년 t검정력, KR 비용 바닥, 단일 모달리티, IC/플라시보/상한가 버그, 좁은 가설 공간, DSR·OOS 부재)을 교정하는 v2 파이프라인을 TDD로 구현했다. 사전 등록 5개 OHLCV 팩터와 3개 합성팩터를 HAC IC → 단면 백테스트(시가 상한가·레짐 방어·역변동성 가중) → top_k 매칭 플라시보·비용 2배·지터 → DSR/블록 WFO 2단계 게이트로 평가하고, 모든 시도를 JSONL 원장에 기록한다. IS(2021-01-01~2023-12-31) 1회 실행 결과 **Stage 1 통과 0건**이다. IC는 8개 중 6개 통과했으나 `low_vol_60` 방어(+9.59%, Sharpe 0.44, MDD -10.28%, WFO 0.40, DSR 0.775)가 플라시보·Sharpe·WFO·단기 잔여알파에서 탈락했고, `idio_vol_60` 방어(+7.96%, Sharpe 0.37)도 미달했다. OOS는 열지 않았고 파라미터를 재조정하지 않았다.
+
+### 작업 이유 (Why)
+v1은 IS 전건 FAIL 후 OOS 자격을 주지 못했지만, 판정 도구 자체의 룩어헤드·다중검정 보정·플라시보 불일치 문제를 함께 안고 있었다. v2는 판정 도구를 먼저 교정하고, 결과를 본 뒤 튜닝하지 않는 거버넌스(사전 등록·원장·DSR·OOS 컷오프)를 코드로 강제하기 위해 필요했다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 기존 공개 시그니처 유지(`is_limit_up`, `HorizonIcMetrics` 선행 필드, `compute_forward_returns` 기본값, `evaluate_factor_ic` 기본값, `run_placebo_baseline` 기본값, `run_cross_sectional_backtest` 기본값). 호출자 grep: `run_edge_discovery.py`, `compare_kmomentum_s003.py`, 기존 테스트. `run_edge_discovery.py`는 기본 `expected_sign=1`로 동작이 바뀌지만 기존 테스트는 통과.
+- [x] Feature flag 적용 — 신규 옵션은 전부 키워드 전용 기본값(`limit_up_mode="close"`, `regime_exposure=None`, `weight_scheme="equal"`, `max_positions=1`). 미지정 시 기존 동작 유지.
+- [x] 테스트 추가 — 신규 39건(5개 신규 파일 + 기존 2개 파일 확장). 루트 537 passed·1 skipped, 엔진 230 passed.
+- [x] S-003 동결 — `trading_engine/` diff 0줄, 금지 파일 diff 0줄.
+- [x] OOS 격리 — `OOS_CUTOFF=2024-01-01` 하드 가드, IS만 1회 실행.
+- [x] 보안 — `.env`/키 미열람·미출력. DART 키는 환경변수 런타임 읽기만.
+
+### 검증 (환경 포함)
+- `pytest tests/ -q --no-cov`: **537 passed, 1 skipped, 1 failed**. 실패 1건은 `tests/test_setup_env.py::test_env_file_constants`로, worktree 폴더명(`feat-strategy-process-v2`)이 `PROJECT_ROOT.name`과 달라 생기는 환경 전용 실패다(코드 변경 무관). `DB_URL`·더미 KIS 자격증명은 셸 환경변수로 주입했다.
+- `pytest trading_engine/tests`: **230 passed**.
+- `ruff check` 신규·수정 파일: **All checks passed**. 전체 `src/ scripts/run_strategy_discovery_v2.py tests/`는 기존 파일의 394건(주로 기존 테스트·gitignored `src/research/tools`)으로 실패 — 신규 위반 0건.
+- `mypy src/ --ignore-missing-imports`: 기존 14건(agent/regime/engine/main/replay/tools) 유지, 신규·수정 파일 0건.
+- GitNexus impact: 인덱스 stale(`factor_library`·`validation_v2` 미색인)로 grep 호출자 확인으로 대체.
+
+### 미완료 / 다음 작업
+- 플라시보 진입확률 정의를 사전 등록으로 교정(현재 `entry_prob` 상한 0.5 도달, `low_vol` 중앙 보유 104일) — 결과를 본 뒤 재실행하지 않음.
+- 2015~2020 장기 이력 또는 2026-12-01 이후 순수 홀드아웃 확보 후 OOS 1회.
+- `--flow-cache`·`--pit-file` 실데이터 연결(수집 캐시 미보유).
+- 커밋은 본 브랜치에만 수행, push/merge 금지.
+
+---
 ## [2026-11-29] 작업자: AI Agent — 미완료 작업 진행: PIT CLI 연결 구현·검증, risk_adj 진단 2건 (F1·F3 차단 유지)
 
 ### 변경 파일

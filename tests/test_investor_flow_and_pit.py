@@ -102,6 +102,17 @@ def test_pit_fundamental_and_flow_filter_blocks_future_disclosure() -> None:
         "035420"
     }
 
+    negative_debt = PitFundamentalRecord(
+        code="051910",
+        available_date=date(2023, 1, 1),
+        operating_income=100.0,
+        debt_ratio=-1_000.0,
+    )
+    assert (
+        filter_pit_fundamentals(["051910"], [negative_debt], date(2023, 6, 1))
+        == set()
+    )
+
 
 def test_fetch_investor_flow_normalizes_columns_and_caches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

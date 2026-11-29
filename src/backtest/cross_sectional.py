@@ -5,13 +5,16 @@ D일 종가 스코어 순위로 목표 바스켓을 산정하고 D+1 시가에 �
 """
 from __future__ import annotations
 
+import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
+from typing import Literal
 
 import pandas as pd
 
 from src.backtest.engine import CostModel
-from src.backtest.kr_guard import get_sell_tax_rate, is_limit_up
+from src.backtest.kr_guard import get_sell_tax_rate, is_limit_up, is_open_limit_up
 from src.backtest.summary import (
     BacktestOutput,
     TradeRecord,
@@ -20,6 +23,8 @@ from src.backtest.summary import (
     empty_output,
 )
 from src.rule_engine.exit import ExitReason
+
+MIN_VOL_OBSERVATIONS = 2
 
 
 @dataclass
@@ -45,7 +50,72 @@ def _sell_cost_for_year(base: CostModel, year: int, year_tax_table: bool) -> Cos
     )
 
 
-def run_cross_sectional_backtest(
+def _equal_weights(codes: list[str]) -> dict[str, float]:
+    """대상 종목 동일가중(합계 1.0)."""
+    if not codes:
+        return {}
+    weight = 1.0 / len(codes)
+    return dict.fromkeys(codes, weight)
+
+
+def _inverse_vol_weights(  # noqa: PLR0911 — 입력 결측마다 동일가중 후퇴
+    prices: dict[str, pd.DataFrame],
+    codes: list[str],
+    signal_day: date,
+    vol_lookback: int,
+) -> dict[str, float]:
+    """신호일까지의 변동성 역수 가중치(룩어헤드 없음).
+
+    관측치 부족·0 변동성·비유한 값이 하나라도 있으면 동일가중으로
+    안전하게 후퇴한다.
+    """
+    if not codes:
+        return {}
+    if vol_lookback < MIN_VOL_OBSERVATIONS:
+        return _equal_weights(codes)
+    ts = pd.Timestamp(signal_day)
+    volatilities: dict[str, float] = {}
+    for code in codes:
+        df = prices.get(code)
+        if df is None:
+            return _equal_weights(codes)
+        window = df.loc[:ts]
+        if len(window) <= vol_lookback:
+            return _equal_weights(codes)
+        returns = window["close"].pct_change().tail(vol_lookback).dropna()
+        if len(returns) < MIN_VOL_OBSERVATIONS:
+            return _equal_weights(codes)
+        volatility = float(returns.std())
+        if not math.isfinite(volatility) or volatility <= 0.0:
+            return _equal_weights(codes)
+        volatilities[code] = volatility
+    inverse = {code: 1.0 / vol for code, vol in volatilities.items()}
+    total = sum(inverse.values())
+    if total <= 0.0:
+        return _equal_weights(codes)
+    return {code: value / total for code, value in inverse.items()}
+
+
+def _open_mark_value(
+    prices: dict[str, pd.DataFrame],
+    holdings: Mapping[str, _Holding],
+    day: date,
+) -> float:
+    """당일 시가 기준 보유 평가액(시가 없으면 진입가)."""
+    ts = pd.Timestamp(day)
+    total = 0.0
+    for code, held in holdings.items():
+        df = prices.get(code)
+        if df is not None and ts in df.index:
+            raw = int(df.loc[[ts]]["open"].iloc[0])
+            if raw > 0:
+                total += float(raw * held.quantity)
+                continue
+        total += float(held.entry_price * held.quantity)
+    return total
+
+
+def run_cross_sectional_backtest(  # noqa: PLR0912, PLR0913, PLR0915
     prices: dict[str, pd.DataFrame],
     universe: dict[date, list[str]],
     score_panel: pd.DataFrame,
@@ -56,8 +126,16 @@ def run_cross_sectional_backtest(
     capital: int = 10_000_000,
     cost: CostModel | None = None,
     year_tax_table: bool = True,
+    limit_up_mode: Literal["close", "open"] = "close",
+    regime_exposure: Mapping[date, float] | None = None,
+    weight_scheme: Literal["equal", "inv_vol"] = "equal",
+    vol_lookback: int = 20,
 ) -> BacktestOutput:
     """스코어 패널 기반 단면 리밸런싱 백테스트."""
+    if limit_up_mode not in ("close", "open"):
+        raise ValueError(f"unsupported limit_up_mode: {limit_up_mode}")
+    if weight_scheme not in ("equal", "inv_vol"):
+        raise ValueError(f"unsupported weight_scheme: {weight_scheme}")
     cost = cost or CostModel()
     days = sorted(universe)
     if not days:
@@ -71,6 +149,14 @@ def run_cross_sectional_backtest(
     invested_track: list[float] = [0.0]
     pending_sells: list[str] = []
     pending_buys: list[str] = []
+    pending_weights: dict[str, float] = {}
+    pending_target_exp = 1.0
+    diagnostics: dict[str, int] = {
+        "skipped_price_exceeds_slot": 0,
+        "skipped_limit_up": 0,
+        "skipped_halted": 0,
+        "rebalance_count": 0,
+    }
 
     def position_value(day: date) -> int:
         total = 0
@@ -82,7 +168,7 @@ def run_cross_sectional_backtest(
                 total += held.entry_price * held.quantity
         return total
 
-    def execute(day: date) -> None:
+    def execute(day: date) -> None:  # noqa: PLR0912, PLR0915
         """전일 결정된 D+1 체결을 수행한다(상한가·0원봉 제외)."""
         nonlocal cash, fees
         for code in pending_sells:
@@ -113,6 +199,13 @@ def run_cross_sectional_backtest(
                 )
             )
         pending_sells.clear()
+        target_equity = equity[-1] * pending_target_exp
+        buy_budget = (
+            max(0.0, target_equity - _open_mark_value(prices, holdings, day))
+            if regime_exposure is not None
+            else float(cash)
+        )
+        spent = 0.0
         for code in pending_buys:
             if code in holdings or len(holdings) >= top_k:
                 continue
@@ -121,20 +214,42 @@ def run_cross_sectional_backtest(
                 continue
             raw = int(df.loc[[pd.Timestamp(day)]]["open"].iloc[0])
             if raw <= 0:
+                diagnostics["skipped_halted"] += 1
                 continue
             ts = pd.Timestamp(day)
             prev = df[df.index < ts]
-            if prev.empty or is_limit_up(df.loc[[ts]].iloc[0], float(prev["close"].iloc[-1])):
+            if prev.empty:
+                continue
+            entry_row = df.loc[[ts]].iloc[0]
+            prev_close = float(prev["close"].iloc[-1])
+            blocked = (
+                is_open_limit_up(entry_row, prev_close)
+                if limit_up_mode == "open"
+                else is_limit_up(entry_row, prev_close)
+            )
+            if blocked:
+                diagnostics["skipped_limit_up"] += 1
                 continue
             buy_price = cost.buy_cost(raw)
-            notional = int(equity[-1] // top_k)
+            if weight_scheme == "inv_vol" and code in pending_weights:
+                notional = int(target_equity * pending_weights[code])
+            else:
+                notional = int(target_equity // top_k)
+            if buy_price > notional:
+                diagnostics["skipped_price_exceeds_slot"] += 1
+                continue
             qty = min(notional // buy_price, cash // buy_price) if buy_price > 0 else 0
+            if regime_exposure is not None and buy_price > 0:
+                remaining = int(max(0.0, buy_budget - spent))
+                qty = min(qty, remaining // buy_price)
             if qty <= 0:
                 continue
             fees += (buy_price - raw) * qty
             cash -= buy_price * qty
+            spent += float(buy_price * qty)
             holdings[code] = _Holding(qty, buy_price, day)
         pending_buys.clear()
+        pending_weights.clear()
 
     rebalance_days_set = {days[i] for i in range(0, len(days), rebalance_days)}
     for pos, day in enumerate(days):
@@ -143,21 +258,53 @@ def run_cross_sectional_backtest(
         if day in rebalance_days_set and pos + 1 < len(days):
             ts = pd.Timestamp(day)
             if ts in score_panel.index:
-                scores = score_panel.loc[ts].dropna()
-                members = [c for c in universe.get(day, []) if c in scores.index]
-                ranked = sorted(members, key=lambda c: float(scores.loc[c]), reverse=True)
-                rank_of = {code: rank + 1 for rank, code in enumerate(ranked)}
-                kept = [
-                    code
-                    for code in holdings
-                    if code in rank_of and rank_of[code] <= buffer_rank
-                ]
-                newcomers = [code for code in ranked if code not in holdings]
-                target = kept + newcomers[: max(0, top_k - len(kept))]
-                pending_sells.extend(code for code in holdings if code not in target)
-                # 선호 순서 전체를 전달하고 집행 시점에 슬롯·현금 기준으로 채운다.
-                # D+1에 체결 불가(상한가·0원봉) 종목은 건너뛰고 다음 순위가 승계한다.
-                pending_buys.extend(code for code in newcomers if code not in pending_buys)
+                diagnostics["rebalance_count"] += 1
+                target_exp = 1.0
+                if regime_exposure is not None:
+                    target_exp = float(regime_exposure.get(day, 1.0))
+                    if not math.isfinite(target_exp) or not 0.0 <= target_exp <= 1.0:
+                        raise ValueError(
+                            "regime_exposure values must be finite in [0.0, 1.0]"
+                        )
+                pending_target_exp = target_exp
+                if target_exp <= 0.0:
+                    # 방어 국면: 보유 전량을 D+1 시가에 청산하고 신규 매수를 막는다.
+                    pending_sells.extend(
+                        code for code in holdings if code not in pending_sells
+                    )
+                    pending_buys.clear()
+                    pending_weights.clear()
+                else:
+                    scores = score_panel.loc[ts].dropna()
+                    members = [c for c in universe.get(day, []) if c in scores.index]
+                    ranked = sorted(
+                        members, key=lambda c: float(scores.loc[c]), reverse=True
+                    )
+                    rank_of = {
+                        code: rank + 1 for rank, code in enumerate(ranked)
+                    }
+                    kept = [
+                        code
+                        for code in holdings
+                        if code in rank_of and rank_of[code] <= buffer_rank
+                    ]
+                    newcomers = [code for code in ranked if code not in holdings]
+                    target = kept + newcomers[: max(0, top_k - len(kept))]
+                    pending_sells.extend(
+                        code
+                        for code in holdings
+                        if code not in target and code not in pending_sells
+                    )
+                    # 선호 순서 전체를 전달하고 집행 시점에 슬롯·현금 기준으로 채운다.
+                    # D+1에 체결 불가(상한가·0원봉) 종목은 건너뛰고 다음 순위가 승계한다.
+                    pending_buys.extend(
+                        code for code in newcomers if code not in pending_buys
+                    )
+                    pending_weights = (
+                        _inverse_vol_weights(prices, target, day, vol_lookback)
+                        if weight_scheme == "inv_vol"
+                        else {}
+                    )
         if pos == 0:
             continue
         equity.append(float(cash + position_value(day)))
@@ -196,6 +343,7 @@ def run_cross_sectional_backtest(
         equity_curve=build_equity_curve(days, equity),
         trades=trades,
         invested=tuple(invested_track),
+        diagnostics=diagnostics,
     )
 
 
