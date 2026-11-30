@@ -125,3 +125,6 @@ sessions/
 # External MCP repos cloned into tools/ (e.g. mcp-sequential-thinking)
 # Re-run install steps in agent_knowledge/wiki/mcp/MCP_INDEX.md
 tools/
+
+# Local git worktrees
+.worktrees/
