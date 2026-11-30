@@ -1354,7 +1354,7 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'src.dart.export'`
 - [ ] **Step 3: Implement `src/dart/export.py` and `scripts/export_dart_pit.py`**
 
 1. `src/dart/export.py`:
-   - `dedupe_and_sort_export_rows`: `(row.code, row.available_date, 0 if row.fs_div == "CFS" else 1, -int(row.rcept_no))` 정렬 후 `(code, available_date)` 첫 건만 유지하고, 종목별 공시일 오름차순으로 이미 내보낸 최신 `(bsns_year, reprt_code)`보다 과거인 행은 제외한다(최종 리뷰 정정, 스펙 §5.2).
+   - `dedupe_and_sort_export_rows`: `(row.code, row.available_date, -row.bsns_year, 0 if row.fs_div == "CFS" else 1, -int(row.rcept_no))` 정렬 후 `(code, available_date)` 첫 건만 유지하고, 종목별 공시일 오름차순으로 이미 내보낸 최신 `(bsns_year, reprt_code)`보다 과거인 행은 제외한다(최종 리뷰 정정, 스펙 §5.2). 동일자 키는 기간 가드 통과 뒤에만 소비한다.
    - `export_dart_pit_from_store`: 전체 이력 조회 → 중복 제거 → 스펙 §5.2의 9개 필드 JSON 리스트 저장 → UTF-8 파일 바이트 SHA-256 계산 → KST ISO 8601 `generated_at`으로 `ExportManifest` 생성·저장.
 2. `scripts/export_dart_pit.py`:
    - `--as-of` (`required=True`), `--codes-file`/`--codes-from-cache` (선택), `--db-url` (`DART_DB_URL` -> `DB_URL`), `--out` (`required=True`), `--manifest` (미지정 시 `out_path.with_suffix(".manifest.json")`).

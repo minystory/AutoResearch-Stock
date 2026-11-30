@@ -124,6 +124,52 @@ def test_export_drops_older_fiscal_year_row_after_newer_year_emitted() -> None:
     ]
 
 
+def test_export_same_day_prefers_newest_fiscal_year_and_keeps_valid_row() -> None:
+    """같은 공시일에 과거 사업연도 정정(CFS, 큰 rcept_no)과 최신 사업연도(OFS,
+    작은 rcept_no)가 섞여도 최신 사업연도를 남기고, 기간 가드로 제외된
+    과거 행이 동일자 키를 소모하지 않는다."""
+    rows = [
+        ExportPitRow(
+            "005930",
+            date(2018, 3, 30),
+            200.0,
+            40.0,
+            "20180330000001",
+            2017,
+            "11011",
+            "CFS",
+            False,
+        ),
+        ExportPitRow(
+            "005930",
+            date(2018, 5, 15),
+            300.0,
+            30.0,
+            "20180515000002",
+            2016,
+            "11011",
+            "CFS",
+            True,
+        ),
+        ExportPitRow(
+            "005930",
+            date(2018, 5, 15),
+            250.0,
+            35.0,
+            "20180515000001",
+            2017,
+            "11011",
+            "OFS",
+            False,
+        ),
+    ]
+    out = dedupe_and_sort_export_rows(rows)
+    assert [(r.available_date, r.bsns_year, r.fs_div, r.operating_income) for r in out] == [
+        (date(2018, 3, 30), 2017, "CFS", 200.0),
+        (date(2018, 5, 15), 2017, "OFS", 250.0),
+    ]
+
+
 async def test_export_as_of_selects_newest_fiscal_year_not_late_correction(
     tmp_path: Path,
 ) -> None:

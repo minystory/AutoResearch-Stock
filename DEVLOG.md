@@ -18,7 +18,7 @@
 2. PIT 규칙: `available_date = rcept_dt`, `rcept_dt = rcept_no[:8]`, `(rcept_no, fs_div)` 유일, 정정은 UPDATE 없이 append + `supersedes_filing_id`, `corp_code` 미매핑 종목은 합성 없이 `no_corp_code` 결측으로 기록한다. 최신값 순위는 **`bsns_year DESC` → `rcept_dt DESC` → CFS → `rcept_no DESC`**로, 늦게 접수된 과거 사업연도 정정이 최신 사업연도를 덮어쓰지 않는다(스펙 §4.2.3 정정).
 3. 수집 CLI는 `--stage census|financial|all`, `--plan`, `--dry-run`, `--limit`, `--refresh`와 종료 코드 `0/2/3/4`를 지원하고, 일일 쿼터 18,000을 단일 SQL 조건부 증가로 원자적으로 예약한다. 기본 `--start-year`는 **2014**(연간 보고서만으로 2016-01 초반 봉을 채우기 위함). `--dry-run`은 쿼터 차감·DB 쓰기를 생략하되 `--max-requests-per-day`를 메모리 카운터로 강제한다. Export는 `--as-of` 필수·전체 이력·동일자 CFS 우선 중복 제거·과거 사업연도 정정 제외·manifest SHA-256을 제공한다.
 4. Phase 1 범위는 **restated-only**, 연간 보고서 `reprt_code=11011`, `list.json` 정정 Census 포함이며 MCP·멀티테넌시·공시 본문·as-filed 원문 복원은 제외했다.
-5. 검증: DART focused suite **116 passed, 1 skipped**(PostgreSQL 통합은 `DART_TEST_DB_URL` 미설정으로 skip). 116 = 신규 DART 테스트 102 + 기존 `test_collectors_non_pykrx.py`·`test_pit_cli.py` 14. 보안 테스트 단독 **2 passed, 1 skipped**. 변경 파일 `ruff check`·`ruff format --check` clean, `mypy src/dart` 0 errors.
+5. 검증: DART focused suite **130 passed, 1 skipped**(PostgreSQL 통합은 `DART_TEST_DB_URL` 미설정으로 skip). 130 = 신규 DART 테스트 116 + 기존 `test_collectors_non_pykrx.py`·`test_pit_cli.py` 14(전체 루트 스위트 통과는 주장하지 않음). 보안 테스트 단독 **2 passed, 1 skipped**. 변경 파일 `ruff check`·`ruff format --check` clean, `mypy src/dart` 0 errors.
 6. 보안 수정: CLI의 `logging.basicConfig(INFO)`와 `httpx` INFO 요청 로그가 `crtfc_key`를 노출하는 실제 결함을 보안 테스트로 확인해, `OpenDartClient`에서 `httpx`/`httpcore` 로거를 WARNING으로 낮추고 단독 회귀 테스트를 추가했다.
 7. 보호 파일 `trading_engine/`(S-003), `src/main.py`, `src/core/settings.py`, `pyproject.toml`, `scripts/run_edge_discovery.py`, `scripts/run_hybrid_v3.py`, 2026-11 IS 기준선은 `main` 대비 **0줄 변경**이다.
 8. 이 워크트리의 전체 루트 `tests/`는 기존 환경 결손(`.env`·`src.research.tools` 부재)으로 collection error가 있어 full-suite 통과를 주장하지 않는다. `trading_engine/tests`도 기존 `trading_engine.data` collection error로 230 passed를 주장하지 않는다.
@@ -29,7 +29,7 @@
 ### 사이드 이펙트 검토
 - [x] 영향 확인 — 신규 `src/dart/`, 스크립트, Alembic `0002`만 추가. 기존 공개 계약(`src/collector/dart_pit.py`, `PitFundamentalRecord`, `load_pit_records`) 미변경
 - [x] Feature flag 적용 — 신규 CLI는 수동 실행 전용, 실데이터 수집·백테스트 재실행 없음. OOS `2024-01-01` 차단 유지
-- [x] 테스트 추가 — DART focused 116 passed / 1 skipped(신규 102 + 기존 `test_collectors_non_pykrx.py`·`test_pit_cli.py` 14), 보안 단독 2 passed / 1 skipped
+- [x] 테스트 추가 — DART focused 130 passed / 1 skipped(신규 116 + 기존 `test_collectors_non_pykrx.py`·`test_pit_cli.py` 14), 보안 단독 2 passed / 1 skipped
 - [x] 보안 — `httpx`/`httpcore` WARNING, `crtfc_key`·DB 자격증명 로그·export·manifest 미노출 회귀
 - [x] 보호 파일 — `trading_engine/`(S-003)·`src/main.py`·`src/core/settings.py`·`pyproject.toml`·`scripts/run_edge_discovery.py`·`scripts/run_hybrid_v3.py`·IS 기준선 0줄
 - [x] OOS 격리 — `2024-01-01` 이후 미평가, S-003 동결 유지

@@ -349,7 +349,7 @@ python scripts/export_dart_pit.py \
 - **export 입도는 전체 이력**이다. `rcept_dt <= as_of`인 모든 filing을 내보낸다. 최신 1건만 내보내면 `filter_pit_fundamentals`/`panel_pit_quality`가 2016년 봉에 2023년 재무를 적용하는 룩어헤드가 발생한다.
 - 동일 `(code, available_date)`에 CFS/OFS 또는 같은 날 복수 filing이 있으면 **CFS 우선, 그다음 `rcept_no` 내림차순**으로 1건만 남긴다. 기존 로더가 날짜만 비교하므로 날짜 중복을 export 단계에서 제거한다.
 - **최신 사업연도 우선**: 종목별 공시일 오름차순으로 훑으며, 이미 내보낸 최신 `(bsns_year, reprt_code)`보다 과거인 행은 제외한다(연간 보고서 Phase 1에서는 `bsns_year`가 실질 기준). 새 사업연도가 공개된 뒤 도착한 과거 사업연도 정정이 최신값으로 선택되는 것을 막는다.
-- 정렬: `(code, available_date, CFS 우선, rcept_no 내림차순)`.
+- 정렬: `(code, available_date, bsns_year 내림차순, CFS 우선, rcept_no 내림차순)`. 같은 공시일에 여러 사업연도가 섞이면 최신 사업연도를 먼저 남긴다.
 - JSON은 기존 `load_pit_records`가 읽는 **리스트** 형식이다.
 - 각 레코드에 `code`, `available_date`, `operating_income`, `debt_ratio`를 포함하고, 추가로 `rcept_no`, `bsns_year`, `reprt_code`, `fs_div`, `is_correction`을 포함한다. 기존 로더는 추가 필드를 무시한다.
 - manifest:
