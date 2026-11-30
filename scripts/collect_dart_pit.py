@@ -191,6 +191,45 @@ def _task_is_complete(
     return False
 
 
+def _collection_states_by_key(
+    collection_states: Mapping[tuple[str, int, str, str], str],
+) -> dict[tuple[str, int, str], dict[str, str]]:
+    """`(종목, 연도, 보고서, FS)` 상태를 `(종목, 연도, 보고서)`별로 묶는다."""
+    states_by_key: dict[tuple[str, int, str], dict[str, str]] = {}
+    for (stock_code, bsns_year, reprt_code, fs_div), status in collection_states.items():
+        states_by_key.setdefault((stock_code, bsns_year, reprt_code), {})[fs_div] = status
+    return states_by_key
+
+
+def _unfinished_financial_stocks(  # noqa: PLR0913 — 상태 판정 입력 묶음
+    codes: Sequence[str],
+    collection_states: Mapping[tuple[str, int, str, str], str],
+    *,
+    years: Sequence[int],
+    report_codes: Sequence[str],
+    refresh: bool,
+    refresh_no_data: bool,
+) -> list[str]:
+    """미완료 `(종목, 연도, 보고서)` 과제가 하나라도 있는 종목을 순서대로 돌려준다."""
+    states_by_key = _collection_states_by_key(collection_states)
+    unique_years = list(dict.fromkeys(years))
+    unique_reports = list(dict.fromkeys(report_codes))
+    selected: list[str] = []
+    for code in dict.fromkeys(codes):
+        unfinished = any(
+            not _task_is_complete(
+                states_by_key.get((code, bsns_year, reprt_code), {}),
+                refresh=refresh,
+                refresh_no_data=refresh_no_data,
+            )
+            for bsns_year in unique_years
+            for reprt_code in unique_reports
+        )
+        if unfinished:
+            selected.append(code)
+    return selected
+
+
 def build_collection_plan(  # noqa: PLR0913 — 플랜 계산 입력 묶음
     *,
     codes: Sequence[str],
@@ -224,10 +263,18 @@ def build_collection_plan(  # noqa: PLR0913 — 플랜 계산 입력 묶음
 
     financial_requests = 0
     if stage in (_STAGE_FINANCIAL, _STAGE_ALL):
-        states_by_key: dict[tuple[str, int, str], dict[str, str]] = {}
-        for (stock_code, bsns_year, reprt_code, fs_div), status in collection_states.items():
-            states_by_key.setdefault((stock_code, bsns_year, reprt_code), {})[fs_div] = status
-        for code in selected:
+        candidate_codes = selected
+        if limit is not None:
+            candidate_codes = _unfinished_financial_stocks(
+                selected,
+                collection_states,
+                years=years,
+                report_codes=report_codes,
+                refresh=refresh,
+                refresh_no_data=refresh_no_data,
+            )[: max(limit, 0)]
+        states_by_key = _collection_states_by_key(collection_states)
+        for code in candidate_codes:
             for bsns_year in dict.fromkeys(years):
                 for reprt_code in dict.fromkeys(report_codes):
                     state_by_fs = states_by_key.get((code, bsns_year, reprt_code), {})
@@ -240,16 +287,13 @@ def build_collection_plan(  # noqa: PLR0913 — 플랜 계산 입력 묶음
                     financial_requests += 1
 
     capped_census = census_requests
-    capped_financial = financial_requests
     if limit is not None:
-        effective_limit = max(limit, 0)
-        capped_census = min(census_requests, effective_limit)
-        capped_financial = min(financial_requests, effective_limit)
+        capped_census = min(census_requests, max(limit, 0))
     return {
         "code_count": len(selected),
         "census_requests_est": capped_census,
-        "financial_requests_est": capped_financial,
-        "total_requests_est": capped_census + capped_financial,
+        "financial_requests_est": financial_requests,
+        "total_requests_est": capped_census + financial_requests,
     }
 
 
@@ -324,8 +368,13 @@ async def _run_collection(  # noqa: PLR0913 — 수집 실행 입력 묶음
     census_stats = CensusStats(0, 0, 0, 0, 0, 0, False)
     financial_stats = FinancialStats(0, 0, 0, 0, 0, 0, 0, False)
     sync_error = False
+    financial_ran = False
 
-    corp_code_map = await store.get_corp_code_map(codes)
+    try:
+        corp_code_map = await store.get_corp_code_map(codes)
+    except Exception as exc:  # 초기 DB 접속·스키마 오류는 설정 오류
+        logger.error("dart initial state read failed type=%s", type(exc).__name__)
+        return EXIT_CONFIG_ERROR
     needs_sync = args.refresh or any(code not in corp_code_map for code in codes)
     if needs_sync:
         try:
@@ -336,9 +385,21 @@ async def _run_collection(  # noqa: PLR0913 — 수집 실행 입력 묶음
         else:
             corp_code_map = {code: synced[code] for code in codes if code in synced}
 
+    collect_codes = list(codes)
+    if sync_error:
+        # 동기화 실패 시 미매핑 종목을 financial 단계에 넘기면 영구
+        # `no_corp_code` 상태가 기록되므로, 매핑된 종목만 수집한다.
+        collect_codes = [code for code in collect_codes if code in corp_code_map]
+        if len(collect_codes) != len(codes):
+            logger.warning(
+                "dart sync failed; collecting mapped codes only mapped=%d requested=%d",
+                len(collect_codes),
+                len(codes),
+            )
+
     if args.stage in (_STAGE_CENSUS, _STAGE_ALL):
         corp_codes = list(
-            dict.fromkeys(corp_code_map[code] for code in codes if code in corp_code_map)
+            dict.fromkeys(corp_code_map[code] for code in collect_codes if code in corp_code_map)
         )
         census_stats = await run_census(
             store,
@@ -354,10 +415,25 @@ async def _run_collection(  # noqa: PLR0913 — 수집 실행 입력 묶음
             dry_run=args.dry_run,
         )
 
-    if args.stage in (_STAGE_FINANCIAL, _STAGE_ALL):
+    skip_financial = args.stage == _STAGE_ALL and census_stats.quota_exhausted
+    if skip_financial:
+        logger.warning("dart financial stage skipped because census exhausted quota")
+
+    if args.stage in (_STAGE_FINANCIAL, _STAGE_ALL) and not skip_financial:
+        financial_codes = collect_codes
+        if args.limit is not None:
+            collection_states = await store.get_collection_states(collect_codes)
+            financial_codes = _unfinished_financial_stocks(
+                collect_codes,
+                collection_states,
+                years=range(args.start_year, args.end_year + 1),
+                report_codes=report_codes,
+                refresh=args.refresh,
+                refresh_no_data=args.refresh_no_data,
+            )[: max(args.limit, 0)]
         financial_stats = await run_financial_collection(
             store,
-            stock_codes=codes,
+            stock_codes=financial_codes,
             corp_code_map=corp_code_map,
             years=range(args.start_year, args.end_year + 1),
             report_codes=report_codes,
@@ -366,9 +442,10 @@ async def _run_collection(  # noqa: PLR0913 — 수집 실행 입력 묶음
             max_requests=args.max_requests_per_day,
             refresh=args.refresh,
             refresh_no_data=args.refresh_no_data,
-            limit=args.limit,
+            limit=None,
             dry_run=args.dry_run,
         )
+        financial_ran = True
 
     errors = (
         census_stats.errors
@@ -376,11 +453,7 @@ async def _run_collection(  # noqa: PLR0913 — 수집 실행 입력 묶음
         + financial_stats.no_corp_code
         + (1 if sync_error else 0)
     )
-    quota_used = (
-        financial_stats.quota_used
-        if args.stage in (_STAGE_FINANCIAL, _STAGE_ALL)
-        else census_stats.quota_used
-    )
+    quota_used = financial_stats.quota_used if financial_ran else census_stats.quota_used
     summary = _empty_summary(time.monotonic() - started)
     summary.update(
         {
@@ -451,6 +524,9 @@ async def run_collect_cli(
             )
     except Exception as exc:  # DB·네트워크 예외를 요약 종료 코드로 변환
         logger.error("dart collection failed type=%s", type(exc).__name__)
+        summary = _empty_summary(time.monotonic() - started)
+        summary["errors"] = 1
+        _write_summary(summary)
         return EXIT_PARTIAL_ERROR
     finally:
         await engine.dispose()
