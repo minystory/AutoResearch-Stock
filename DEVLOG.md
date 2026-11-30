@@ -40,7 +40,15 @@ OpenDART는 1분 내 요청 과다 시 약 30분간 서비스를 제한한다. �
 - 커버리지: 가격 캐시 3,091종목 중 corp_code 매핑 **2,962개**, 미매핑 **129개**
 - 해석: 실질 정정(`[기재정정]`)이 기업-연도 기준 약 **11.7%**로, restated-only의 결측이 비무작위일 가능성이 있다. as-filed 원문 복원은 **정정된 기업-연도만** 대상으로 하는 Phase 1.5 후보로 유지한다.
 
+### Financial 1차 측정 결과 (2026-12-01)
+- `--stage financial --start-year 2015 --end-year 2023`, 1 req/s, 일일 쿼터 18,000
+- **exit 3 (쿼터 소진)**: success **10,999**, no_data **4,039**, no_corp_code **1,044**, 실제 error **0**
+- `dart.filing`/`dart.pit_metric` **10,999건**, 소요 약 4.2시간
+- 남은 과제 약 **11,727건** — 다음 날 18,000 쿼터로 완료 가능
+- 2026-12-02 00:05 KST daily automation이 남은 과제를 자동 재개
+
 ### 미완료 / 다음 작업
+- `2015~2023` 전체 financial 수집 완료 후 정정 비율·커버리지 최종 리포트
 - `2015~2023` 전체 financial 수집 전 정정 비율 결과 검토 및 as-filed Phase 1.5 승인 여부 결정
 - `--limit 5` smoke 재실행으로 2015 시작연도·429 쿨다운 동작 확인
 - 전체 수집 후 `export_dart_pit.py --as-of` → `run_hybrid_v3.py --pit-file` 1회 검증 (별도 승인)
