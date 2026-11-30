@@ -1,6 +1,44 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-11-30] 작업자: AI Agent (Gemini 4 Hydrogen) — Strategy Process v2 병합·정리 및 Hybrid Strategy Process v3 구현·2016~2023 IS 1회 실측 완료
+
+### 변경 파일
+- `docs/superpowers/specs/2026-11-30-hybrid-strategy-v3-design.md`, `docs/superpowers/plans/2026-11-30-hybrid-strategy-v3.md` — v3 설계·SDD 구현 계획
+- `src/backtest/kr_guard.py` — `SELL_TAX_BY_YEAR` `2016~2026` 확장 및 `is_etf=True` 면세 지원
+- `scripts/export_shared_cache.py`, `src/collector/pit_universe_db.py` — `OHLCV_DB` ETF 제외·상폐 포함 분리 추출 및 `<= D` ADTV20 PIT 빌더
+- `src/portfolio/hybrid_core.py` — 5대 자산군 코어(`069500`, `143850`, `152380`, `132030` / 안전자산 `130730`, `138230`) 60일 역변동성·120/200일 추세 방어·스윕
+- `src/backtest/hybrid_portfolio.py` — 단일 현금 풀(`--capital 50_000_000`), `D→D+1` 시가 체결, `±5%p` 밴드(안전자산 우선 환매 예외), 정지/상폐·상한가·단가/현금 스킵 분리
+- `src/research/hybrid_validation.py`, `scripts/run_hybrid_v3.py` — 3단 대조군 비교·블록 WFO·DSR 2단계 게이트·OOS(`2024-01-01`) 하드 차단 CLI
+- `tests/test_kr_guard.py`, `tests/test_export_shared_cache.py`, `tests/test_pit_universe_db.py`, `tests/test_hybrid_core.py`, `tests/test_hybrid_portfolio.py`, `tests/test_hybrid_validation.py`, `tests/test_run_hybrid_v3.py`
+- `docs/research/hybrid-v3-is-20261130.md`·`.json`, `docs/research/experiment_ledger.jsonl` — 2016~2023 IS 1회 실측 결과
+- `sessions/session_latest.json`, `DEVLOG.md` — 세션 상태·이력 갱신
+
+### 작업 내용 (What)
+1. 직전 세션의 `feat/strategy-process-v2`(`cb203eb`)를 `main`(`4e1f4e1`)으로 병합·전체 검증 후 워크트리(`wks_5ad753f64250b174`) 및 브랜치를 정리하고 `origin/main`에 푸시했다.
+2. `OHLCV_DB` 메타 복구(`symbols.name` 3,960건·`{"delisted": true}` 2,386건) 및 5대 자산군 ETF 2015~2026 완비(각 2,920봉)를 확인한 뒤, `Unified Capital Pool + Safe-Haven Sweep` 구조의 Hybrid Strategy Process v3를 SDD(Task 1~6 + 최종 리뷰 수정 `dba5511`)로 구현·`main` 병합했다.
+3. 병합된 `main`(`dba5511`) 검증: `pytest tests/` **589 passed, 1 skipped** (703.73s), `trading_engine/tests` **230 passed** (9.56s), 변경 파일 `ruff` clean, `mypy --follow-imports=silent` 신규/수정 `src/*.py` 5개 0 errors.
+4. `OHLCV_DB`에서 `2015-03-01~2023-12-31` ETF 7종(`data/shared_cache/krx_etf/`)·비-ETF 주식 3,091종(`data/shared_cache/krx_stocks_v3/`)을 추출해 `2016-01-01~2023-12-31`(7.80y, `--capital 50_000_000`, `low_vol_60`, `paper_only`) IS 1회 실측:
+   - `static_core`: +54.79% / Sharpe 0.810 / MDD -15.18% / WFO 10/15(0.667) / DSR 0.7706 (Stage 1 PASS, Stage 2 FAIL)
+   - `defended_core`: +34.81% / **Sharpe 0.890 / MDD -7.45%** / WFO 11/15(0.733) / DSR 0.8300 / 시장 베타 0.040 / 잔여 알파 +3.57%(t=2.29) (Stage 1 PASS, Stage 2 FAIL)
+   - `hybrid_unified`: +21.53% / Sharpe 0.490 / MDD -15.00% / WFO 8/15(0.533) / DSR 0.4397 (Stage 1 FAIL — `sharpe<0.5`, `price_exceeds_slot_skips=512`, `skipped_halted=1,472`)
+
+### 작업 이유 (Why)
+v2에서 순수 주식 팩터 단독으로는 IS 게이트를 넘지 못해, KRX 멀티에셋 ETF 방어 코어 + 주식 멀티팩터 새틀라이트를 단일 계좌 풀 위에서 결합해 각 계층(`defense` vs `satellite`)의 순기여를 8년(`2016~2023`) IS 구간에서 객관적으로 분해 측정하기 위해 구축·실행했다. 결과상 `defended_core`의 하락 방어(MDD -7.45%, Sharpe 0.890)는 유효했으나, 150만 원/슬롯 제약과 DART/KIS 미연결 상태에서 `low_vol_60` 주식 새틀라이트는 코어 성과를 희석(-0.400 Sharpe)시킴을 확인했다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — `trading_engine/`(S-003) 및 `AGENT_GUIDELINES.md` 보호 파일 8종 diff 0줄
+- [x] Feature flag 적용 — 신규 모듈 분리, `ExecutorMode.PAPER_ONLY` 고정, `--allow-oos` 없이 `2024-01-01` 이후 차단
+- [x] 테스트 추가 — 신규/확장 테스트 포함 루트 589 passed / 1 skipped, 엔진 230 passed
+- [x] OOS 격리 — `2016~2023` IS만 1회 실행, `2024-01~2026-11` 미사용, `2026-12+` 순수 홀드아웃 예약
+- [x] 보안 — `.env`·API 키 미열람·미출력, `DART_API_KEY`/`KIS_*` 미보유 조건부 팩터는 `not_tested` 분리
+
+### 미완료 / 다음 작업
+- `DART_API_KEY` 기반 OpenDART PIT 수집 CLI 연결 및 `composite` 새틀라이트(슬롯 축소 등 사전 등록 가설 포함) 재검증 vs `defended_core` 집중 고도화 방향 결정
+- `2026-12-01` 이후 순수 홀드아웃 데이터 축적 후 Stage 2 1회 OOS 검증 (`fresh_holdout_missing` 해소 시)
+- 기존 `flow_drift` KRX 수급 차단 및 `S-003` 모의투자 동결 유지
+
+---
 ## [2026-11-29] 작업자: AI Agent (DeepSeek V4.1 Flash) — Strategy Process v2 워크트리 완료(go-checker PASS, pro-reviewer-l2 APPROVE) 및 v3 계획 인계
 
 ### 변경 파일
