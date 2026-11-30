@@ -1,7 +1,8 @@
 """DART PIT 전체 이력 as-of export CLI.
 
 `--as-of`는 필수이며, 종목 범위를 생략하면 전체 종목을 export한다. 종료
-코드는 정상 `0`, 설정 오류(인자·입력·DB) `4`다.
+코드는 정상 `0`, argparse 인자 오류 `2`, 실행 설정 오류(DB URL·코드
+입력·DB 초기화/조회·쓰기) `4`다.
 """
 
 from __future__ import annotations
@@ -92,8 +93,13 @@ async def run_export_cli(argv: Sequence[str] | None = None) -> int:
         logger.error("dart export config error: %s", exc)
         return EXIT_CONFIG_ERROR
 
-    engine = make_dart_engine(db_url)
-    store = DartStore(engine, schema=infer_schema(db_url))
+    try:
+        engine = make_dart_engine(db_url)
+        store = DartStore(engine, schema=infer_schema(db_url))
+    except Exception as exc:  # 잘못된 DB URL·미지원 방언 등 초기화 실패
+        logger.error("dart export engine init failed type=%s", type(exc).__name__)
+        return EXIT_CONFIG_ERROR
+
     try:
         manifest = await export_dart_pit_from_store(
             store,
@@ -102,7 +108,7 @@ async def run_export_cli(argv: Sequence[str] | None = None) -> int:
             out_path=args.out,
             manifest_path=args.manifest,
         )
-    except Exception as exc:  # 인자·입력·DB 오류를 설정 오류 종료 코드로 변환
+    except Exception as exc:  # 조회·쓰기 실패를 설정 오류 종료 코드로 변환
         logger.error("dart export failed type=%s", type(exc).__name__)
         return EXIT_CONFIG_ERROR
     finally:

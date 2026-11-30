@@ -77,7 +77,9 @@ def _row_payload(row: ExportPitRow) -> dict[str, object]:
 
 def _write_json(path: Path, payload: object) -> bytes:
     """JSON을 UTF-8로 쓰고 실제 기록한 바이트를 돌려준다."""
-    data = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    data = (json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode(
+        "utf-8"
+    )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
     return data
