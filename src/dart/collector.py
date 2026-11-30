@@ -271,6 +271,13 @@ def extract_fnltt_payload(  # noqa: PLR0913 — 스펙 고정 인자 묶음
     return filing_in, metric_in
 
 
+def _quiet_http_client_loggers() -> None:
+    """httpx/httpcore 요청 로그가 URL의 `crtfc_key`를 남기지 않도록 경고 이상만 남긴다."""
+    # 두 라이브러리는 INFO/DEBUG에서 쿼리 문자열을 포함한 전체 URL을 로깅한다.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+
 class OpenDartClient:
     """OpenDART HTTP 클라이언트(재시도·쿼터 상태·URL 마스킹)."""
 
@@ -284,6 +291,7 @@ class OpenDartClient:
         backoff_base: float = 0.5,
     ) -> None:
         """키·전송 클라이언트·재시도 정책을 고정한다."""
+        _quiet_http_client_loggers()
         self._api_key = api_key
         self._base_url = base_url.rstrip("/")
         self._max_retries = max(0, max_retries)
