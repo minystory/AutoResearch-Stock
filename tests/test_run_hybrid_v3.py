@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from scripts import run_hybrid_v3 as cli_mod
 from scripts.run_hybrid_v3 import OOS_CUTOFF, main
 from src.portfolio.hybrid_core import CORE_RISK_ETFS, SAFE_HAVEN_ETFS
 
@@ -299,3 +300,116 @@ def test_hybrid_v3_composite_clears_missing_modalities_when_pit_and_flow_provide
     assert "pit_quality:skipped_no_data" not in payload["not_tested"]
     assert "flow_persistence_20:skipped_no_data" not in payload["not_tested"]
     assert "fresh_holdout_missing" in payload["not_tested"]
+
+
+def _build_halted_stock_cache_fixture(
+    root: Path,
+) -> tuple[Path, Path, Path, pd.DatetimeIndex, pd.Timestamp]:
+    """최근 20봉 내 거래정지(open=0) 봉이 포함된 합성 캐시를 생성한다."""
+    bt_bars = 15
+    total_bars = _WARMUP_BARS + bt_bars
+    bt_idx = pd.bdate_range(_WINDOW_START, periods=bt_bars)
+    warmup_idx = pd.bdate_range(end=bt_idx[0] - pd.Timedelta(days=1), periods=_WARMUP_BARS)
+    idx = warmup_idx.append(bt_idx)
+    t = np.arange(total_bars, dtype=float)
+    rng = np.random.default_rng(202)
+
+    etf_dir = root / "etf_cache"
+    etf_dir.mkdir(parents=True, exist_ok=True)
+    for offset, code in enumerate((*CORE_RISK_ETFS, *SAFE_HAVEN_ETFS)):
+        drift = 0.0007 if code in CORE_RISK_ETFS else 0.0002
+        noise = rng.normal(0.0, 0.002, total_bars)
+        closes = np.round(10_000.0 * np.exp(drift * t + 0.001 * offset + np.cumsum(noise)))
+        _make_ohlcv_frame(np.maximum(closes, 100.0), idx, 2_000_000.0).to_pickle(
+            etf_dir / f"{code}.pkl"
+        )
+
+    stock_dir = root / "stock_cache"
+    stock_dir.mkdir(parents=True, exist_ok=True)
+    for code, drift, noise_sd in (
+        ("CLEAN01", 0.0008, 0.004),
+        ("CLEAN02", 0.0006, 0.006),
+    ):
+        noise = rng.normal(0.0, noise_sd, total_bars)
+        closes = np.round(20_000.0 * np.exp(drift * t + np.cumsum(noise)))
+        _make_ohlcv_frame(np.maximum(closes, 100.0), idx, 1_000_000.0).to_pickle(
+            stock_dir / f"{code}.pkl"
+        )
+
+    # HALT10D: 고유동성·저변동성이나 D(=bt_idx[0]) 기준 [D-19, D-1] 구간에 open=0 정지봉 존재
+    halt_noise = rng.normal(0.0, 0.001, total_bars)
+    halt_closes = np.round(20_000.0 * np.exp(0.0005 * t + np.cumsum(halt_noise)))
+    halt_df = _make_ohlcv_frame(np.maximum(halt_closes, 100.0), idx, 5_000_000.0)
+    halt_ts = warmup_idx[-5]
+    halt_df.loc[halt_ts, ["open", "high", "low"]] = 0.0
+    halt_df.to_pickle(stock_dir / "HALT10D.pkl")
+
+    mkt_noise = rng.normal(0.0, 0.004, total_bars)
+    mkt_closes = np.round(30_000.0 * np.exp(0.0005 * t + np.cumsum(mkt_noise)))
+    market_path = root / "102110.pkl"
+    _make_ohlcv_frame(np.maximum(mkt_closes, 100.0), idx, 3_000_000.0).to_pickle(market_path)
+    return etf_dir, stock_dir, market_path, bt_idx, halt_ts
+
+
+def test_hybrid_v3_excludes_stock_with_recent_suspension_bar_from_universe_and_entry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """최근 20봉 내 거래정지(open=0) 봉을 보존해 D일 유니버스·위성 진입에서 제외한다."""
+    etf_dir, stock_dir, market_path, bt_idx, halt_ts = _build_halted_stock_cache_fixture(tmp_path)
+    expected_total_bars = _WARMUP_BARS + len(bt_idx)
+
+    captured: dict[str, object] = {}
+    real_eval = cli_mod.evaluate_hybrid_suite
+
+    def _spy_eval(
+        etf_prices: dict[str, pd.DataFrame],
+        stock_prices: dict[str, pd.DataFrame],
+        stock_universe: dict[object, list[str]],
+        satellite_panel: pd.DataFrame,
+        *args: object,
+        **kwargs: object,
+    ) -> object:
+        captured["stock_prices"] = stock_prices
+        captured["stock_universe"] = stock_universe
+        captured["satellite_panel"] = satellite_panel
+        report = real_eval(
+            etf_prices,
+            stock_prices,
+            stock_universe,
+            satellite_panel,
+            *args,
+            **kwargs,
+        )
+        captured["report"] = report
+        return report
+
+    monkeypatch.setattr(cli_mod, "evaluate_hybrid_suite", _spy_eval)
+    argv = _build_argv(
+        (etf_dir, stock_dir, market_path),
+        (tmp_path / "halt.md", tmp_path / "halt.json", tmp_path / "halt.jsonl"),
+        start=bt_idx[0].date().isoformat(),
+        end=bt_idx[-1].date().isoformat(),
+    )
+    monkeypatch.setattr(sys, "argv", argv)
+    main()
+
+    loaded_stocks = captured["stock_prices"]
+    assert isinstance(loaded_stocks, dict)
+    assert len(loaded_stocks["HALT10D"]) == expected_total_bars
+    assert float(loaded_stocks["HALT10D"].loc[halt_ts, "open"]) == 0.0
+
+    d_day = bt_idx[0].date()
+    stock_universe = captured["stock_universe"]
+    assert isinstance(stock_universe, dict)
+    assert "HALT10D" not in stock_universe[d_day]
+    assert "CLEAN01" in stock_universe[d_day]
+    assert "CLEAN02" in stock_universe[d_day]
+
+    sat_panel = captured["satellite_panel"]
+    assert isinstance(sat_panel, pd.DataFrame)
+    assert pd.isna(sat_panel.loc[pd.Timestamp(d_day), "HALT10D"])
+
+    hybrid_trades = captured["report"].hybrid_unified.output.trades  # type: ignore[attr-defined]
+    assert all(trade.code != "HALT10D" for trade in hybrid_trades)
+    assert {"CLEAN01", "CLEAN02"}.issubset({trade.code for trade in hybrid_trades})

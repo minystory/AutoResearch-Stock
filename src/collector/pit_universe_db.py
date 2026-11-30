@@ -34,19 +34,30 @@ def _prepare_price_frame(frame: pd.DataFrame) -> _PreparedPriceSeries | None:
     if not bool(valid_mask.any()):
         return None
 
-    timestamps_ns = (
-        pd.DatetimeIndex(idx[valid_mask]).as_unit("ns").asi8.astype(np.int64, copy=False)
-    )
+    valid_idx = pd.DatetimeIndex(idx[valid_mask])
+    raw_ts_ns = valid_idx.as_unit("ns").asi8.astype(np.int64, copy=False)
+    timestamps_ns = valid_idx.normalize().as_unit("ns").asi8.astype(np.int64, copy=False)
     opens = pd.to_numeric(frame["open"], errors="coerce").to_numpy(dtype=np.float64)[valid_mask]
     closes = pd.to_numeric(frame["close"], errors="coerce").to_numpy(dtype=np.float64)[valid_mask]
     volumes = pd.to_numeric(frame["volume"], errors="coerce").to_numpy(dtype=np.float64)[valid_mask]
 
-    if len(timestamps_ns) > 1 and bool(np.any(timestamps_ns[1:] < timestamps_ns[:-1])):
-        order = np.argsort(timestamps_ns, kind="stable")
+    if len(raw_ts_ns) > 1 and bool(np.any(raw_ts_ns[1:] < raw_ts_ns[:-1])):
+        order = np.argsort(raw_ts_ns, kind="stable")
         timestamps_ns = timestamps_ns[order]
         opens = opens[order]
         closes = closes[order]
         volumes = volumes[order]
+
+    # 동일 일자 중복 봉은 마지막(최신) 행만 유지해 20일 워밍업 일수가 부풀려지지 않도록 방지한다.
+    if len(timestamps_ns) > 1:
+        keep_mask = np.empty(len(timestamps_ns), dtype=bool)
+        keep_mask[:-1] = timestamps_ns[:-1] != timestamps_ns[1:]
+        keep_mask[-1] = True
+        if not bool(keep_mask.all()):
+            timestamps_ns = timestamps_ns[keep_mask]
+            opens = opens[keep_mask]
+            closes = closes[keep_mask]
+            volumes = volumes[keep_mask]
 
     valid_bar = (
         np.isfinite(opens)
@@ -98,7 +109,7 @@ def build_liquidity_pit_universe(
         candidates: list[tuple[float, str]] = []
         for code, series in prepared_prices.items():
             end_idx = int(np.searchsorted(series.timestamps_ns, cutoff_ns, side="right"))
-            if end_idx < warmup_days:
+            if end_idx < warmup_days or int(series.timestamps_ns[end_idx - 1]) != cutoff_ns:
                 continue
             start_idx = end_idx - warmup_days
             if not bool(np.all(series.valid_bar[start_idx:end_idx])):

@@ -16,6 +16,8 @@ _REBALANCE_BAR_IDX = 20
 _YEAR_2016 = 2016
 _EXPECTED_2016_TAX_DIFF_KRW = 300
 _MIN_HALT_NAV = 45_000_000.0
+_EXPECTED_MIN_CASH_SHORTFALLS = 2
+_EXPECTED_MIN_HALTED_SKIPS = 2
 
 
 def _make_ohlcv(
@@ -255,6 +257,7 @@ def test_small_capital_truncates_to_zero_and_records_skip_diagnostic() -> None:
     )
 
     assert out.diagnostics["price_exceeds_slot_skips"] >= 1
+    assert out.diagnostics["cash_shortfall_skips"] == 0
     assert out.trades == []
     assert out.summary.total_trades == 0
     assert out.equity_curve["equity"].iloc[-1] == pytest.approx(10_000_000.0)
@@ -297,3 +300,101 @@ def test_no_trade_band_suppresses_small_core_churn_except_zero_target() -> None:
     assert len(k200_trades) == 1
     assert k200_trades[0].entry_date == days[1]
     assert k200_trades[0].exit_date == days[41]
+
+
+def test_cash_shortfall_skips_counted_separately_from_slot_skips() -> None:
+    """슬롯 충족(desired_qty>0) 상태에서 거래정지로 현금 부족 시 cash_shortfall_skips로 집계한다."""
+    total_bars = _WARMUP_DAYS + 30
+    etf_prices, idx = _make_uptrend_etfs(total_bars, base=10_000.0, step_noise=0.002)
+    bt_idx = idx[_WARMUP_DAYS:]
+    days = [ts.date() for ts in bt_idx]
+
+    # 0일차 4개 위험 ETF 모두 하락 추세(120일 모멘텀 <= 0) -> 1일차 안전자산 100% 근처 매수
+    for code in CORE_RISK_ETFS:
+        df = etf_prices[code].copy()
+        df.loc[:, ["open", "high", "low", "close"]] = 10_000.0
+        etf_prices[code] = df
+
+    # 20일차에 069500이 상승 추세로 전환되어 매수 목표(desired_qty > 0)가 발생한다.
+    k200 = etf_prices["069500"].copy()
+    k200.loc[bt_idx[20] :, ["open", "high", "low", "close"]] = 20_000.0
+    etf_prices["069500"] = k200
+
+    # 21일차 체결일에 안전자산(130730/138230)이 거래정지(open=0)되어 현금 스윕·매도가 막힌다.
+    for safe_code in SAFE_HAVEN_ETFS:
+        safe_df = etf_prices[safe_code].copy()
+        safe_df.loc[:, ["open", "high", "low", "close"]] = 10_000.0
+        safe_df.loc[bt_idx[21], ["open", "high", "low"]] = 0.0
+        etf_prices[safe_code] = safe_df
+
+    stock_prices = {"SAT1": _make_ohlcv(np.full(total_bars, 100_000.0))}
+    panel = pd.DataFrame(index=bt_idx, data={"SAT1": np.nan})
+    panel.loc[bt_idx[20] :, "SAT1"] = 1.0
+    universe = {d: (["SAT1"] if i >= _REBALANCE_BAR_IDX else []) for i, d in enumerate(days)}
+
+    cfg = HybridBacktestConfig(
+        capital=10_000_000,
+        rebalance_days=20,
+        no_trade_band=0.05,
+        satellite_max_weight=0.30,
+        satellite_top_k=1,
+        satellite_buffer_rank=1,
+        satellite_weight_scheme="equal",
+    )
+    out = run_hybrid_backtest(
+        etf_prices,
+        stock_prices,
+        universe,
+        panel,
+        days,
+        config=cfg,
+        mode="hybrid",
+    )
+
+    # 안전자산 스윕 실패로 잔여 현금이 1주 미만(SAT1=100k, 069500=20k) -> cash_shortfall_skips
+    assert out.diagnostics["cash_shortfall_skips"] >= _EXPECTED_MIN_CASH_SHORTFALLS
+    assert out.diagnostics["price_exceeds_slot_skips"] == 0
+    assert out.diagnostics["skipped_halted"] >= _EXPECTED_MIN_HALTED_SKIPS
+    assert [t for t in out.trades if t.code == "SAT1"] == []
+
+
+def test_open_limit_up_skips_top_satellite_and_succeeds_next_ranked_newcomer() -> None:
+    """최상위 위성 후보가 D+1 시가 상한가이면 매수를 스킵하고 차순위 적격 후보가 슬롯을 승계한다."""
+    total_bars = _WARMUP_DAYS + 15
+    etf_prices, idx = _make_uptrend_etfs(total_bars, base=10_000.0, step_noise=0.002)
+    bt_idx = idx[_WARMUP_DAYS:]
+    days = [ts.date() for ts in bt_idx]
+
+    limit_up_df = _make_ohlcv(np.full(total_bars, 10_000.0))
+    # D(=days[0]) 종가 10,000 대비 D+1(=days[1]) 시가 13,000 (+30.0% >= 29.9% 상한가)
+    limit_up_df.loc[bt_idx[1], ["open", "high", "close"]] = 13_000.0
+
+    runner_up_df = _make_ohlcv(np.full(total_bars, 10_000.0))
+
+    stock_prices = {"LIMIT_UP": limit_up_df, "NEXT_RANK": runner_up_df}
+    panel = pd.DataFrame(index=bt_idx, data={"LIMIT_UP": 2.0, "NEXT_RANK": 1.0})
+    universe = {d: ["LIMIT_UP", "NEXT_RANK"] for d in days}
+
+    cfg = HybridBacktestConfig(
+        capital=50_000_000,
+        rebalance_days=20,
+        satellite_max_weight=0.30,
+        satellite_top_k=1,
+        satellite_buffer_rank=1,
+        satellite_weight_scheme="equal",
+    )
+    out = run_hybrid_backtest(
+        etf_prices,
+        stock_prices,
+        universe,
+        panel,
+        days,
+        config=cfg,
+        mode="hybrid",
+    )
+
+    assert out.diagnostics["skipped_limit_up"] >= 1
+    assert [t for t in out.trades if t.code == "LIMIT_UP"] == []
+    runner_up_trades = [t for t in out.trades if t.code == "NEXT_RANK"]
+    assert len(runner_up_trades) == 1
+    assert runner_up_trades[0].entry_date == days[1]

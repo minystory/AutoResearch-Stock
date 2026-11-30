@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from scripts.compare_kmomentum_s003 import load_cache, trading_days
+from scripts.compare_kmomentum_s003 import trading_days
 from scripts.run_edge_discovery import apply_pit_universe_filter, load_pit_records
 from src.backtest.hybrid_portfolio import HybridBacktestConfig
 from src.collector.investor_flow import PitFundamentalRecord, load_or_flow_cache
@@ -119,13 +119,51 @@ def _enforce_is_guard(start_str: str, end_str: str, *, allow_oos: bool) -> tuple
     return start, end
 
 
+def _normalize_ohlcv_index(frame: pd.DataFrame) -> pd.DataFrame:
+    """OHLCV DataFrame 인덱스를 정렬된 tz-naive 자정 기준 DatetimeIndex로 정규화한다."""
+    idx = pd.to_datetime(frame.index, errors="coerce")
+    if idx.tz is not None:
+        idx = idx.tz_convert("Asia/Seoul").tz_localize(None)
+    valid_mask = ~idx.isna()
+    if not bool(valid_mask.any()):
+        return frame.iloc[0:0].copy()
+    normalized = frame.iloc[valid_mask].copy()
+    normalized.index = pd.DatetimeIndex(idx[valid_mask])
+    if not normalized.index.is_monotonic_increasing:
+        normalized = normalized.sort_index(kind="mergesort")
+    normalized.index = pd.DatetimeIndex(normalized.index).normalize()
+    if normalized.index.has_duplicates:
+        normalized = normalized.loc[~normalized.index.duplicated(keep="last")]
+    return normalized
+
+
+def _load_raw_ohlcv_cache(
+    cache_dir: str,
+    tickers: Sequence[str] | None,
+) -> dict[str, pd.DataFrame]:
+    """거래정지(open<=0·close<=0) 봉을 보존한 채 로컬 pkl OHLCV 캐시를 적재한다."""
+    ticker_filter = set(tickers) if tickers is not None else None
+    prices: dict[str, pd.DataFrame] = {}
+    for path in sorted(Path(cache_dir).glob("*.pkl")):
+        code = path.stem
+        if ticker_filter is not None and code not in ticker_filter:
+            continue
+        raw = pd.read_pickle(path)
+        if not isinstance(raw, pd.DataFrame) or raw.empty:
+            continue
+        normalized = _normalize_ohlcv_index(raw)
+        if not normalized.empty:
+            prices[code] = normalized
+    return prices
+
+
 def _load_etf_and_stock_caches(
     etf_dir: str,
     stock_dir: str,
 ) -> tuple[dict[str, pd.DataFrame], dict[str, pd.DataFrame]]:
     """코어 ETF 캐시와 ETF 혼입이 없는 주식 캐시를 분리 적재한다."""
     required_etfs = [*CORE_RISK_ETFS, *SAFE_HAVEN_ETFS]
-    etf_prices = load_cache(etf_dir, required_etfs)
+    etf_prices = _load_raw_ohlcv_cache(etf_dir, required_etfs)
     missing_etfs = [code for code in required_etfs if code not in etf_prices]
     if missing_etfs:
         raise ValueError(f"missing required ETF cache files: {missing_etfs}")
@@ -135,7 +173,7 @@ def _load_etf_and_stock_caches(
     if contaminated_disk:
         raise ValueError(f"ETF tickers found in stock cache: {contaminated_disk}")
 
-    stock_prices = load_cache(stock_dir, None)
+    stock_prices = _load_raw_ohlcv_cache(stock_dir, None)
     contaminated_loaded = sorted(ETF_CONTAMINATION_BLOCKLIST & set(stock_prices))
     if contaminated_loaded:
         raise ValueError(f"ETF tickers found in stock cache: {contaminated_loaded}")
@@ -150,13 +188,9 @@ def _load_market_frame(market_file: str) -> pd.DataFrame:
     market = pd.read_pickle(market_file)
     if not isinstance(market, pd.DataFrame) or market.empty:
         raise SystemExit("market file is empty or invalid")
-    idx = pd.to_datetime(market.index)
-    if idx.tz is not None:
-        idx = idx.tz_convert("Asia/Seoul").tz_localize(None)
-    normalized = market.copy()
-    normalized.index = idx
-    if not normalized.index.is_monotonic_increasing:
-        normalized = normalized.sort_index()
+    normalized = _normalize_ohlcv_index(market)
+    if normalized.empty:
+        raise SystemExit("market file is empty or invalid")
     return normalized
 
 

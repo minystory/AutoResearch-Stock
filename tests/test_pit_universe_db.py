@@ -148,3 +148,50 @@ def test_pit_universe_handles_unsorted_duplicate_timestamps_and_non_numeric_coer
         warmup_days=20,
     )
     assert universe[d_day] == ["DUP_UNSORTED", "STR_VALID"]
+
+
+def test_pit_universe_excludes_delisted_symbol_after_final_trading_day() -> None:
+    """최종 거래일 이후 상장폐지·비활성 종목은 이후 기준일 유니버스에서 제외되어야 한다."""
+    dates_all = pd.date_range("2020-01-01", periods=25, freq="D")
+    delisted_last_day = dates_all[21].date()
+    d_day = dates_all[24].date()
+
+    # DELISTED: 상폐 전까지는 일 거래대금 1,000억으로 압도적 1위지만 22일차 이후 거래 없음
+    df_delisted = _make_ohlcv(dates_all[:22], close=50_000.0, volume=2_000_000.0)
+    df_active_a = _make_ohlcv(dates_all, close=10_000.0, volume=1_000_000.0)
+    df_active_b = _make_ohlcv(dates_all, close=10_000.0, volume=800_000.0)
+
+    universe = build_liquidity_pit_universe(
+        {"DELISTED": df_delisted, "ACTIVE_A": df_active_a, "ACTIVE_B": df_active_b},
+        [delisted_last_day, d_day],
+        top_n=2,
+        min_adtv20=5_000_000_000.0,
+        warmup_days=20,
+    )
+
+    assert universe[delisted_last_day] == ["DELISTED", "ACTIVE_A"]
+    assert universe[d_day] == ["ACTIVE_A", "ACTIVE_B"]
+
+
+def test_pit_universe_normalizes_tz_intraday_and_deduplicates_warmup_days() -> None:
+    """타임존·장중 시각은 KST 자정으로 정규화하고, 중복 일봉은 고유 거래일 수를 부풀리지 않는다."""
+    dates_20 = pd.date_range("2020-01-01", periods=20, freq="D")
+    d_day = dates_20[-1].date()
+
+    # 15:30 KST 타임존 포함 인덱스 -> 자정 정규화 후 기준일 매칭
+    tz_idx = dates_20.tz_localize("Asia/Seoul") + pd.Timedelta(hours=15, minutes=30)
+    df_tz = _make_ohlcv(tz_idx, close=10_000.0, volume=1_000_000.0)
+
+    # 19 고유 거래일 + d_day 중복 행 1개(총 20행) -> 고유 일수 19일 < warmup_days=20 이므로 제외
+    dates_19 = dates_20[1:]
+    df_19_dup = _make_ohlcv(dates_19, close=10_000.0, volume=2_000_000.0)
+    df_19_dup = pd.concat([df_19_dup, df_19_dup.loc[[pd.Timestamp(d_day)]]])
+
+    universe = build_liquidity_pit_universe(
+        {"TZ_OK": df_tz, "DUP_SHORT": df_19_dup},
+        [d_day],
+        top_n=10,
+        min_adtv20=5_000_000_000.0,
+        warmup_days=20,
+    )
+    assert universe[d_day] == ["TZ_OK"]

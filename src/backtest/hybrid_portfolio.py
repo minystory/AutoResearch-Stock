@@ -139,6 +139,7 @@ class _PortfolioState:
     diagnostics: dict[str, int] = field(
         default_factory=lambda: {
             "price_exceeds_slot_skips": 0,
+            "cash_shortfall_skips": 0,
             "skipped_limit_up": 0,
             "skipped_halted": 0,
             "rebalance_count": 0,
@@ -649,10 +650,14 @@ def _execute_satellite_buys(
 ) -> None:
     """확정된 위성 매수 주문을 가용 현금 한도 내에서 집행한다."""
     for buy in planned_buys:
-        qty = min(buy.quantity, state.cash // buy.buy_price) if buy.buy_price > 0 else 0
-        if qty <= 0:
+        if buy.buy_price <= 0 or buy.quantity <= 0:
             state.diagnostics["price_exceeds_slot_skips"] += 1
             continue
+        affordable_qty = state.cash // buy.buy_price
+        if affordable_qty <= 0:
+            state.diagnostics["cash_shortfall_skips"] += 1
+            continue
+        qty = min(buy.quantity, affordable_qty)
         _execute_buy(
             state,
             _PlannedBuy(buy.code, qty, buy.raw_open, buy.buy_price),
@@ -678,10 +683,15 @@ def _execute_core_buys(
         held = state.holdings.get(code)
         cur_val = held.quantity * raw_open if held is not None else 0
         alloc_krw = max(0.0, target_weight * open_nav - cur_val)
-        qty = min(int(alloc_krw // buy_price), state.cash // buy_price) if buy_price > 0 else 0
-        if qty <= 0:
+        desired_qty = int(alloc_krw // buy_price) if buy_price > 0 else 0
+        if desired_qty <= 0 or buy_price > alloc_krw:
             state.diagnostics["price_exceeds_slot_skips"] += 1
             continue
+        affordable_qty = state.cash // buy_price
+        if affordable_qty <= 0:
+            state.diagnostics["cash_shortfall_skips"] += 1
+            continue
+        qty = min(desired_qty, affordable_qty)
         _execute_buy(
             state,
             _PlannedBuy(code, qty, raw_open, buy_price),
