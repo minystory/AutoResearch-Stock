@@ -2,9 +2,11 @@
 
 기존 JSON export만 보관한 환경에서 `rcept_no` 기준으로 DB에 적재한다.
 `stock_code -> corp_code` 매핑은 DB의 `dart.corp_code` 또는
-`--corp-map-file`에서만 가져오며, 매핑이 없으면 가짜 `corp_code`를
-합성하지 않고 오류로 집계한 뒤 해당 레코드를 건너뛴다. 종료 코드는
-정상 `0`, 레코드 오류 `2`, 설정 오류 `4`다.
+`--corp-map-file`에서만 가져오며, 매핑이 없거나 기존 매핑과 상충하면
+가짜 `corp_code`를 합성하지 않고 오류로 집계한 뒤 해당 레코드를
+건너뛴다. `available_date`는 `rcept_no` 앞 8자리 접수일과 같아야 하며,
+다르면 레코드 오류로 건너뛴다. 종료 코드는 정상 `0`, 레코드 오류 `2`,
+설정 오류 `4`다.
 """
 
 from __future__ import annotations
@@ -13,10 +15,11 @@ import argparse
 import asyncio
 import json
 import logging
+import math
 import os
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -53,7 +56,7 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="in_path",
         type=Path,
         required=True,
-        help="입력 PIT JSON 리스트 파일",
+        help="입력 PIT JSON 리스트 파일(available_date는 rcept_no 앞 8자리와 일치해야 함)",
     )
     parser.add_argument("--db-url", help="DB URL(미지정 시 DART_DB_URL, DB_URL)")
     parser.add_argument(
@@ -110,6 +113,85 @@ def _load_records(path: Path) -> list[dict[str, Any]]:
     return records
 
 
+async def _load_existing_corp_rows(
+    store: DartStore, corp_codes: Sequence[str]
+) -> dict[str, tuple[str | None, str, date | None]]:
+    """override 대상 `corp_code`의 기존 종목·이름·수정일을 읽는다."""
+    if not corp_codes:
+        return {}
+    table = store.tables.corp_code
+    statement = sa.select(
+        table.c.corp_code,
+        table.c.stock_code,
+        table.c.corp_name,
+        table.c.modified_date,
+    ).where(table.c.corp_code.in_(corp_codes))
+    async with store.session_factory() as session:
+        rows = (await session.execute(statement)).all()
+    return {
+        str(row.corp_code): (
+            None if row.stock_code is None else str(row.stock_code),
+            str(row.corp_name),
+            row.modified_date,
+        )
+        for row in rows
+    }
+
+
+async def _apply_corp_map_override(
+    store: DartStore,
+    existing_map: Mapping[str, str],
+    corp_map_override: Mapping[str, str],
+    *,
+    dry_run: bool,
+) -> tuple[dict[str, str], set[str]]:
+    """기존 매핑·메타데이터를 보존하며 override를 반영한다.
+
+    이미 같은 매핑이면 upsert를 생략해 `corp_name`·`modified_date`를
+    보존한다. `stock_code`가 다른 `corp_code`로 이미 매핑됐거나
+    `corp_code`가 다른 종목에 속하면 충돌로 기록하고, 해당 종목
+    레코드는 호출부에서 오류로 건너뛴다.
+
+    Returns:
+        (유효 매핑, 충돌 종목코드 집합)
+    """
+    resolved = dict(existing_map)
+    existing_rows = await _load_existing_corp_rows(store, list(corp_map_override.values()))
+    pending: list[CorpCodeInput] = []
+    conflicts: set[str] = set()
+    claimed_corp_codes: set[str] = set()
+    for stock_code, corp_code in corp_map_override.items():
+        current = existing_map.get(stock_code)
+        if current is not None:
+            if current != corp_code:
+                conflicts.add(stock_code)
+            continue
+        if corp_code in claimed_corp_codes:
+            conflicts.add(stock_code)
+            continue
+        existing_row = existing_rows.get(corp_code)
+        if existing_row is not None and existing_row[0] is not None:
+            conflicts.add(stock_code)
+            continue
+        corp_name = stock_code if existing_row is None else existing_row[1]
+        modified_date = None if existing_row is None else existing_row[2]
+        pending.append(
+            CorpCodeInput(
+                corp_code=corp_code,
+                stock_code=stock_code,
+                corp_name=corp_name,
+                modified_date=modified_date,
+            )
+        )
+        claimed_corp_codes.add(corp_code)
+        resolved[stock_code] = corp_code
+    if conflicts:
+        logger.warning("dart import corp map conflicts skipped: %s", ", ".join(sorted(conflicts)))
+    if pending and not dry_run:
+        await store.upsert_corp_codes(pending)
+    return resolved, conflicts
+
+
 def _require_text(item: Mapping[str, Any], key: str) -> str:
     """필수 문자열 필드를 검증해 돌려준다."""
     value = item.get(key)
@@ -144,16 +226,24 @@ def _parse_optional_float(raw_value: object, field: str) -> float | None:
         return None
     if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)):
         raise ValueError(f"{field} must be a number")
-    return float(raw_value)
+    value = float(raw_value)
+    if not math.isfinite(value):
+        raise ValueError(f"{field} must be finite")
+    return value
 
 
 def _build_inputs(
-    item: Mapping[str, Any], corp_map: Mapping[str, str]
+    item: Mapping[str, Any],
+    corp_map: Mapping[str, str],
+    *,
+    conflicting_stock_codes: Collection[str] = (),
 ) -> tuple[FilingInput, MetricInput]:
     """JSON 레코드를 `FilingInput`·`MetricInput`으로 변환한다."""
     code = _require_text(item, "code")
     if len(code) != _STOCK_CODE_LENGTH:
         raise ValueError("code must be 6 characters")
+    if code in conflicting_stock_codes:
+        raise ValueError(f"corp_code mapping conflict for stock_code {code}")
     corp_code = corp_map.get(code)
     if not corp_code:
         raise ValueError(f"no corp_code mapping for stock_code {code}")
@@ -217,44 +307,42 @@ async def import_pit_json_to_store(
 ) -> dict[str, int]:
     """JSON PIT를 `(rcept_no, fs_div)` 기준으로 멱등 적재한다.
 
-    `corp_map_override`가 있으면 `dart.corp_code`에 먼저 upsert한 뒤 DB
-    매핑을 사용한다(단, `dry_run`이면 upsert 없이 메모리 매핑만 사용).
-    매핑이 없는 레코드는 가짜 `corp_code`를 만들지 않고 `errors`로
-    집계한 뒤 건너뛴다. `dry_run`은 어떤 DB 쓰기도 수행하지 않는다.
+    `corp_map_override`는 기존 매핑·메타데이터를 보존하는 방식으로
+    반영한다(같은 매핑은 upsert 생략, 상충 매핑은 충돌로 건너뜀).
+    `dry_run`이면 upsert 없이 메모리 매핑만 사용하며 어떤 DB 쓰기도
+    수행하지 않는다. 매핑이 없는 레코드는 가짜 `corp_code`를 만들지
+    않고 `errors`로 집계한 뒤 건너뛴다.
 
     Returns:
         `total`, `inserted`, `updated_or_existing`, `errors` 집계.
     """
     records = _load_records(json_path)
-    if corp_map_override and not dry_run:
-        await store.upsert_corp_codes(
-            [
-                CorpCodeInput(
-                    corp_code=corp_code,
-                    stock_code=stock_code,
-                    corp_name=stock_code,
-                    modified_date=None,
-                )
-                for stock_code, corp_code in corp_map_override.items()
-            ]
+    corp_map = await store.get_corp_code_map()
+    conflicting_stock_codes: set[str] = set()
+    if corp_map_override:
+        corp_map, conflicting_stock_codes = await _apply_corp_map_override(
+            store, corp_map, corp_map_override, dry_run=dry_run
         )
 
-    corp_map = await store.get_corp_code_map()
-    if corp_map_override:
-        corp_map.update(corp_map_override)
-
     stats = {"total": 0, "inserted": 0, "updated_or_existing": 0, "errors": 0}
+    dry_run_seen: set[tuple[str, str]] = set()
     for item in records:
         stats["total"] += 1
         try:
-            filing_in, metric_in = _build_inputs(item, corp_map)
+            filing_in, metric_in = _build_inputs(
+                item, corp_map, conflicting_stock_codes=conflicting_stock_codes
+            )
         except (TypeError, ValueError) as exc:
             logger.warning("dart import record skipped: %s", exc)
             stats["errors"] += 1
             continue
 
+        filing_key = (filing_in.rcept_no, filing_in.fs_div)
         if dry_run:
-            exists = await _filing_exists(store, filing_in.rcept_no, filing_in.fs_div)
+            exists = filing_key in dry_run_seen or await _filing_exists(
+                store, filing_in.rcept_no, filing_in.fs_div
+            )
+            dry_run_seen.add(filing_key)
         else:
             result = await store.record_filing_and_metric(filing_in, metric_in)
             exists = not result.inserted
