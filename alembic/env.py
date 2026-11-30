@@ -20,7 +20,10 @@ from src.database import Base
 config = context.config
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # 기존 로거를 비활성화하면(기본 True) 테스트 프로세스에서 이 env.py를
+    # import한 뒤의 모든 `autoresearchstock.*` caplog 회귀가 가려진다.
+    # Alembic 표준 안전 설정인 False를 사용한다.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 

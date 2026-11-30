@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import os
+from collections.abc import Iterator
 
 import pytest
 import sqlalchemy as sa
@@ -23,6 +25,29 @@ EXPECTED_TABLES = {
     "collection_state",
     "api_call_log",
 }
+
+
+@pytest.fixture(autouse=True)
+def _restore_logging_after_alembic() -> Iterator[None]:
+    """alembic `fileConfig`이 root에 콘솔 핸들러를 붙이므로 원상 복원한다.
+
+    `alembic.ini`의 `[logger_root] handlers = console` 때문에 `fileConfig`는
+    이 테스트가 캡처 중인 `sys.stderr`를 물고 있는 StreamHandler를 root에
+    추가한다. 캡처가 끝나면 스트림이 닫히므로, 이후 테스트의 로그 emit이
+    "--- Logging error ---"로 새어 나가지 않도록 핸들러·레벨을 복원한다.
+    """
+    root = logging.getLogger()
+    saved_handlers = list(root.handlers)
+    saved_level = root.level
+    saved_disabled = root.disabled
+    saved_sqlalchemy_level = logging.getLogger("sqlalchemy.engine").level
+    saved_alembic_level = logging.getLogger("alembic").level
+    yield
+    root.handlers[:] = saved_handlers
+    root.setLevel(saved_level)
+    root.disabled = saved_disabled
+    logging.getLogger("sqlalchemy.engine").setLevel(saved_sqlalchemy_level)
+    logging.getLogger("alembic").setLevel(saved_alembic_level)
 
 
 def test_dart_metadata_defines_isolated_schema_and_tables() -> None:
@@ -72,3 +97,25 @@ def test_alembic_0002_offline_sql_includes_schema_tables_view_and_version(
     downgrade_sql = capsys.readouterr().out
     assert "DROP VIEW IF EXISTS dart.v_pit_latest" in downgrade_sql
     assert "DROP SCHEMA IF EXISTS dart" in downgrade_sql
+
+
+def test_alembic_offline_upgrade_does_not_disable_existing_loggers(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """오프라인 upgrade가 기존 로거를 끄지 않는지 확인한다.
+
+    `env.py`가 기본 `fileConfig(disable_existing_loggers=True)`를 쓰면 이
+    파일 이후의 모든 테스트에서 `autoresearchstock.*` caplog가 비어,
+    `test_executor_scheduler`/`test_idempotency`/`test_portfolio_manager`의
+    로그 회귀 6건이 가려진다.
+    """
+    if not os.environ.get("DB_URL"):
+        monkeypatch.setenv("DB_URL", "postgresql+asyncpg://user:pass@localhost:5432/test")
+    cfg = Config("alembic.ini")
+    cfg.set_main_option("sqlalchemy.url", "postgresql+psycopg://user:pass@localhost:5432/test")
+    probe = logging.getLogger("autoresearchstock.dart")
+    probe.disabled = False
+    command.upgrade(cfg, "0002", sql=True)
+    capsys.readouterr()
+    assert probe.disabled is False
