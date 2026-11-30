@@ -24,6 +24,7 @@ from src.collector.investor_flow import PitFundamentalRecord
 from src.dart.schema import SCHEMA_NAME, SCHEMA_VERSION, DartTables, create_dart_tables
 
 DEFAULT_MAX_REQUESTS_PER_DAY = 18_000
+_CORP_CODE_BATCH_SIZE = 500
 
 
 class QuotaExceededError(RuntimeError):
@@ -173,19 +174,29 @@ class DartStore:
             await session.execute(statement)
 
     async def upsert_corp_codes(self, items: Sequence[CorpCodeInput]) -> int:
-        """기업코드 매핑을 멱등 upsert하고 처리 건수를 돌려준다."""
+        """기업코드 매핑을 멱등 upsert하고 처리 건수를 돌려준다.
+
+        `corpCode.xml`은 10만 건 이상이므로 `_CORP_CODE_BATCH_SIZE` 단위의
+        다중 행 `INSERT ... ON CONFLICT`로 묶고, 청크 내 `corp_code` 중복은
+        마지막 항목으로 접어 한 문장이 같은 행을 두 번 갱신하지 않게 한다.
+        """
         if not items:
             return 0
         table = self.tables.corp_code
         async with self.session_factory() as session, session.begin():
-            for item in items:
-                statement = self._dialect_insert(session, table).values(
-                    corp_code=item.corp_code,
-                    stock_code=item.stock_code,
-                    corp_name=item.corp_name,
-                    modified_date=item.modified_date,
-                    fetched_at=sa.func.now(),
-                )
+            for start in range(0, len(items), _CORP_CODE_BATCH_SIZE):
+                chunk = items[start : start + _CORP_CODE_BATCH_SIZE]
+                unique_items = {item.corp_code: item for item in chunk}
+                batch = [
+                    {
+                        "corp_code": item.corp_code,
+                        "stock_code": item.stock_code,
+                        "corp_name": item.corp_name,
+                        "modified_date": item.modified_date,
+                    }
+                    for item in unique_items.values()
+                ]
+                statement = self._dialect_insert(session, table).values(batch)
                 statement = statement.on_conflict_do_update(
                     index_elements=[table.c.corp_code],
                     set_={
@@ -491,6 +502,35 @@ class DartStore:
         )
         await session.execute(statement)
 
+    async def _find_existing_filing(self, session: AsyncSession, filing_in: FilingInput) -> Any:
+        """동일 `(rcept_no, fs_div)` filing 행을 찾는다."""
+        table = self.tables.filing
+        return (
+            await session.execute(
+                sa.select(
+                    table.c.filing_id,
+                    table.c.is_correction,
+                    table.c.supersedes_filing_id,
+                ).where(
+                    table.c.rcept_no == filing_in.rcept_no,
+                    table.c.fs_div == filing_in.fs_div,
+                )
+            )
+        ).first()
+
+    def _stored_result_from_existing(self, existing: Any, *, inserted: bool) -> StoredFilingResult:
+        """기존 filing 행을 결과 DTO로 변환한다."""
+        return StoredFilingResult(
+            filing_id=int(existing.filing_id),
+            inserted=inserted,
+            is_correction=bool(existing.is_correction),
+            supersedes_filing_id=(
+                None
+                if existing.supersedes_filing_id is None
+                else int(existing.supersedes_filing_id)
+            ),
+        )
+
     async def _find_prior_event_rcept_no(
         self, session: AsyncSession, filing_in: FilingInput
     ) -> str | None:
@@ -575,31 +615,11 @@ class DartStore:
         """
         filing_table = self.tables.filing
         async with self.session_factory() as session, session.begin():
-            existing = (
-                await session.execute(
-                    sa.select(
-                        filing_table.c.filing_id,
-                        filing_table.c.is_correction,
-                        filing_table.c.supersedes_filing_id,
-                    ).where(
-                        filing_table.c.rcept_no == filing_in.rcept_no,
-                        filing_table.c.fs_div == filing_in.fs_div,
-                    )
-                )
-            ).first()
+            existing = await self._find_existing_filing(session, filing_in)
             if existing is not None:
                 filing_id = int(existing.filing_id)
                 await self._upsert_metric(session, filing_id, metric_in)
-                return StoredFilingResult(
-                    filing_id=filing_id,
-                    inserted=False,
-                    is_correction=bool(existing.is_correction),
-                    supersedes_filing_id=(
-                        None
-                        if existing.supersedes_filing_id is None
-                        else int(existing.supersedes_filing_id)
-                    ),
-                )
+                return self._stored_result_from_existing(existing, inserted=False)
 
             prior_event_rcept_no = await self._find_prior_event_rcept_no(session, filing_in)
             is_correction = False
@@ -615,27 +635,36 @@ class DartStore:
                     is_correction = True
                     supersedes_filing_id = prior_filing_id
 
-            inserted = (
-                await session.execute(
-                    sa.insert(filing_table)
-                    .values(
-                        rcept_no=filing_in.rcept_no,
-                        corp_code=filing_in.corp_code,
-                        stock_code=filing_in.stock_code,
-                        rcept_dt=filing_in.rcept_dt,
-                        bsns_year=filing_in.bsns_year,
-                        reprt_code=filing_in.reprt_code,
-                        fs_div=filing_in.fs_div,
-                        report_nm=filing_in.report_nm,
-                        is_correction=is_correction,
-                        supersedes_filing_id=supersedes_filing_id,
-                        raw_sha256=filing_in.raw_sha256,
-                        source_url=filing_in.source_url,
-                    )
-                    .returning(filing_table.c.filing_id)
+            insert_statement = (
+                self._dialect_insert(session, filing_table)
+                .values(
+                    rcept_no=filing_in.rcept_no,
+                    corp_code=filing_in.corp_code,
+                    stock_code=filing_in.stock_code,
+                    rcept_dt=filing_in.rcept_dt,
+                    bsns_year=filing_in.bsns_year,
+                    reprt_code=filing_in.reprt_code,
+                    fs_div=filing_in.fs_div,
+                    report_nm=filing_in.report_nm,
+                    is_correction=is_correction,
+                    supersedes_filing_id=supersedes_filing_id,
+                    raw_sha256=filing_in.raw_sha256,
+                    source_url=filing_in.source_url,
                 )
-            ).scalar_one()
-            filing_id = int(inserted)
+                .on_conflict_do_nothing(
+                    index_elements=[filing_table.c.rcept_no, filing_table.c.fs_div]
+                )
+                .returning(filing_table.c.filing_id)
+            )
+            inserted_filing_id = (await session.execute(insert_statement)).scalar_one_or_none()
+            if inserted_filing_id is None:
+                existing = await self._find_existing_filing(session, filing_in)
+                if existing is None:
+                    raise RuntimeError("filing conflict did not resolve to an existing row")
+                await self._upsert_metric(session, int(existing.filing_id), metric_in)
+                return self._stored_result_from_existing(existing, inserted=False)
+
+            filing_id = int(inserted_filing_id)
             await self._upsert_metric(session, filing_id, metric_in)
             if filing_in.stock_code is not None:
                 await self._upsert_collection_state_row(
