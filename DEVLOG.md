@@ -1,6 +1,47 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-11-30] 작업자: AI Agent (DeepSeek V4.1 Flash) — DART PIT Phase 1 PostgreSQL 저장·수집 구현 완료
+
+### 변경 파일
+- `src/dart/schema.py`, `alembic/versions/0002_dart_pit_tables.py` — `dart` 스키마 8개 테이블·인덱스 3개·`dart.v_pit_latest` 뷰·`schema_version='1'` 마이그레이션
+- `src/dart/store.py`, `src/dart/query.py`, `src/dart/__init__.py` — async `DartStore`(멱등 upsert·정정 체인·원자적 쿼터·as-of/export 조회)와 read-only `load_pit_fundamentals`
+- `src/dart/census.py` — `list.json` 페이지네이션 기반 정정 Census(`filing_event`, `census_state`)
+- `src/dart/collector.py` — `OpenDartClient`(httpx 재시도·URL 정화·`020` 무재시도)와 `fnlttSinglAcntAll` CFS→OFS 폴백 수집기
+- `src/dart/export.py` — 전체 이력 as-of export·동일자 CFS 우선 중복 제거·manifest(`schema_version`, `revision_mode`, `sha256`)
+- `scripts/collect_dart_pit.py`, `scripts/export_dart_pit.py`, `scripts/import_dart_pit.py` — 수집·export·(선택) 멱등 import CLI
+- `tests/test_dart_schema_and_migration.py`, `test_dart_store.py`, `test_dart_query.py`, `test_dart_census.py`, `test_dart_collector.py`, `test_dart_export.py`, `test_dart_security_and_integration.py`, `test_collect_dart_pit_cli.py`, `test_import_dart_pit_cli.py` — DART 전 구간 테스트
+- `DEVLOG.md` — 본 항목
+
+### 작업 내용 (What)
+1. SDD Task 1~9로 OpenDART PIT Phase 1을 구현했다. `dart` 스키마 8개 테이블과 `v_pit_latest` 뷰를 Alembic `0002`로 추가하고, SQLite 테스트용 `schema=None` 테이블 팩토리를 분리했다. 커밋 13건(`8e6e500`..`4ac9b0c`).
+2. PIT 규칙: `available_date = rcept_dt`, `rcept_dt = rcept_no[:8]`, `(rcept_no, fs_div)` 유일, 정정은 UPDATE 없이 append + `supersedes_filing_id`, `corp_code` 미매핑 종목은 합성 없이 `no_corp_code` 결측으로 기록한다.
+3. 수집 CLI는 `--stage census|financial|all`, `--plan`, `--dry-run`, `--limit`, `--refresh`와 종료 코드 `0/2/3/4`를 지원하고, 일일 쿼터 18,000을 단일 SQL 조건부 증가로 원자적으로 예약한다. Export는 `--as-of` 필수·전체 이력·동일자 CFS 우선 중복 제거·manifest SHA-256을 제공한다.
+4. Phase 1 범위는 **restated-only**, 연간 보고서 `reprt_code=11011`, `list.json` 정정 Census 포함이며 MCP·멀티테넌시·공시 본문·as-filed 원문 복원은 제외했다.
+5. 검증: DART focused suite **116 passed, 1 skipped**(PostgreSQL 통합은 `DART_TEST_DB_URL` 미설정으로 skip). 보안 테스트 단독 **2 passed, 1 skipped**. 변경 파일 `ruff check`·`ruff format --check` clean, `mypy src/dart` 0 errors.
+6. 보안 수정: CLI의 `logging.basicConfig(INFO)`와 `httpx` INFO 요청 로그가 `crtfc_key`를 노출하는 실제 결함을 보안 테스트로 확인해, `OpenDartClient`에서 `httpx`/`httpcore` 로거를 WARNING으로 낮추고 단독 회귀 테스트를 추가했다.
+7. 보호 파일 `trading_engine/`(S-003), `src/main.py`, `src/core/settings.py`, `pyproject.toml`, `scripts/run_edge_discovery.py`, `scripts/run_hybrid_v3.py`, 2026-11 IS 기준선은 `main` 대비 **0줄 변경**이다.
+8. 이 워크트리의 전체 루트 `tests/`는 기존 환경 결손(`.env`·`src.research.tools` 부재)으로 collection error가 있어 full-suite 통과를 주장하지 않는다. `trading_engine/tests`도 기존 `trading_engine.data` collection error로 230 passed를 주장하지 않는다.
+
+### 작업 이유 (Why)
+기존 `src/collector/dart_pit.py`는 파서·주입식 수집 함수·JSON export만 있고 실제 OpenDART HTTP 수집 CLI가 없었으며, `fundamental` 테이블은 `rcept_dt` 없이 사업연도 말일을 날짜로 써 PIT에 부적합했다. 정정공시·as-of 조회·커버리지 추적에는 PostgreSQL이 적합하고, 앱 테이블과 분리된 `dart` 스키마로 두어 향후 `pg_dump --schema=dart`로 공유 DB에 승격할 경계를 만들었다. 정정 Census를 Phase 1에 포함해 as-filed 필요성을 데이터로 판단한다. **원본 2026-11 IS 기준선은 수정·재실행하지 않았다.**
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 신규 `src/dart/`, 스크립트, Alembic `0002`만 추가. 기존 공개 계약(`src/collector/dart_pit.py`, `PitFundamentalRecord`, `load_pit_records`) 미변경
+- [x] Feature flag 적용 — 신규 CLI는 수동 실행 전용, 실데이터 수집·백테스트 재실행 없음. OOS `2024-01-01` 차단 유지
+- [x] 테스트 추가 — DART focused 116 passed / 1 skipped, 보안 단독 2 passed / 1 skipped
+- [x] 보안 — `httpx`/`httpcore` WARNING, `crtfc_key`·DB 자격증명 로그·export·manifest 미노출 회귀
+- [x] 보호 파일 — `trading_engine/`(S-003)·`src/main.py`·`src/core/settings.py`·`pyproject.toml`·`scripts/run_edge_discovery.py`·`scripts/run_hybrid_v3.py`·IS 기준선 0줄
+- [x] OOS 격리 — `2024-01-01` 이후 미평가, S-003 동결 유지
+
+### 미완료 / 다음 작업
+- `DART_API_KEY` 확보 후 `--limit 5` live smoke 1회
+- `--stage census`로 정정 비율 측정 → as-filed 필요성 판단
+- 전체 수집 + `export_dart_pit.py --as-of` → `run_hybrid_v3.py --pit-file` 1회 검증 (별도 승인)
+- OOS `2024-01-01` 차단 유지, S-003 동결 유지
+- 구성된 환경에서 전체 루트 `tests/`·`trading_engine/tests` 재검증
+
+---
 ## [2026-11-30] 작업자: AI Agent (Gemini 4 Hydrogen) — Strategy Process v2 병합·정리 및 Hybrid Strategy Process v3 구현·2016~2023 IS 1회 실측 완료
 
 ### 변경 파일
