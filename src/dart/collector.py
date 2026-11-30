@@ -530,6 +530,41 @@ async def _record_collection_state(  # noqa: PLR0913 — 스펙 고정 컬럼 �
     )
 
 
+async def _fail_financial(  # noqa: PLR0913 — 오류 상태 기록 인자 묶음
+    store: DartStore,
+    *,
+    stock_code: str,
+    corp_code: str,
+    bsns_year: int,
+    reprt_code: str,
+    fs_div: str,
+    dry_run: bool,
+    message: str,
+    log_message: str,
+) -> str:
+    """오류 상태를 기록하고 `_collect_financial_one`의 오류 결과를 만든다."""
+    await _record_collection_state(
+        store,
+        stock_code=stock_code,
+        corp_code=corp_code,
+        bsns_year=bsns_year,
+        reprt_code=reprt_code,
+        fs_div=fs_div,
+        status=_STATUS_ERROR,
+        dry_run=dry_run,
+        last_error=_error_text(message),
+    )
+    logger.warning(
+        "%s stock=%s year=%d report=%s fs=%s",
+        log_message,
+        stock_code,
+        bsns_year,
+        reprt_code,
+        fs_div,
+    )
+    return _STATUS_ERROR
+
+
 def _task_is_complete(
     state_by_fs: Mapping[str, str],
     *,
@@ -544,7 +579,9 @@ def _task_is_complete(
         return not refresh
     if _STATUS_NO_CORP_CODE in statuses:
         return not refresh
-    if statuses <= {_STATUS_NO_DATA}:
+    # CFS만 no_data이고 OFS가 쿼터 중단으로 기록되지 않은 경우, 재개 시
+    # OFS 폴백을 반드시 다시 시도해야 한다.
+    if state_by_fs.get("CFS") == _STATUS_NO_DATA and state_by_fs.get("OFS") == _STATUS_NO_DATA:
         return not refresh_no_data
     return False
 
@@ -605,26 +642,17 @@ async def _collect_financial_one(  # noqa: PLR0911, PLR0912, PLR0913
             )
             return _STATUS_QUOTA_EXHAUSTED
         except Exception as exc:  # 오류 유형만 남기고 상태 기록
-            await _record_collection_state(
+            return await _fail_financial(
                 store,
                 stock_code=stock_code,
                 corp_code=corp_code,
                 bsns_year=bsns_year,
                 reprt_code=reprt_code,
                 fs_div=fs_div,
-                status=_STATUS_ERROR,
                 dry_run=dry_run,
-                last_error=_error_text(f"{type(exc).__name__} while fetching {fs_div}"),
+                message=f"{type(exc).__name__} while fetching {fs_div}",
+                log_message=f"financial fetch failed type={type(exc).__name__}",
             )
-            logger.warning(
-                "financial fetch failed stock=%s year=%d report=%s fs=%s type=%s",
-                stock_code,
-                bsns_year,
-                reprt_code,
-                fs_div,
-                type(exc).__name__,
-            )
-            return _STATUS_ERROR
 
         status = str(payload.get("status") or "")
         if status == "020":
@@ -649,26 +677,17 @@ async def _collect_financial_one(  # noqa: PLR0911, PLR0912, PLR0913
             )
             continue
         if status != "000":
-            await _record_collection_state(
+            return await _fail_financial(
                 store,
                 stock_code=stock_code,
                 corp_code=corp_code,
                 bsns_year=bsns_year,
                 reprt_code=reprt_code,
                 fs_div=fs_div,
-                status=_STATUS_ERROR,
                 dry_run=dry_run,
-                last_error=_error_text(f"OpenDART status {status or 'unknown'}"),
+                message=f"OpenDART status {status or 'unknown'}",
+                log_message=f"financial OpenDART error status={status or 'unknown'}",
             )
-            logger.warning(
-                "financial OpenDART error stock=%s year=%d report=%s fs=%s status=%s",
-                stock_code,
-                bsns_year,
-                reprt_code,
-                fs_div,
-                status or "unknown",
-            )
-            return _STATUS_ERROR
 
         try:
             rows = _payload_rows(payload)
@@ -683,25 +702,17 @@ async def _collect_financial_one(  # noqa: PLR0911, PLR0912, PLR0913
                 source_url=source_url,
             )
         except ValueError as exc:
-            await _record_collection_state(
+            return await _fail_financial(
                 store,
                 stock_code=stock_code,
                 corp_code=corp_code,
                 bsns_year=bsns_year,
                 reprt_code=reprt_code,
                 fs_div=fs_div,
-                status=_STATUS_ERROR,
                 dry_run=dry_run,
-                last_error=_error_text(str(exc)),
+                message=str(exc),
+                log_message="financial payload invalid",
             )
-            logger.warning(
-                "financial payload invalid stock=%s year=%d report=%s fs=%s",
-                stock_code,
-                bsns_year,
-                reprt_code,
-                fs_div,
-            )
-            return _STATUS_ERROR
 
         if extracted is None:
             await _record_collection_state(
@@ -721,26 +732,17 @@ async def _collect_financial_one(  # noqa: PLR0911, PLR0912, PLR0913
             try:
                 await store.record_filing_and_metric(filing_in, metric_in)
             except Exception as exc:  # 오류 유형만 남기고 상태 기록
-                await _record_collection_state(
+                return await _fail_financial(
                     store,
                     stock_code=stock_code,
                     corp_code=corp_code,
                     bsns_year=bsns_year,
                     reprt_code=reprt_code,
                     fs_div=fs_div,
-                    status=_STATUS_ERROR,
                     dry_run=dry_run,
-                    last_error=_error_text(f"{type(exc).__name__} while writing"),
+                    message=f"{type(exc).__name__} while writing",
+                    log_message=f"financial write failed type={type(exc).__name__}",
                 )
-                logger.warning(
-                    "financial write failed stock=%s year=%d report=%s fs=%s type=%s",
-                    stock_code,
-                    bsns_year,
-                    reprt_code,
-                    fs_div,
-                    type(exc).__name__,
-                )
-                return _STATUS_ERROR
         return _STATUS_SUCCESS
 
     return _STATUS_NO_DATA
