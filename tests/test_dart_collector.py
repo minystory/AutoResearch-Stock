@@ -28,6 +28,7 @@ from src.dart.collector import (
     sync_corp_codes,
     validate_rcept_no,
 )
+from src.dart.rate_limit import DartRateLimitError
 from src.dart.store import (
     CorpCodeInput,
     DartStore,
@@ -424,22 +425,41 @@ async def test_client_fetch_list_page_returns_sha_and_sanitized_url() -> None:
     assert "SECRET" not in source_url
 
 
-async def test_client_retries_429_and_timeout() -> None:
+async def test_client_raises_rate_limit_without_retry_on_429() -> None:
+    attempts = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(
+            429,
+            json={"status": "999"},
+            headers={"Retry-After": "120"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as raw_client:
+        client = OpenDartClient("SECRET", client=raw_client, backoff_base=0.0)
+        with pytest.raises(DartRateLimitError) as exc_info:
+            await client.fetch_fnltt_all("00126380", 2022, "11011", "CFS")
+    assert attempts == 1
+    assert exc_info.value.retry_after == 120.0
+    assert "SECRET" not in str(exc_info.value)
+
+
+async def test_client_retries_timeout() -> None:
     attempts = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
         nonlocal attempts
         attempts += 1
         if attempts == 1:
-            return httpx.Response(429, json={"status": "999"})
-        if attempts == 2:
             raise httpx.TimeoutException("timeout", request=request)
         return httpx.Response(200, json={"status": "000", "list": []})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as raw_client:
         client = OpenDartClient("SECRET", client=raw_client, backoff_base=0.0)
         payload, _sha, _source_url = await client.fetch_fnltt_all("00126380", 2022, "11011", "CFS")
-    assert attempts == 3
+    assert attempts == 2
     assert payload["status"] == "000"
 
 

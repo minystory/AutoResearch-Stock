@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+from src.dart.rate_limit import DartRateLimitError
 from src.dart.store import (
     DEFAULT_MAX_REQUESTS_PER_DAY,
     DartStore,
@@ -283,6 +284,8 @@ async def collect_census_for_corp(  # noqa: PLR0911, PLR0912, PLR0913, PLR0915
 
         try:
             payload, raw_sha256, source_url = await fetch_page(corp_code, bgn_de, end_de, page_no)
+        except DartRateLimitError:
+            raise
         except QuotaExceededError:
             logger.warning("census quota exhausted at corp=%s page=%d", corp_code, page_no)
             return _STATUS_QUOTA_EXHAUSTED, pages_fetched, 0
@@ -481,6 +484,8 @@ async def run_census(  # noqa: PLR0913, PLR0915
                     dry_run=dry_run,
                     dry_run_counter=dry_run_budget if dry_run else None,
                 )
+            except DartRateLimitError:
+                raise
             except QuotaExceededError:
                 stop_event.set()
                 return _STATUS_QUOTA_EXHAUSTED, 0, 0

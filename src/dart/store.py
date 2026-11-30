@@ -6,9 +6,10 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -23,8 +24,11 @@ from sqlalchemy.ext.asyncio import (
 from src.collector.investor_flow import PitFundamentalRecord
 from src.dart.schema import SCHEMA_NAME, SCHEMA_VERSION, DartTables, create_dart_tables
 
+logger = logging.getLogger("autoresearchstock.dart")
+
 DEFAULT_MAX_REQUESTS_PER_DAY = 18_000
 _CORP_CODE_BATCH_SIZE = 500
+_COOLDOWN_KEY = "api_cooldown_until"
 
 
 class QuotaExceededError(RuntimeError):
@@ -162,6 +166,44 @@ class DartStore:
             statement = self._dialect_insert(session, table).values(
                 key="schema_version",
                 value=version,
+                updated_at=sa.func.now(),
+            )
+            statement = statement.on_conflict_do_update(
+                index_elements=[table.c.key],
+                set_={
+                    "value": statement.excluded.value,
+                    "updated_at": sa.func.now(),
+                },
+            )
+            await session.execute(statement)
+
+    async def get_cooldown_until(self) -> datetime | None:
+        """429 쿨다운 종료 시각을 읽는다. 없거나 비정상 값이면 None."""
+        table = self.tables.schema_meta
+        async with self.session_factory() as session:
+            value = await session.scalar(
+                sa.select(table.c.value).where(table.c.key == _COOLDOWN_KEY)
+            )
+        if not value:
+            return None
+        try:
+            parsed = datetime.fromisoformat(str(value))
+        except ValueError:
+            logger.warning("dart cooldown value is not ISO-8601")
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        return parsed
+
+    async def set_cooldown_until(self, until: datetime) -> None:
+        """429 쿨다운 종료 시각을 `schema_meta`에 멱등 저장한다."""
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=UTC)
+        table = self.tables.schema_meta
+        async with self.session_factory() as session, session.begin():
+            statement = self._dialect_insert(session, table).values(
+                key=_COOLDOWN_KEY,
+                value=until.isoformat(),
                 updated_at=sa.func.now(),
             )
             statement = statement.on_conflict_do_update(

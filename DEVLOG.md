@@ -1,6 +1,40 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-12-01] 작업자: AI Agent (DeepSeek V4.1 Flash) — OpenDART 공식 규칙 반영: 2015 시작연도·전역 rate limiter·429 쿨다운
+
+### 변경 파일
+- `src/dart/rate_limit.py` (신규) — 전역 `AsyncRateLimiter`(토큰버킷+지터), `DartRateLimitError`
+- `src/dart/collector.py` — 429 즉시 중단(재시도 금지), `Retry-After`/기본 1,800초 보존, 전역 limiter 연결
+- `src/dart/census.py`, `src/dart/collector.py` — 429를 일반 오류로 삼키지 않고 상위로 전파
+- `src/dart/store.py` — `schema_meta.api_cooldown_until` 조회·저장
+- `scripts/collect_dart_pit.py` — `--requests-per-second`(기본 1.0), `--jitter-max`(0.3), `--rate-limit-cooldown`(1800), 쿨다운 선차단·429 종료 코드 3
+- `tests/test_dart_rate_limit.py` (신규), `tests/test_dart_collector.py`, `tests/test_collect_dart_pit_cli.py`
+- `docs/superpowers/specs/2026-11-30-dart-pit-db-design.md`, `docs/superpowers/plans/2026-11-30-dart-pit-db.md`, `DEVLOG.md`
+
+### 작업 내용 (What)
+1. OpenDART 공식 가이드 확인: `fnlttSinglAcntAll`의 `bsns_year`는 **2015년 이후만 제공**된다. 이전 항목의 기본 `--start-year 2014`를 **2015**로 정정하고 테스트·문서에 반영했다.
+2. `AsyncRateLimiter`를 추가해 모든 worker가 공유하는 **1 req/s 전역 상한**과 0~0.3초 지터를 적용했다. `--requests-per-second`, `--jitter-max`로 조정 가능하다.
+3. HTTP 429는 재시도하지 않고 `DartRateLimitError`로 즉시 중단한다. `Retry-After`가 있으면 그 초, 없으면 **1,800초** 쿨다운을 `dart.schema_meta.api_cooldown_until`에 저장하고 종료 코드 `3`을 반환한다. 다음 실행은 쿨다운 중 HTTP를 호출하지 않는다.
+4. Census·financial 수집기의 광범위 예외 처리보다 429를 먼저 전파해, 일부 worker만 오류로 기록하고 나머지가 계속 호출하는 상황을 막았다.
+5. 테스트: rate limiter 간격·지터, 429 무재시도·`Retry-After`, CLI 쿨다운 선차단·429 영속화, 기본 2015 확인.
+
+### 작업 이유 (Why)
+OpenDART는 1분 내 요청 과다 시 약 30분간 서비스를 제한한다. 호출 사이 지터만으로는 평균 속도를 보장할 수 없어 전역 상한이 필요했다. 또한 2014년 재무정보는 공식 제공 범위 밖이므로 기본값을 2015로 두어 불필요한 013 호출과 잘못된 커버리지 기대를 제거했다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — `trading_engine/`·S-003·기존 `--pit-file`/`load_pit_records` 계약 0줄 변경
+- [x] Feature flag 적용 — 429 쿨다운은 `schema_meta`에 기록, 신규 CLI 인자 기본값으로 기존 동작과 호환
+- [x] 테스트 추가 — rate limiter·429·쿨다운·기본 2015 회귀 테스트
+- [x] OOS 격리 — `2024-01-01` 차단 유지, 이번 변경은 2015~2023 IS 수집 규칙만 수정
+- [x] 보안 — 키·DB URL은 계속 프롬프트·로그·커밋에 미노출
+
+### 미완료 / 다음 작업
+- `2015~2023` 전체 수집 전 `--stage census`로 정정 비율 측정
+- `--limit 5` smoke 재실행으로 2015 시작연도·429 쿨다운 동작 확인
+- 전체 수집 후 `export_dart_pit.py --as-of` → `run_hybrid_v3.py --pit-file` 1회 검증 (별도 승인)
+
+---
 ## [2026-11-30] 작업자: AI Agent (DeepSeek V4.1 Flash) — DART PIT Phase 1 PostgreSQL 저장·수집 구현 완료
 
 ### 변경 파일

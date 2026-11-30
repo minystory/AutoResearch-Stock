@@ -8,6 +8,7 @@ import io
 import json
 import zipfile
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -843,13 +844,81 @@ async def test_collect_cli_returns_config_error_for_malformed_db_url(
     assert "test-key" not in captured.err
 
 
-def test_cli_default_start_year_is_2014() -> None:
+def test_cli_default_start_year_is_2015() -> None:
     args = cli_module._build_parser().parse_args(  # noqa: SLF001 — 기본값 검증
         ["--codes-file", "dummy.json"]
     )
 
-    assert args.start_year == 2014
+    assert args.start_year == 2015
     assert args.end_year == 2023
+    assert args.requests_per_second == 1.0
+    assert args.jitter_max == 0.3
+    assert args.rate_limit_cooldown == 1800
+
+
+async def test_cli_rejects_active_cooldown_before_http(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    codes_json = tmp_path / "codes.json"
+    codes_json.write_text('["005930"]', encoding="utf-8")
+    db_url = f"sqlite+aiosqlite:///{tmp_path}/cooldown.db"
+    engine = make_dart_engine(db_url)
+    store = DartStore(engine, schema=None)
+    await store.create_tables_for_test()
+    until = datetime.now(UTC) + timedelta(minutes=30)
+    await store.set_cooldown_until(until)
+    await engine.dispose()
+
+    monkeypatch.setenv("DART_API_KEY", "test-key")
+    code = await run_collect_cli(
+        ["--codes-file", str(codes_json), "--stage", "census", "--db-url", db_url],
+        client_factory=lambda _key: (_ for _ in ()).throw(AssertionError("HTTP called")),
+    )
+
+    assert code == EXIT_QUOTA_EXCEEDED
+    summary = json.loads(capsys.readouterr().out)
+    assert "cooldown_until" in summary
+
+
+async def test_cli_429_persists_cooldown_and_returns_exit_3(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    codes_json = tmp_path / "codes.json"
+    codes_json.write_text('["005930"]', encoding="utf-8")
+    db_url = f"sqlite+aiosqlite:///{tmp_path}/rate_limited.db"
+    engine = make_dart_engine(db_url)
+    store = DartStore(engine, schema=None)
+    await store.create_tables_for_test()
+    await store.upsert_corp_codes([CorpCodeInput("00126380", "005930", "삼성전자", None)])
+    await engine.dispose()
+
+    def handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, headers={"Retry-After": "60"}, json={"status": "999"})
+
+    monkeypatch.setenv("DART_API_KEY", "test-key")
+    code = await run_collect_cli(
+        ["--codes-file", str(codes_json), "--stage", "census", "--db-url", db_url],
+        client_factory=lambda key: OpenDartClient(
+            key,
+            client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+            backoff_base=0.0,
+        ),
+    )
+
+    assert code == EXIT_QUOTA_EXCEEDED
+    summary = json.loads(capsys.readouterr().out)
+    assert "cooldown_until" in summary
+
+    engine2 = make_dart_engine(db_url)
+    store2 = DartStore(engine2, schema=None)
+    cooldown = await store2.get_cooldown_until()
+    await engine2.dispose()
+    assert cooldown is not None
+    assert cooldown > datetime.now(UTC)
 
 
 @pytest.mark.parametrize(("max_requests", "expected_calls"), [(0, 0), (1, 1), (3, 3)])

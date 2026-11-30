@@ -1199,7 +1199,7 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'scripts.collect_dart_
 
 - [ ] **Step 3: Implement `scripts/collect_dart_pit.py`**
 
-- 스펙 §5.1 전체 CLI 인자 구현 (`--codes-file`/`--codes-from-cache` 상호배타 필수, `--stage`, `--start-year`, `--end-year`, `--report-codes`, `--db-url`, `--max-requests-per-day`, `--concurrency`, `--limit`, `--refresh`, `--refresh-no-data`, `--plan`, `--dry-run`). 기본 `--start-year`는 2014다(연간 보고서만으로 2016-01 초반 봉을 채우기 위함 — 최종 리뷰 정정, 스펙 §5.1).
+- 스펙 §5.1 전체 CLI 인자 구현 (`--codes-file`/`--codes-from-cache` 상호배타 필수, `--stage`, `--start-year`, `--end-year`, `--report-codes`, `--db-url`, `--max-requests-per-day`, `--requests-per-second`, `--jitter-max`, `--rate-limit-cooldown`, `--concurrency`, `--limit`, `--refresh`, `--refresh-no-data`, `--plan`, `--dry-run`). 기본 `--start-year`는 **2015**다(OpenDART 재무정보가 2015년 이후만 제공됨 — 2026-12-01 공식 가이드 확인).
 - 설정 오류 시 `EXIT_CONFIG_ERROR (4)`. `--plan`은 HTTP·API 키 없이 `census_state`/`collection_state` 조회 후 기본 추정치(`census_requests_est`, `financial_requests_est`, `total_requests_est`, `code_count`) 출력.
 - `--stage all` 시 `sync_corp_codes` → `run_census` → `run_financial_collection` 실행(DB에 대상 종목 매핑이 이미 모두 존재하고 `refresh=False`면 `corpCode.xml` 호출 생략). `--dry-run`일 때는 쿼터 차감 및 DB 쓰기 전면 생략하되, `max_requests_per_day`는 메모리 카운터로 강제해 초과 시 `quota_exhausted=True`로 중단한다(최종 리뷰 정정).
 - `sys.stdout.write`로 요약 JSON(`requested`, `success`, `no_data`, `errors`, `records`, `quota_used`, `elapsed`) 출력 후 종료 코드(`0/2/3/4`) 반환.

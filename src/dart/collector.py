@@ -34,6 +34,11 @@ from src.collector.dart_pit import (
     _find_amount,
     parse_fnltt_rows,
 )
+from src.dart.rate_limit import (
+    DEFAULT_RETRY_AFTER,
+    AsyncRateLimiter,
+    DartRateLimitError,
+)
 from src.dart.store import (
     DEFAULT_MAX_REQUESTS_PER_DAY,
     CorpCodeInput,
@@ -63,6 +68,16 @@ _HTTP_SERVER_ERROR_MIN = 500
 _HTTP_SERVER_ERROR_MAX = 600
 
 FnlttFetcher = Callable[[str, int, str, str], Awaitable[tuple[Mapping[str, Any], str, str]]]
+
+
+def _retry_after_seconds(value: str | None) -> float:
+    """`Retry-After` 헤더의 초 값을 읽고, 없거나 형식이 다르면 기본값을 쓴다."""
+    if not value:
+        return DEFAULT_RETRY_AFTER
+    try:
+        return max(0.0, float(value.strip()))
+    except ValueError:
+        return DEFAULT_RETRY_AFTER
 
 
 class DartApiError(RuntimeError):
@@ -281,7 +296,7 @@ def _quiet_http_client_loggers() -> None:
 class OpenDartClient:
     """OpenDART HTTP 클라이언트(재시도·쿼터 상태·URL 마스킹)."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 — 전송·재시도·속도 제한 설정 묶음
         self,
         api_key: str,
         *,
@@ -289,13 +304,15 @@ class OpenDartClient:
         base_url: str = OPENDART_BASE_URL,
         max_retries: int = 3,
         backoff_base: float = 0.5,
+        rate_limiter: AsyncRateLimiter | None = None,
     ) -> None:
-        """키·전송 클라이언트·재시도 정책을 고정한다."""
+        """키·전송 클라이언트·재시도·속도 제한 정책을 고정한다."""
         _quiet_http_client_loggers()
         self._api_key = api_key
         self._base_url = base_url.rstrip("/")
         self._max_retries = max(0, max_retries)
         self._backoff_base = max(0.0, backoff_base)
+        self._rate_limiter = rate_limiter
         self._owns_client = client is None
         self._client = client if client is not None else httpx.AsyncClient(timeout=30.0)
 
@@ -325,8 +342,9 @@ class OpenDartClient:
     ) -> httpx.Response:
         """재시도 정책을 적용해 GET 요청을 보낸다.
 
-        429·5xx·전송 타임아웃은 지수 백오프로 재시도하고, 그 밖의 4xx는
-        즉시 `DartApiError`로 실패한다. 모든 메시지의 URL은 마스킹한다.
+        5xx·전송 타임아웃은 지수 백오프로 재시도하지만, 429(분당 요청 초과)는
+        즉시 `DartRateLimitError`로 중단한다. 그 밖의 4xx는 `DartApiError`다.
+        모든 메시지의 URL은 마스킹한다.
         """
         url = f"{self._base_url}/{path}"
         request_params: dict[str, str | int] = {
@@ -336,6 +354,8 @@ class OpenDartClient:
         safe_url = sanitize_url(str(httpx.URL(url, params=request_params)))
         last_status: str | None = None
         for attempt in range(self._max_retries + 1):
+            if self._rate_limiter is not None:
+                await self._rate_limiter.wait()
             try:
                 response = await self._client.get(url, params=request_params)
             except httpx.TransportError as exc:
@@ -354,10 +374,16 @@ class OpenDartClient:
                 await self._sleep_backoff(attempt)
                 continue
 
-            if (
-                response.status_code == _HTTP_TOO_MANY_REQUESTS
-                or _HTTP_SERVER_ERROR_MIN <= response.status_code < _HTTP_SERVER_ERROR_MAX
-            ):
+            if response.status_code == _HTTP_TOO_MANY_REQUESTS:
+                retry_after = _retry_after_seconds(response.headers.get("Retry-After"))
+                logger.warning(
+                    "opendart rate limited status=429 retry_after=%.0fs url=%s",
+                    retry_after,
+                    safe_url,
+                )
+                raise DartRateLimitError(retry_after)
+
+            if _HTTP_SERVER_ERROR_MIN <= response.status_code < _HTTP_SERVER_ERROR_MAX:
                 last_status = str(response.status_code)
                 logger.warning(
                     "opendart retryable status=%d attempt=%d url=%s",
@@ -643,6 +669,8 @@ async def _collect_financial_one(  # noqa: PLR0911, PLR0912, PLR0913
                 reprt_code,
                 fs_div,
             )
+        except DartRateLimitError:
+            raise
         except DartQuotaApiError:
             logger.warning(
                 "financial OpenDART quota status stock=%s year=%d report=%s fs=%s",
@@ -875,6 +903,8 @@ async def run_financial_collection(  # noqa: PLR0912, PLR0913, PLR0915
                     stop_event=stop_event,
                     dry_run_counter=dry_run_budget if dry_run else None,
                 )
+            except DartRateLimitError:
+                raise
             except QuotaExceededError:
                 outcome = _STATUS_QUOTA_EXHAUSTED
             except Exception as exc:  # 오류 유형만 남기고 상태 기록

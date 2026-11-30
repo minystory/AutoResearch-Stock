@@ -257,11 +257,13 @@ ORDER BY
 
 
 ### 4.4 쿼터·재개
-- 일일 한도: 기본 **18,000회** (`DART_MAX_REQUESTS_PER_DAY`, OpenDART 20,000회에서 안전 마진).
+- 일일 한도: 기본 **18,000회** (`DART_MAX_REQUESTS_PER_DAY`, OpenDART 020 안내의 “일반적으로 20,000건 이상”에서 안전 마진). 공식 문구는 키별 설정에 따라 달라질 수 있음을 명시한다.
 - 요청 전 `dart.api_call_log`를 원자적으로 증가시키고, 한도 초과 시 HTTP 호출 없이 종료 코드 `3`.
 - `collection_state` 기준으로 `success`는 건너뛴다. `--refresh` 시 재수집.
 - `no_data`는 기본 건너뛴다. 새 정정공시 가능성이 있으므로 `--refresh-no-data`로 재확인 가능.
-- 동시성 기본 4, 요청 간 지터 150~300ms. 일일 한도가 실질 병목이다.
+- **전역 속도 제한**: `AsyncRateLimiter` 기본 **1 req/s** + 0~0.3s 지터. 모든 worker가 하나의 limiter를 공유한다. `--requests-per-second`, `--jitter-max`로 조정.
+- **HTTP 429(분당 요청 초과)**: 재시도하지 않는다. `Retry-After`가 있으면 그 초, 없으면 **1,800초** 쿨다운 후 중단하고 종료 코드 `3`. 쿨다운 종료 시각은 `dart.schema_meta.api_cooldown_until`에 저장해 다음 실행이 즉시 재시도하지 않게 한다.
+- 동시성 기본 4. 전역 limiter가 실질 속도를 제한하므로 동시성은 지연이 아니라 파이프라인 깊이만 결정한다.
 - 예상 호출: financial 24,728회 + census 3,091회(페이지네이션 포함 3,000~6,000회) ≈ **28,000~31,000회** → 2일. CFS 실패 시 OFS 폴백이 발생하면 최대 2배까지 증가할 수 있다.
 
 ### 4.5 유니버스와 `corp_code` 결측
@@ -279,7 +281,7 @@ ORDER BY
 - 목적: 원공시·정정공시 **목록**만 확보해 정정 비율과 시점을 측정하고, `is_correction`/`supersedes` 체인을 정확히 채운다. 공시 본문은 가져오지 않는다.
 - 호출: 기업당 1회 + 페이지네이션
   - `GET https://opendart.fss.or.kr/api/list.json`
-  - `corp_code`, `bgn_de=20160101`, `end_de=20231231`, `pblntf_ty=A`(정기공시), `page_no`, `page_count=100`
+  - `corp_code`, `bgn_de=20150101`, `end_de=20231231`, `pblntf_ty=A`(정기공시), `page_no`, `page_count=100`
 - 저장: `dart.filing_event`에 `rcept_no` 기준 idempotent upsert
   - `rcept_no`, `rcept_dt`, `report_nm`, `corp_code`, `stock_code`, `bsns_year`, `reprt_code`
 - 정정 판정:
@@ -300,7 +302,7 @@ ORDER BY
 ```bash
 python scripts/collect_dart_pit.py \
   --codes-from-cache data/shared_cache/krx_stocks_v3 \
-  --start-year 2014 --end-year 2023 \
+  --start-year 2015 --end-year 2023 \
   --report-codes 11011 \
   --stage all \
   --db-url "$DART_DB_URL" \
@@ -316,10 +318,13 @@ python scripts/collect_dart_pit.py \
 | `--codes-file` | `--codes-from-cache`와 택1 | 6자리 종목코드 JSON 배열 |
 | `--codes-from-cache` | `--codes-file`과 택1 | pkl 캐시 디렉터리의 파일명(종목코드)을 사용 |
 | `--stage` | `all` | `census`(list.json), `financial`(fnltt), `all` |
-| `--start-year` / `--end-year` | 2014 / 2023 | 사업연도 범위. Census 조회는 `end-year+1`까지 포함. 연간 보고서(`11011`)만 수집하므로 2016-01 초반 봉을 채우려면 기본값 2014부터 조회한다 |
+| `--start-year` / `--end-year` | 2015 / 2023 | 사업연도 범위. Census 조회는 `end-year+1`까지 포함. **OpenDART 재무정보는 2015년 이후만 제공**하므로 2014년 이전은 조회되지 않는다. 2016-01~2016-03은 FY2015 보고서 공시 전이라 공백이 불가피하다 |
 | `--report-codes` | `11011` | 콤마 구분. 분기 확장 시 `11011,11012,11013,11014` |
 | `--db-url` | `DART_DB_URL` → `DB_URL` | 대상 DB |
 | `--max-requests-per-day` | 18000 | 일일 쿼터 |
+| `--requests-per-second` | 1.0 | 전역 요청 속도 상한 |
+| `--jitter-max` | 0.3 | 호출 간 무작위 지터 최대 초 |
+| `--rate-limit-cooldown` | 1800 | HTTP 429 이후 재개 대기 초 |
 | `--concurrency` | 4 | 동시 요청 수 |
 | `--limit` | 없음 | smoke용 최대 종목 수 (census·financial 공통) |
 | `--refresh` | false | `success`도 재수집 |
@@ -332,7 +337,7 @@ python scripts/collect_dart_pit.py \
 종료 코드:
 - `0`: 정상 완료
 - `2`: 일부 오류(요약에 기록)
-- `3`: 일일 쿼터 도달, 다음 날 재개 가능
+- `3`: 일일 쿼터 도달 또는 HTTP 429 쿨다운, 재개 가능 시각 이후 실행
 - `4`: 설정 오류(키·DB·입력)
 
 ### 5.2 Export
