@@ -257,6 +257,34 @@ async def test_query_as_of_pit_excludes_future_rcept_dt_and_separates_correction
         await store.engine.dispose()
 
 
+async def test_query_as_of_pit_prefers_newest_fiscal_year_over_late_old_year_correction(
+    tmp_path: Path,
+) -> None:
+    """FY2016 원공시(2016-03) → FY2017(2018-03) → FY2016 정정(2018-05) 순서에서
+    늦게 접수된 과거 사업연도 정정이 최신 사업연도를 덮어쓰면 안 된다."""
+    store = await _make_store(tmp_path)
+    try:
+        await store.record_filing_and_metric(
+            _filing("20160331000001", date(2016, 3, 31), bsns_year=2016),
+            MetricInput(100, 500, 1000, 50.0),
+        )
+        await store.record_filing_and_metric(
+            _filing("20180330000001", date(2018, 3, 30), bsns_year=2017),
+            MetricInput(200, 500, 1000, 40.0),
+        )
+        await store.record_filing_and_metric(
+            _filing("20180515000001", date(2018, 5, 15), bsns_year=2016),
+            MetricInput(300, 500, 1000, 30.0),
+        )
+
+        rows = await store.query_as_of_pit(["005930"], date(2018, 12, 31))
+
+        assert len(rows) == 1
+        assert rows[0].operating_income == pytest.approx(200.0)
+    finally:
+        await store.engine.dispose()
+
+
 def test_normalize_async_db_url_and_infer_schema() -> None:
     postgres_url = "postgresql://user:pass@localhost:5432/db"
     assert (

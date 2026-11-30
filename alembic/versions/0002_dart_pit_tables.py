@@ -32,6 +32,7 @@ JOIN dart.pit_metric m ON m.filing_id = f.filing_id
 WHERE f.stock_code IS NOT NULL
 ORDER BY
     f.stock_code,
+    f.bsns_year DESC,
     f.rcept_dt DESC,
     CASE f.fs_div WHEN 'CFS' THEN 0 ELSE 1 END,
     f.rcept_no DESC

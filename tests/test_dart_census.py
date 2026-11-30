@@ -287,6 +287,109 @@ async def test_collect_census_for_corp_treats_empty_first_page_as_no_data(
         await engine.dispose()
 
 
+async def test_collect_census_for_corp_treats_status_013_on_later_page_as_error(
+    tmp_path: Path,
+) -> None:
+    """1페이지 성공 후 다음 페이지가 013이면 no_data가 아니라 페이지 불일치
+    오류로 기록하고, 앞 페이지 이벤트를 부분 기록하지 않는다."""
+    engine = make_dart_engine(f"sqlite+aiosqlite:///{tmp_path}/census_013_late.db")
+    store = DartStore(engine, schema=None)
+    await store.create_tables_for_test()
+
+    async def fetch_page(
+        _corp_code: str, _bgn: str, _end: str, page_no: int
+    ) -> tuple[dict[str, Any], str, str]:
+        if page_no == 1:
+            return (
+                {
+                    "status": "000",
+                    "page_no": 1,
+                    "total_page": 2,
+                    "list": [
+                        {
+                            "corp_code": "00126380",
+                            "stock_code": "005930",
+                            "report_nm": "사업보고서 (2022.12)",
+                            "rcept_no": "20230320000001",
+                            "rcept_dt": "20230320",
+                        }
+                    ],
+                },
+                "a" * 64,
+                "https://opendart.fss.or.kr/api/list.json",
+            )
+        return (
+            {"status": "013", "list": []},
+            "b" * 64,
+            "https://opendart.fss.or.kr/api/list.json",
+        )
+
+    try:
+        status, pages_fetched, events_written = await collect_census_for_corp(
+            store,
+            corp_code="00126380",
+            bgn_de="20220101",
+            end_de="20231231",
+            fetch_page=fetch_page,
+            call_date=date(2024, 1, 2),
+        )
+        assert (status, pages_fetched, events_written) == ("error", 2, 0)
+        assert await store.get_census_states(["00126380"]) == {"00126380": "error"}
+        assert await store.get_filing_events_for_corp("00126380") == []
+    finally:
+        await engine.dispose()
+
+
+async def test_run_census_dry_run_enforces_max_requests_in_memory(tmp_path: Path) -> None:
+    """dry_run에서 일일 쿼터를 DB가 아닌 메모리 카운터로 강제한다."""
+    engine = make_dart_engine(f"sqlite+aiosqlite:///{tmp_path}/census_dry_cap.db")
+    store = DartStore(engine, schema=None)
+    await store.create_tables_for_test()
+    calls = 0
+
+    async def fetch_page(
+        _corp_code: str, _bgn: str, _end: str, _page: int
+    ) -> tuple[dict[str, Any], str, str]:
+        nonlocal calls
+        calls += 1
+        return (
+            {
+                "status": "000",
+                "page_no": 1,
+                "total_page": 1,
+                "list": [
+                    {
+                        "corp_code": "00126380",
+                        "stock_code": "005930",
+                        "report_nm": "사업보고서 (2022.12)",
+                        "rcept_no": "20230320000001",
+                        "rcept_dt": "20230320",
+                    }
+                ],
+            },
+            "a" * 64,
+            "https://opendart.fss.or.kr/api/list.json",
+        )
+
+    try:
+        stats = await run_census(
+            store,
+            corp_codes=["00126380", "00123456"],
+            start_year=2022,
+            end_year=2022,
+            fetch_page=fetch_page,
+            max_requests=1,
+            dry_run=True,
+            jitter_range=(0.0, 0.0),
+        )
+        assert calls == 1
+        assert stats.quota_exhausted is True
+        assert await store.get_quota_used(date(2024, 1, 2)) == 0
+        assert await store.get_filing_events_for_corp("00126380") == []
+    finally:
+        await engine.dispose()
+
+
 async def test_collect_census_for_corp_error_does_not_write_partial_events(
     tmp_path: Path,
 ) -> None:

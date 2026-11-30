@@ -79,6 +79,116 @@ def test_export_dedupes_same_day_with_cfs_priority_and_keeps_full_history() -> N
     ]
 
 
+def test_export_drops_older_fiscal_year_row_after_newer_year_emitted() -> None:
+    """FY2016 원공시(2016-03) → FY2017(2018-03) → FY2016 정정(2018-05) 순서에서
+    최신 사업연도가 이미 export된 뒤 도착한 과거 사업연도 행은 제외한다."""
+    rows = [
+        ExportPitRow(
+            "005930",
+            date(2016, 3, 31),
+            100.0,
+            50.0,
+            "20160331000001",
+            2016,
+            "11011",
+            "CFS",
+            False,
+        ),
+        ExportPitRow(
+            "005930",
+            date(2018, 3, 30),
+            200.0,
+            40.0,
+            "20180330000001",
+            2017,
+            "11011",
+            "CFS",
+            False,
+        ),
+        ExportPitRow(
+            "005930",
+            date(2018, 5, 15),
+            300.0,
+            30.0,
+            "20180515000001",
+            2016,
+            "11011",
+            "CFS",
+            True,
+        ),
+    ]
+    out = dedupe_and_sort_export_rows(rows)
+    assert [(r.available_date, r.bsns_year, r.operating_income) for r in out] == [
+        (date(2016, 3, 31), 2016, 100.0),
+        (date(2018, 3, 30), 2017, 200.0),
+    ]
+
+
+async def test_export_as_of_selects_newest_fiscal_year_not_late_correction(
+    tmp_path: Path,
+) -> None:
+    engine = make_dart_engine(f"sqlite+aiosqlite:///{tmp_path}/exp_fy.db")
+    store = DartStore(engine, schema=None)
+    await store.create_tables_for_test()
+    await store.upsert_corp_codes([CorpCodeInput("00126380", "005930", "삼성전자", None)])
+    await store.record_filing_and_metric(
+        FilingInput(
+            "20160331000001",
+            "00126380",
+            "005930",
+            date(2016, 3, 31),
+            2016,
+            "11011",
+            "CFS",
+            "사업보고서",
+            "a" * 64,
+            "https://x",
+        ),
+        MetricInput(100, 500, 1000, 50.0),
+    )
+    await store.record_filing_and_metric(
+        FilingInput(
+            "20180330000001",
+            "00126380",
+            "005930",
+            date(2018, 3, 30),
+            2017,
+            "11011",
+            "CFS",
+            "사업보고서",
+            "a" * 64,
+            "https://x",
+        ),
+        MetricInput(200, 500, 1000, 40.0),
+    )
+    await store.record_filing_and_metric(
+        FilingInput(
+            "20180515000001",
+            "00126380",
+            "005930",
+            date(2018, 5, 15),
+            2016,
+            "11011",
+            "CFS",
+            "사업보고서",
+            "a" * 64,
+            "https://x",
+        ),
+        MetricInput(300, 500, 1000, 30.0),
+    )
+
+    out_path = tmp_path / "pit.json"
+    await export_dart_pit_from_store(
+        store, as_of=date(2018, 12, 31), codes=["005930"], out_path=out_path
+    )
+    payload = json.loads(out_path.read_text("utf-8"))
+    assert [(r["available_date"], r["bsns_year"]) for r in payload] == [
+        ("2016-03-31", 2016),
+        ("2018-03-30", 2017),
+    ]
+    await engine.dispose()
+
+
 async def test_export_full_history_prevents_lookahead_in_panel_pit_quality(
     tmp_path: Path,
 ) -> None:

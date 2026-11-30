@@ -234,7 +234,7 @@ async def _fail(  # noqa: PLR0913 — 오류 상태 기록 인자 묶음
     return _STATUS_ERROR, pages_fetched, 0
 
 
-async def collect_census_for_corp(  # noqa: PLR0911, PLR0912, PLR0913
+async def collect_census_for_corp(  # noqa: PLR0911, PLR0912, PLR0913, PLR0915
     store: DartStore,
     *,
     corp_code: str,
@@ -244,12 +244,14 @@ async def collect_census_for_corp(  # noqa: PLR0911, PLR0912, PLR0913
     max_requests: int = DEFAULT_MAX_REQUESTS_PER_DAY,
     call_date: date | None = None,
     dry_run: bool = False,
+    dry_run_counter: dict[str, int] | None = None,
 ) -> tuple[str, int, int]:
     """한 기업의 `list.json` 전체 페이지를 수집한다.
 
     모든 페이지가 성공한 뒤에만 이벤트와 `census_state`를 기록하므로,
     중간 오류 시 부분 이벤트가 남지 않는다. `dry_run=True`이면 쿼터 소비와
-    모든 DB 쓰기를 생략한다.
+    모든 DB 쓰기를 생략하고, `dry_run_counter`가 주어지면 페이지 호출마다
+    메모리 카운터로 `max_requests`를 강제한다.
 
     Returns:
         `(status, pages_fetched, events_written)`. `status`는 `success`,
@@ -269,6 +271,15 @@ async def collect_census_for_corp(  # noqa: PLR0911, PLR0912, PLR0913
             except QuotaExceededError:
                 logger.warning("census quota exhausted before corp=%s page=%d", corp_code, page_no)
                 return _STATUS_QUOTA_EXHAUSTED, pages_fetched, 0
+        elif dry_run_counter is not None:
+            if dry_run_counter["count"] >= max_requests:
+                logger.warning(
+                    "census dry-run request cap reached corp=%s page=%d",
+                    corp_code,
+                    page_no,
+                )
+                return _STATUS_QUOTA_EXHAUSTED, pages_fetched, 0
+            dry_run_counter["count"] += 1
 
         try:
             payload, raw_sha256, source_url = await fetch_page(corp_code, bgn_de, end_de, page_no)
@@ -295,6 +306,19 @@ async def collect_census_for_corp(  # noqa: PLR0911, PLR0912, PLR0913
             return _STATUS_QUOTA_EXHAUSTED, pages_fetched, 0
 
         if payload_status == "013":
+            if page_no > 1:
+                # 앞 페이지에서 데이터를 받았는데 다음 페이지가 013이면
+                # 페이지 불일치다. no_data로 덮어쓰면 앞 페이지 이벤트가
+                # 사라지므로 오류로 기록한다.
+                return await _fail(
+                    store,
+                    corp_code,
+                    pages_fetched=pages_fetched,
+                    dry_run=dry_run,
+                    message=f"status 013 on page {page_no} after earlier pages",
+                    page_no=page_no,
+                    log_message="census pagination inconsistency",
+                )
             await _record_state(
                 store,
                 corp_code,
@@ -397,6 +421,7 @@ async def run_census(  # noqa: PLR0913, PLR0915
     refresh_no_data: bool = False,
     limit: int | None = None,
     dry_run: bool = False,
+    dry_run_counter: dict[str, int] | None = None,
     jitter_range: tuple[float, float] = (0.15, 0.30),
 ) -> CensusStats:
     """여러 기업의 정정 Census를 동시성·일일 쿼터 한도 안에서 수행한다."""
@@ -432,6 +457,9 @@ async def run_census(  # noqa: PLR0913, PLR0915
     semaphore = asyncio.Semaphore(max(1, concurrency))
     stop_event = asyncio.Event()
     jitter_low, jitter_high = jitter_range
+    # dry_run은 DB 쿼터 테이블을 쓰지 않으므로 일일 한도를 메모리로 강제한다.
+    # CLI가 financial 단계와 공유하는 예산을 주지 않으면 로컬 예산을 만든다.
+    dry_run_budget = dry_run_counter if dry_run_counter is not None else {"count": 0}
 
     async def _run_one(corp_code: str) -> tuple[str, int, int] | None:
         async with semaphore:
@@ -451,6 +479,7 @@ async def run_census(  # noqa: PLR0913, PLR0915
                     max_requests=max_requests,
                     call_date=call_date,
                     dry_run=dry_run,
+                    dry_run_counter=dry_run_budget if dry_run else None,
                 )
             except QuotaExceededError:
                 stop_event.set()

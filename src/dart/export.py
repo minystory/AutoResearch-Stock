@@ -47,15 +47,28 @@ def _export_sort_key(row: ExportPitRow) -> tuple[str, date, int, int]:
 
 
 def dedupe_and_sort_export_rows(rows: Sequence[ExportPitRow]) -> list[ExportPitRow]:
-    """전체 이력을 정렬하고 동일 `(code, available_date)` 첫 건만 남긴다."""
+    """전체 이력을 정렬하고 동일 `(code, available_date)` 첫 건만 남긴다.
+
+    추가로 종목별 공시일 오름차순으로 훑으며, 이미 내보낸 최신
+    `(bsns_year, reprt_code)`보다 과거인 행은 제외한다. 늦게 접수된 과거
+    사업연도 정정이 최신 사업연도를 덮어쓰는 것을 막는다(Phase 1 연간
+    기준이므로 실질적으로 `bsns_year`가 기준).
+    """
     ordered = sorted(rows, key=_export_sort_key)
     seen: set[tuple[str, date]] = set()
+    newest_period: dict[str, tuple[int, str]] = {}
     result: list[ExportPitRow] = []
     for row in ordered:
         key = (row.code, row.available_date)
         if key in seen:
             continue
         seen.add(key)
+        period = (row.bsns_year, row.reprt_code)
+        emitted_period = newest_period.get(row.code)
+        if emitted_period is not None and period < emitted_period:
+            continue
+        if emitted_period is None or period > emitted_period:
+            newest_period[row.code] = period
         result.append(row)
     return result
 

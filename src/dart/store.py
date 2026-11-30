@@ -695,6 +695,7 @@ class DartStore:
         row_number = sa.func.row_number().over(
             partition_by=filing_table.c.stock_code,
             order_by=[
+                filing_table.c.bsns_year.desc(),
                 filing_table.c.rcept_dt.desc(),
                 sa.case((filing_table.c.fs_div == "CFS", 0), else_=1),
                 filing_table.c.rcept_no.desc(),

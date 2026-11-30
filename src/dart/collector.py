@@ -573,7 +573,7 @@ async def _fail_financial(  # noqa: PLR0913 — 오류 상태 기록 인자 묶�
     return _STATUS_ERROR
 
 
-def _task_is_complete(
+def task_is_complete(
     state_by_fs: Mapping[str, str],
     *,
     refresh: bool,
@@ -606,6 +606,7 @@ async def _collect_financial_one(  # noqa: PLR0911, PLR0912, PLR0913
     max_requests: int,
     dry_run: bool,
     stop_event: asyncio.Event,
+    dry_run_counter: dict[str, int] | None = None,
 ) -> str:
     """한 (종목, 연도, 보고서)의 CFS → OFS 폴백 수집을 수행한다."""
     for fs_div in ("CFS", "OFS"):
@@ -623,6 +624,17 @@ async def _collect_financial_one(  # noqa: PLR0911, PLR0912, PLR0913
                     fs_div,
                 )
                 return _STATUS_QUOTA_EXHAUSTED
+        elif dry_run_counter is not None:
+            if dry_run_counter["count"] >= max_requests:
+                logger.warning(
+                    "financial dry-run request cap reached stock=%s year=%d report=%s fs=%s",
+                    stock_code,
+                    bsns_year,
+                    reprt_code,
+                    fs_div,
+                )
+                return _STATUS_QUOTA_EXHAUSTED
+            dry_run_counter["count"] += 1
 
         try:
             payload, raw_sha256, source_url = await fetch_fnltt(
@@ -770,6 +782,7 @@ async def run_financial_collection(  # noqa: PLR0912, PLR0913, PLR0915
     refresh_no_data: bool = False,
     limit: int | None = None,
     dry_run: bool = False,
+    dry_run_counter: dict[str, int] | None = None,
     jitter_range: tuple[float, float] = (0.15, 0.30),
 ) -> FinancialStats:
     """여러 종목의 financial 데이터를 동시성·일일 쿼터 한도 안에서 수집한다.
@@ -794,7 +807,7 @@ async def run_financial_collection(  # noqa: PLR0912, PLR0913, PLR0915
         for bsns_year in unique_years:
             for reprt_code in unique_reports:
                 state_by_fs = states_by_key.get((stock_code, bsns_year, reprt_code), {})
-                if _task_is_complete(
+                if task_is_complete(
                     state_by_fs,
                     refresh=refresh,
                     refresh_no_data=refresh_no_data,
@@ -821,6 +834,9 @@ async def run_financial_collection(  # noqa: PLR0912, PLR0913, PLR0915
     semaphore = asyncio.Semaphore(max(1, concurrency))
     stop_event = asyncio.Event()
     jitter_low, jitter_high = jitter_range
+    # dry_run은 DB 쿼터 테이블을 쓰지 않으므로 일일 한도를 메모리로 강제한다.
+    # CLI가 census 단계와 공유하는 예산을 주지 않으면 로컬 예산을 만든다.
+    dry_run_budget = dry_run_counter if dry_run_counter is not None else {"count": 0}
 
     async def _run_one(
         task: tuple[str, str | None, int, str],
@@ -857,6 +873,7 @@ async def run_financial_collection(  # noqa: PLR0912, PLR0913, PLR0915
                     max_requests=max_requests,
                     dry_run=dry_run,
                     stop_event=stop_event,
+                    dry_run_counter=dry_run_budget if dry_run else None,
                 )
             except QuotaExceededError:
                 outcome = _STATUS_QUOTA_EXHAUSTED

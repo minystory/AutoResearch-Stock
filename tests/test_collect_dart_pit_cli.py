@@ -823,3 +823,117 @@ async def test_cli_mid_collection_error_emits_summary_and_returns_exit_2(
     summary = json.loads(capsys.readouterr().out)
     assert summary["errors"] == 1
     assert handler.calls == []
+
+
+async def test_collect_cli_returns_config_error_for_malformed_db_url(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    codes_json = tmp_path / "codes.json"
+    codes_json.write_text('["005930"]', encoding="utf-8")
+    monkeypatch.setenv("DART_API_KEY", "test-key")
+
+    code = await run_collect_cli(["--codes-file", str(codes_json), "--db-url", "not a url"])
+
+    assert code == EXIT_CONFIG_ERROR
+    captured = capsys.readouterr()
+    assert "Traceback" not in captured.err
+    assert "test-key" not in captured.out
+    assert "test-key" not in captured.err
+
+
+def test_cli_default_start_year_is_2014() -> None:
+    args = cli_module._build_parser().parse_args(  # noqa: SLF001 — 기본값 검증
+        ["--codes-file", "dummy.json"]
+    )
+
+    assert args.start_year == 2014
+    assert args.end_year == 2023
+
+
+@pytest.mark.parametrize(("max_requests", "expected_calls"), [(0, 0), (1, 1), (3, 3)])
+async def test_cli_dry_run_enforces_max_requests_in_memory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    max_requests: int,
+    expected_calls: int,
+) -> None:
+    """`--dry-run`도 일일 쿼터를 DB 대신 메모리 카운터로 강제해야 한다.
+
+    `max_requests=3`은 census 2호출(2기업) + financial 1호출 = 총 3호출로
+    소진되어야 한다. 단계별 카운터였다면 financial이 추가 3호출을 만들어
+    총 5호출이 된다 — 공유 예산 검증.
+    """
+    codes_json = tmp_path / "codes.json"
+    codes_json.write_text('["005930", "000020"]', encoding="utf-8")
+    db_url = f"sqlite+aiosqlite:///{tmp_path}/dry_cap.db"
+    engine = make_dart_engine(db_url)
+    store = DartStore(engine, schema=None)
+    await store.create_tables_for_test()
+    await store.upsert_corp_codes(
+        [
+            CorpCodeInput("00126380", "005930", "삼성전자", None),
+            CorpCodeInput("00123456", "000020", "동원F&B", None),
+        ]
+    )
+
+    http_calls = 0
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal http_calls
+        http_calls += 1
+        if "list.json" in str(req.url):
+            return httpx.Response(
+                200,
+                json={
+                    "status": "000",
+                    "page_no": 1,
+                    "total_page": 1,
+                    "list": [
+                        {
+                            "corp_code": "00126380",
+                            "stock_code": "005930",
+                            "report_nm": "사업보고서 (2022.12)",
+                            "rcept_no": "20230315000001",
+                            "rcept_dt": "20230315",
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(200, json={"status": "000", "list": []})
+
+    monkeypatch.setenv("DART_API_KEY", "test-key")
+    code = await run_collect_cli(
+        [
+            "--codes-file",
+            str(codes_json),
+            "--stage",
+            "all",
+            "--db-url",
+            db_url,
+            "--dry-run",
+            "--max-requests-per-day",
+            str(max_requests),
+        ],
+        client_factory=lambda key: OpenDartClient(
+            key,
+            client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+            backoff_base=0.0,
+        ),
+    )
+
+    assert code == EXIT_QUOTA_EXCEEDED
+    assert http_calls == expected_calls
+    async with store.session_factory() as session:
+        for table in (
+            store.tables.filing,
+            store.tables.pit_metric,
+            store.tables.filing_event,
+            store.tables.collection_state,
+            store.tables.census_state,
+            store.tables.api_call_log,
+        ):
+            count = await session.scalar(select(func.count()).select_from(table))
+            assert count == 0
+    await engine.dispose()

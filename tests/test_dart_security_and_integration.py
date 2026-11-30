@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import logging
 import os
 from datetime import date
 from pathlib import Path
@@ -39,6 +40,15 @@ async def test_no_secrets_leaked_in_db_logs_export_or_manifest(
 ) -> None:
     dart_secret = "SENTINEL_DART_KEY_999"
     db_secret = "SENTINEL_DB_PASS_999"
+    # `tests/test_dart_schema_and_migration.py`가 Alembic `fileConfig()`를 실행하면
+    # 기존 로거가 `disabled=True`로 꺼져서, 보안 회귀(httpx INFO 요청 로그의
+    # crtfc_key 노출)가 파일 순서에 따라 감지되지 않는다. 여기서 httpx/httpcore
+    # 로거를 명시적으로 되살려 순서와 무관하게 회귀를 잡는다.
+    for logger_name in ("httpx", "httpcore"):
+        http_logger = logging.getLogger(logger_name)
+        http_logger.disabled = False
+        http_logger.setLevel(logging.NOTSET)
+        http_logger.propagate = True
     codes_json = tmp_path / "codes.json"
     codes_json.write_text('["005930"]', encoding="utf-8")
     db_url = f"sqlite+aiosqlite:///{tmp_path}/sec_{db_secret}.db"
@@ -127,6 +137,7 @@ async def test_no_secrets_leaked_in_db_logs_export_or_manifest(
     store_check = DartStore(engine_check, schema=None)
     async with store_check.session_factory() as session:
         urls = (await session.scalars(select(store_check.tables.filing.c.source_url))).all()
+        assert len(urls) == 1
         assert all(dart_secret not in u for u in urls)
     await engine_check.dispose()
 

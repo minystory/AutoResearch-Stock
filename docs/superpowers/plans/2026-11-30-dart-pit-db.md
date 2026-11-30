@@ -25,7 +25,7 @@
 
 1. **SQLite `BigInteger` PK 자동 증가 실패 및 `schema="dart"` 비호환**: SQLite는 `BIGINT PRIMARY KEY`를 rowid 별칭으로 취급하지 않아 `filing_id`/`event_id` 삽입 시 `NOT NULL constraint failed`가 발생하며 `schema="dart"`도 동작하지 않는다 → `BigInteger().with_variant(Integer(), "sqlite")` 및 `create_dart_tables(schema=None)`로 해결하고 Task 1·Task 2의 `test_insert_filing_auto_increments_surrogate_pk_on_sqlite`에서 검증한다.
 2. **`fnlttSinglAcntAll` 응답 내 `rcept_no` 누락·형식 오류·잘못된 날짜**: `rcept_no`가 공백·14자리 미만·비숫자·존재하지 않는 날짜(`20230230`)일 때 `list.json`으로 추정하거나 `filing`을 생성하면 안 되고 오류 상태로 기록해야 한다 → Task 4의 `test_collect_financial_rejects_missing_or_malformed_rcept_no`에서 검증한다.
-3. **동일 `(code, available_date)` 내 CFS/OFS 또는 복수 정정공시의 Export 중복 및 룩어헤드**: `load_pit_records`와 `panel_pit_quality`는 날짜 정렬에 의존하므로 export가 최신-only이거나 OFS가 CFS를 덮어쓰면 룩어헤드 또는 비결정적 품질 왜곡이 생긴다 → 전체 이력(`rcept_dt <= as_of`) 출력 + 동일 `(code, available_date)`에서 `CFS` 우선·`rcept_no DESC` 1건 축약을 Task 6의 `test_export_dedupes_same_day_with_cfs_priority_and_keeps_full_history`에서 검증한다.
+3. **동일 `(code, available_date)` 내 CFS/OFS 또는 복수 정정공시의 Export 중복, 룩어헤드, 늦은 과거 사업연도 정정**: `load_pit_records`와 `panel_pit_quality`는 날짜 정렬에 의존하므로 export가 최신-only이거나 OFS가 CFS를 덮어쓰면 룩어헤드 또는 비결정적 품질 왜곡이 생긴다 → 전체 이력(`rcept_dt <= as_of`) 출력 + 동일 `(code, available_date)`에서 `CFS` 우선·`rcept_no DESC` 1건 축약을 Task 6의 `test_export_dedupes_same_day_with_cfs_priority_and_keeps_full_history`에서 검증한다. 최종 리뷰 정정(스펙 §4.2.3/§5.2): 최신 사업연도 우선 정렬(`bsns_year DESC`)을 query·view에 적용하고, export는 공시일 오름차순으로 이미 내보낸 최신 `(bsns_year, reprt_code)`보다 과거인 행을 제외한다. 늦게 접수된 과거 사업연도 정정(FY2016 정정이 FY2017 뒤에 접수)이 최신값으로 선택되는 결함 방지.
 4. **동시 요청(`concurrency=4`)과 일일 쿼터(`18,000`) 경계 경쟁 및 OpenDART `020` 재시도 금지**: 잔여 쿼터가 1일 때 다수 코루틴이 동시에 선검사 후 증가하면 한도를 초과할 수 있고 `020` 응답 시 재시도하면 안 된다 → 단일 SQL 조건부 증가(`request_count < max_requests ... RETURNING`)와 `020` 무재시도 즉시 중단을 Task 2의 `test_quota_atomic_increment_blocks_concurrent_overshoot` 및 Task 4의 `test_client_retries_5xx_and_429_but_aborts_immediately_on_status_020`에서 검증한다.
 5. **시크릿(`DART_API_KEY`, DB URL 비밀번호) 유출 경로**: HTTP 예외 메시지, `source_url` 컬럼, CLI stdout/stderr, JSON export, manifest 어디에도 `crtfc_key`나 DB 비밀번호가 노출되면 안 된다 → `sanitize_url` 및 마스킹 로깅을 Task 4·Task 8의 `test_no_secrets_leaked_in_db_logs_export_or_manifest`에서 검증한다.
 
@@ -513,7 +513,7 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'src.dart.store'`
    - `_dialect_insert(session, table)` 헬퍼로 PostgreSQL/SQLite `ON CONFLICT` 공통 처리. `upsert_collection_state`는 충돌 시 `attempts = table.c.attempts + 1`로 누적.
    - `consume_quota`: `ON CONFLICT DO NOTHING` 초기화 후 `UPDATE api_call_log SET request_count = request_count + 1 WHERE call_date = :d AND request_count < :limit RETURNING request_count`로 동시성 하에서도 원자적 증가(`None` 반환 시 `QuotaExceededError`).
    - `record_filing_and_metric`: 스펙 §4.3 순서로 단일 트랜잭션 실행(동일 `(rcept_no, fs_div)` metric 멱등 upsert → `filing_event` 체인 우선 조회 후 `filing` 폴백으로 `is_correction`·`supersedes_filing_id` 결정 → `filing`+`pit_metric` insert).
-   - `query_as_of_pit`: `ROW_NUMBER() OVER (PARTITION BY stock_code ORDER BY rcept_dt DESC, CASE fs_div WHEN 'CFS' THEN 0 ELSE 1 END, rcept_no DESC)` 서브쿼리로 SQLite/Postgres 동일하게 `as_of` 최신 1건 반환.
+   - `query_as_of_pit`: `ROW_NUMBER() OVER (PARTITION BY stock_code ORDER BY bsns_year DESC, rcept_dt DESC, CASE fs_div WHEN 'CFS' THEN 0 ELSE 1 END, rcept_no DESC)` 서브쿼리로 SQLite/Postgres 동일하게 `as_of` 최신 1건 반환(최신 사업연도 우선 — 최종 리뷰 정정, 스펙 §4.2.3).
    - `fetch_history_for_export`: `rcept_dt <= as_of` 전체 이력 반환.
 2. `src/dart/query.py`:
    - `load_pit_fundamentals`: `engine` 미지정 시 `db_url` 또는 `DART_DB_URL`/`DB_URL`에서 임시 엔진 생성 후 `finally: await owned_engine.dispose()`. `schema` 미지정 시 `infer_schema(resolved_url)` 적용.
@@ -1199,9 +1199,9 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'scripts.collect_dart_
 
 - [ ] **Step 3: Implement `scripts/collect_dart_pit.py`**
 
-- 스펙 §5.1 전체 CLI 인자 구현 (`--codes-file`/`--codes-from-cache` 상호배타 필수, `--stage`, `--start-year`, `--end-year`, `--report-codes`, `--db-url`, `--max-requests-per-day`, `--concurrency`, `--limit`, `--refresh`, `--refresh-no-data`, `--plan`, `--dry-run`).
+- 스펙 §5.1 전체 CLI 인자 구현 (`--codes-file`/`--codes-from-cache` 상호배타 필수, `--stage`, `--start-year`, `--end-year`, `--report-codes`, `--db-url`, `--max-requests-per-day`, `--concurrency`, `--limit`, `--refresh`, `--refresh-no-data`, `--plan`, `--dry-run`). 기본 `--start-year`는 2014다(연간 보고서만으로 2016-01 초반 봉을 채우기 위함 — 최종 리뷰 정정, 스펙 §5.1).
 - 설정 오류 시 `EXIT_CONFIG_ERROR (4)`. `--plan`은 HTTP·API 키 없이 `census_state`/`collection_state` 조회 후 기본 추정치(`census_requests_est`, `financial_requests_est`, `total_requests_est`, `code_count`) 출력.
-- `--stage all` 시 `sync_corp_codes` → `run_census` → `run_financial_collection` 실행(DB에 대상 종목 매핑이 이미 모두 존재하고 `refresh=False`면 `corpCode.xml` 호출 생략). `--dry-run`일 때는 쿼터 차감 및 DB 쓰기 전면 생략.
+- `--stage all` 시 `sync_corp_codes` → `run_census` → `run_financial_collection` 실행(DB에 대상 종목 매핑이 이미 모두 존재하고 `refresh=False`면 `corpCode.xml` 호출 생략). `--dry-run`일 때는 쿼터 차감 및 DB 쓰기 전면 생략하되, `max_requests_per_day`는 메모리 카운터로 강제해 초과 시 `quota_exhausted=True`로 중단한다(최종 리뷰 정정).
 - `sys.stdout.write`로 요약 JSON(`requested`, `success`, `no_data`, `errors`, `records`, `quota_used`, `elapsed`) 출력 후 종료 코드(`0/2/3/4`) 반환.
 
 - [ ] **Step 4: Run test to verify it passes**
@@ -1354,7 +1354,7 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'src.dart.export'`
 - [ ] **Step 3: Implement `src/dart/export.py` and `scripts/export_dart_pit.py`**
 
 1. `src/dart/export.py`:
-   - `dedupe_and_sort_export_rows`: `(row.code, row.available_date, 0 if row.fs_div == "CFS" else 1, -int(row.rcept_no))` 정렬 후 `(code, available_date)` 첫 건만 유지.
+   - `dedupe_and_sort_export_rows`: `(row.code, row.available_date, 0 if row.fs_div == "CFS" else 1, -int(row.rcept_no))` 정렬 후 `(code, available_date)` 첫 건만 유지하고, 종목별 공시일 오름차순으로 이미 내보낸 최신 `(bsns_year, reprt_code)`보다 과거인 행은 제외한다(최종 리뷰 정정, 스펙 §5.2).
    - `export_dart_pit_from_store`: 전체 이력 조회 → 중복 제거 → 스펙 §5.2의 9개 필드 JSON 리스트 저장 → UTF-8 파일 바이트 SHA-256 계산 → KST ISO 8601 `generated_at`으로 `ExportManifest` 생성·저장.
 2. `scripts/export_dart_pit.py`:
    - `--as-of` (`required=True`), `--codes-file`/`--codes-from-cache` (선택), `--db-url` (`DART_DB_URL` -> `DB_URL`), `--out` (`required=True`), `--manifest` (미지정 시 `out_path.with_suffix(".manifest.json")`).

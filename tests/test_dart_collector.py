@@ -572,6 +572,114 @@ async def test_collect_financial_dry_run_skips_quota_and_db_writes(tmp_path: Pat
         await engine.dispose()
 
 
+async def test_collect_financial_dry_run_enforces_max_requests_in_memory(
+    tmp_path: Path,
+) -> None:
+    """dry_run에서 일일 쿼터를 DB가 아닌 메모리 카운터로 강제한다."""
+    engine = make_dart_engine(f"sqlite+aiosqlite:///{tmp_path}/fin_dry_cap.db")
+    store = DartStore(engine, schema=None)
+    await store.create_tables_for_test()
+    await store.upsert_corp_codes([CorpCodeInput("00126380", "005930", "삼성전자", None)])
+    calls = 0
+
+    async def fetch_fnltt(
+        _corp: str, _yr: int, _rp: str, _fs: str
+    ) -> tuple[dict[str, Any], str, str]:
+        nonlocal calls
+        calls += 1
+        return (
+            {
+                "status": "000",
+                "list": [
+                    {
+                        "rcept_no": "20230315000001",
+                        "account_nm": "영업이익",
+                        "thstrm_amount": "100",
+                    }
+                ],
+            },
+            "a" * 64,
+            _OPENDART_URL,
+        )
+
+    try:
+        stats = await run_financial_collection(
+            store,
+            stock_codes=["005930", "000020"],
+            corp_code_map={"005930": "00126380", "000020": "00123456"},
+            years=[2022],
+            report_codes=["11011"],
+            fetch_fnltt=fetch_fnltt,
+            max_requests=1,
+            dry_run=True,
+            jitter_range=(0.0, 0.0),
+        )
+        assert calls == 1
+        assert stats.quota_exhausted is True
+        async with store.session_factory() as session:
+            for table in (
+                store.tables.filing,
+                store.tables.pit_metric,
+                store.tables.filing_event,
+                store.tables.collection_state,
+                store.tables.census_state,
+                store.tables.api_call_log,
+            ):
+                count = await session.scalar(select(func.count()).select_from(table))
+                assert count == 0
+    finally:
+        await engine.dispose()
+
+
+async def test_collect_financial_dry_run_consumes_external_shared_budget(
+    tmp_path: Path,
+) -> None:
+    """CLI가 census와 공유하는 외부 예산 카운터를 받아 남은 예산만 소비한다."""
+    engine = make_dart_engine(f"sqlite+aiosqlite:///{tmp_path}/fin_dry_shared.db")
+    store = DartStore(engine, schema=None)
+    await store.create_tables_for_test()
+    await store.upsert_corp_codes([CorpCodeInput("00126380", "005930", "삼성전자", None)])
+    calls = 0
+
+    async def fetch_fnltt(
+        _corp: str, _yr: int, _rp: str, _fs: str
+    ) -> tuple[dict[str, Any], str, str]:
+        nonlocal calls
+        calls += 1
+        return (
+            {
+                "status": "000",
+                "list": [
+                    {
+                        "rcept_no": "20230315000001",
+                        "account_nm": "영업이익",
+                        "thstrm_amount": "100",
+                    }
+                ],
+            },
+            "a" * 64,
+            _OPENDART_URL,
+        )
+
+    try:
+        stats = await run_financial_collection(
+            store,
+            stock_codes=["005930"],
+            corp_code_map={"005930": "00126380"},
+            years=[2022],
+            report_codes=["11011"],
+            fetch_fnltt=fetch_fnltt,
+            max_requests=1,
+            dry_run=True,
+            dry_run_counter={"count": 1},
+            jitter_range=(0.0, 0.0),
+        )
+        assert calls == 0
+        assert stats.quota_exhausted is True
+    finally:
+        await engine.dispose()
+
+
 async def test_collect_financial_stops_remaining_tasks_on_quota(tmp_path: Path) -> None:
     engine = make_dart_engine(f"sqlite+aiosqlite:///{tmp_path}/fin_quota_stop.db")
     store = DartStore(engine, schema=None)

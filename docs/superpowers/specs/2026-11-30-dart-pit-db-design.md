@@ -196,6 +196,7 @@ JOIN dart.pit_metric m ON m.filing_id = f.filing_id
 WHERE f.stock_code IS NOT NULL
 ORDER BY
     f.stock_code,
+    f.bsns_year DESC,
     f.rcept_dt DESC,
     CASE f.fs_div WHEN 'CFS' THEN 0 ELSE 1 END,
     f.rcept_no DESC;
@@ -231,7 +232,7 @@ ORDER BY
 ### 4.2 PIT 규칙
 1. `available_date`는 **접수일**만 사용한다. 사업연도 말일·결산일 사용 금지.
 2. 정정공시는 새 `rcept_no`로 append한다. 기존 행을 UPDATE하지 않는다.
-3. as-of 조회는 `rcept_dt <= as_of` + `rcept_dt DESC` + `rcept_no DESC` + CFS 우선.
+3. as-of 조회는 `rcept_dt <= as_of` + `bsns_year DESC` + `rcept_dt DESC` + `rcept_no DESC` + CFS 우선. **최신 사업연도 우선**: 새 사업연도가 공개된 뒤 늦게 접수된 과거 사업연도 정정이 최신 사업연도를 덮어쓰지 않는다. (2026-11-30 최종 리뷰 정정 — 종전 `rcept_dt` 단독 순위는 늦은 과거 사업연도 정정이 최신본으로 선택되는 결함이 있었다.)
 4. 자본잠식(`equity <= 0`)은 `CAPITAL_IMPAIRED_DEBT_RATIO` 유한값으로 저장한다.
 5. 음수·비유한 부채비율은 fail-closed로 배제한다.
 6. `rcept_no`가 없거나 14자리가 아니면 **기록하지 않고 오류**로 남긴다. `list.json`으로 날짜를 추정하지 않는다.
@@ -299,7 +300,7 @@ ORDER BY
 ```bash
 python scripts/collect_dart_pit.py \
   --codes-from-cache data/shared_cache/krx_stocks_v3 \
-  --start-year 2016 --end-year 2023 \
+  --start-year 2014 --end-year 2023 \
   --report-codes 11011 \
   --stage all \
   --db-url "$DART_DB_URL" \
@@ -315,7 +316,7 @@ python scripts/collect_dart_pit.py \
 | `--codes-file` | `--codes-from-cache`와 택1 | 6자리 종목코드 JSON 배열 |
 | `--codes-from-cache` | `--codes-file`과 택1 | pkl 캐시 디렉터리의 파일명(종목코드)을 사용 |
 | `--stage` | `all` | `census`(list.json), `financial`(fnltt), `all` |
-| `--start-year` / `--end-year` | 2016 / 2023 | 사업연도 범위. Census 조회는 `end-year+1`까지 포함 |
+| `--start-year` / `--end-year` | 2014 / 2023 | 사업연도 범위. Census 조회는 `end-year+1`까지 포함. 연간 보고서(`11011`)만 수집하므로 2016-01 초반 봉을 채우려면 기본값 2014부터 조회한다 |
 | `--report-codes` | `11011` | 콤마 구분. 분기 확장 시 `11011,11012,11013,11014` |
 | `--db-url` | `DART_DB_URL` → `DB_URL` | 대상 DB |
 | `--max-requests-per-day` | 18000 | 일일 쿼터 |
@@ -347,6 +348,7 @@ python scripts/export_dart_pit.py \
 - `--as-of` **필수**. 기본값 없음.
 - **export 입도는 전체 이력**이다. `rcept_dt <= as_of`인 모든 filing을 내보낸다. 최신 1건만 내보내면 `filter_pit_fundamentals`/`panel_pit_quality`가 2016년 봉에 2023년 재무를 적용하는 룩어헤드가 발생한다.
 - 동일 `(code, available_date)`에 CFS/OFS 또는 같은 날 복수 filing이 있으면 **CFS 우선, 그다음 `rcept_no` 내림차순**으로 1건만 남긴다. 기존 로더가 날짜만 비교하므로 날짜 중복을 export 단계에서 제거한다.
+- **최신 사업연도 우선**: 종목별 공시일 오름차순으로 훑으며, 이미 내보낸 최신 `(bsns_year, reprt_code)`보다 과거인 행은 제외한다(연간 보고서 Phase 1에서는 `bsns_year`가 실질 기준). 새 사업연도가 공개된 뒤 도착한 과거 사업연도 정정이 최신값으로 선택되는 것을 막는다.
 - 정렬: `(code, available_date, CFS 우선, rcept_no 내림차순)`.
 - JSON은 기존 `load_pit_records`가 읽는 **리스트** 형식이다.
 - 각 레코드에 `code`, `available_date`, `operating_income`, `debt_ratio`를 포함하고, 추가로 `rcept_no`, `bsns_year`, `reprt_code`, `fs_div`, `is_correction`을 포함한다. 기존 로더는 추가 필드를 무시한다.

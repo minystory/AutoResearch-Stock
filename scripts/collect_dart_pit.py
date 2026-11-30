@@ -26,6 +26,7 @@ from src.dart.collector import (
     OpenDartClient,
     run_financial_collection,
     sync_corp_codes,
+    task_is_complete,
 )
 from src.dart.store import (
     DEFAULT_MAX_REQUESTS_PER_DAY,
@@ -50,7 +51,7 @@ _STATUS_SUCCESS = "success"
 _STATUS_NO_DATA = "no_data"
 _STATUS_NO_CORP_CODE = "no_corp_code"
 
-_DEFAULT_START_YEAR = 2016
+_DEFAULT_START_YEAR = 2014
 _DEFAULT_END_YEAR = 2023
 _DEFAULT_REPORT_CODES = "11011"
 _DEFAULT_CONCURRENCY = 4
@@ -79,7 +80,15 @@ def _build_parser() -> argparse.ArgumentParser:
         help="pkl 캐시 디렉터리(파일명이 종목코드)",
     )
     parser.add_argument("--stage", choices=_STAGES, default=_STAGE_ALL)
-    parser.add_argument("--start-year", type=int, default=_DEFAULT_START_YEAR)
+    parser.add_argument(
+        "--start-year",
+        type=int,
+        default=_DEFAULT_START_YEAR,
+        help=(
+            "시작 사업연도(기본 2014). 연간 보고서만 수집하므로 2016-01 초반 "
+            "봉을 채우려면 2014부터 조회한다"
+        ),
+    )
     parser.add_argument("--end-year", type=int, default=_DEFAULT_END_YEAR)
     parser.add_argument("--report-codes", default=_DEFAULT_REPORT_CODES)
     parser.add_argument("--db-url")
@@ -172,25 +181,6 @@ def _validate_options(args: argparse.Namespace) -> None:
         raise ValueError("limit must not be negative")
 
 
-def _task_is_complete(
-    state_by_fs: Mapping[str, str],
-    *,
-    refresh: bool,
-    refresh_no_data: bool,
-) -> bool:
-    """`collection_state`만으로 (종목, 연도, 보고서) 재수집을 건너뛸 수 있는지 판정한다."""
-    statuses = set(state_by_fs.values())
-    if not statuses:
-        return False
-    if _STATUS_SUCCESS in statuses:
-        return not refresh
-    if _STATUS_NO_CORP_CODE in statuses:
-        return not refresh
-    if state_by_fs.get("CFS") == _STATUS_NO_DATA and state_by_fs.get("OFS") == _STATUS_NO_DATA:
-        return not refresh_no_data
-    return False
-
-
 def _collection_states_by_key(
     collection_states: Mapping[tuple[str, int, str, str], str],
 ) -> dict[tuple[str, int, str], dict[str, str]]:
@@ -217,7 +207,7 @@ def _unfinished_financial_stocks(  # noqa: PLR0913 — 상태 판정 입력 묶�
     selected: list[str] = []
     for code in dict.fromkeys(codes):
         unfinished = any(
-            not _task_is_complete(
+            not task_is_complete(
                 states_by_key.get((code, bsns_year, reprt_code), {}),
                 refresh=refresh,
                 refresh_no_data=refresh_no_data,
@@ -278,7 +268,7 @@ def build_collection_plan(  # noqa: PLR0913 — 플랜 계산 입력 묶음
             for bsns_year in dict.fromkeys(years):
                 for reprt_code in dict.fromkeys(report_codes):
                     state_by_fs = states_by_key.get((code, bsns_year, reprt_code), {})
-                    if _task_is_complete(
+                    if task_is_complete(
                         state_by_fs,
                         refresh=refresh,
                         refresh_no_data=refresh_no_data,
@@ -397,6 +387,9 @@ async def _run_collection(  # noqa: PLR0913 — 수집 실행 입력 묶음
                 len(codes),
             )
 
+    # dry_run 일일 쿼터는 DB 대신 단일 메모리 예산으로 census·financial이 공유한다.
+    dry_run_budget: dict[str, int] = {"count": 0}
+
     if args.stage in (_STAGE_CENSUS, _STAGE_ALL):
         corp_codes = list(
             dict.fromkeys(corp_code_map[code] for code in collect_codes if code in corp_code_map)
@@ -413,6 +406,7 @@ async def _run_collection(  # noqa: PLR0913 — 수집 실행 입력 묶음
             refresh_no_data=args.refresh_no_data,
             limit=args.limit,
             dry_run=args.dry_run,
+            dry_run_counter=dry_run_budget if args.dry_run else None,
         )
 
     skip_financial = args.stage == _STAGE_ALL and census_stats.quota_exhausted
@@ -444,6 +438,7 @@ async def _run_collection(  # noqa: PLR0913 — 수집 실행 입력 묶음
             refresh_no_data=args.refresh_no_data,
             limit=None,
             dry_run=args.dry_run,
+            dry_run_counter=dry_run_budget if args.dry_run else None,
         )
         financial_ran = True
 
@@ -474,7 +469,7 @@ async def _run_collection(  # noqa: PLR0913 — 수집 실행 입력 묶음
     return EXIT_OK
 
 
-async def run_collect_cli(
+async def run_collect_cli(  # noqa: PLR0911 — 종료 코드 반환 경로
     argv: Sequence[str] | None = None,
     *,
     client_factory: Callable[[str], OpenDartClient] | None = None,
@@ -504,8 +499,13 @@ async def run_collect_cli(
             logger.error("dart cli config error: %s", exc)
             return EXIT_CONFIG_ERROR
 
-    engine = make_dart_engine(db_url)
-    store = DartStore(engine, schema=infer_schema(db_url))
+    try:
+        engine = make_dart_engine(db_url)
+        store = DartStore(engine, schema=infer_schema(db_url))
+    except Exception as exc:  # 잘못된 DB URL·미지원 방언 등 초기화 실패
+        logger.error("dart collect engine init failed type=%s", type(exc).__name__)
+        return EXIT_CONFIG_ERROR
+
     try:
         if args.plan:
             return await _run_plan(store, args, codes, report_codes, started)
