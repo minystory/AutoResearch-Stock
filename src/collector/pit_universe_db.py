@@ -4,28 +4,64 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
 
+import numpy as np
 import pandas as pd
+from numpy.typing import NDArray
 
 _REQUIRED_COLUMNS = ("open", "close", "volume")
 
 
-def _prepare_price_frame(frame: pd.DataFrame) -> pd.DataFrame | None:
-    """일봉 DataFrame의 인덱스를 tz-naive DatetimeIndex로 정규화하고 정렬한다."""
+@dataclass(frozen=True, slots=True)
+class _PreparedPriceSeries:
+    """종목별 정렬된 나노초 타임스탬프와 사전 검증된 NumPy 일봉 배열."""
+
+    timestamps_ns: NDArray[np.int64]
+    valid_bar: NDArray[np.bool_]
+    turnover: NDArray[np.float64]
+
+
+def _prepare_price_frame(frame: pd.DataFrame) -> _PreparedPriceSeries | None:
+    """일봉 DataFrame을 정렬된 NumPy 배열로 사전 변환하고 수치 강제 변환을 1회만 수행한다."""
     if frame.empty or not set(_REQUIRED_COLUMNS).issubset(frame.columns):
         return None
     idx = pd.to_datetime(frame.index, errors="coerce")
     if idx.tz is not None:
         idx = idx.tz_convert("Asia/Seoul").tz_localize(None)
-    valid_mask = ~idx.isna()
+    valid_mask = np.asarray(~idx.isna(), dtype=bool)
     if not bool(valid_mask.any()):
         return None
-    prepared = frame.loc[valid_mask, list(_REQUIRED_COLUMNS)].copy()
-    prepared.index = pd.DatetimeIndex(idx[valid_mask])
-    if not prepared.index.is_monotonic_increasing:
-        prepared = prepared.sort_index()
-    return prepared
+
+    timestamps_ns = (
+        pd.DatetimeIndex(idx[valid_mask]).as_unit("ns").asi8.astype(np.int64, copy=False)
+    )
+    opens = pd.to_numeric(frame["open"], errors="coerce").to_numpy(dtype=np.float64)[valid_mask]
+    closes = pd.to_numeric(frame["close"], errors="coerce").to_numpy(dtype=np.float64)[valid_mask]
+    volumes = pd.to_numeric(frame["volume"], errors="coerce").to_numpy(dtype=np.float64)[valid_mask]
+
+    if len(timestamps_ns) > 1 and bool(np.any(timestamps_ns[1:] < timestamps_ns[:-1])):
+        order = np.argsort(timestamps_ns, kind="stable")
+        timestamps_ns = timestamps_ns[order]
+        opens = opens[order]
+        closes = closes[order]
+        volumes = volumes[order]
+
+    valid_bar = (
+        np.isfinite(opens)
+        & (opens > 0.0)
+        & np.isfinite(closes)
+        & (closes > 0.0)
+        & np.isfinite(volumes)
+        & (volumes >= 0.0)
+    )
+    turnover = np.where(valid_bar, closes * volumes, 0.0)
+    return _PreparedPriceSeries(
+        timestamps_ns=timestamps_ns,
+        valid_bar=valid_bar,
+        turnover=turnover,
+    )
 
 
 def build_liquidity_pit_universe(
@@ -50,7 +86,7 @@ def build_liquidity_pit_universe(
     if top_n <= 0:
         return {day: [] for day in sorted_days}
 
-    prepared_prices: dict[str, pd.DataFrame] = {}
+    prepared_prices: dict[str, _PreparedPriceSeries] = {}
     for code, frame in prices.items():
         prepared = _prepare_price_frame(frame)
         if prepared is not None:
@@ -58,19 +94,16 @@ def build_liquidity_pit_universe(
 
     universe: dict[date, list[str]] = {}
     for day in sorted_days:
-        cutoff = pd.Timestamp(day)
+        cutoff_ns = int(pd.Timestamp(day).as_unit("ns").value)
         candidates: list[tuple[float, str]] = []
-        for code, frame in prepared_prices.items():
-            window = frame.loc[:cutoff]
-            if len(window) < warmup_days:
+        for code, series in prepared_prices.items():
+            end_idx = int(np.searchsorted(series.timestamps_ns, cutoff_ns, side="right"))
+            if end_idx < warmup_days:
                 continue
-            tail = window.iloc[-warmup_days:]
-            opens = pd.to_numeric(tail["open"], errors="coerce")
-            closes = pd.to_numeric(tail["close"], errors="coerce")
-            volumes = pd.to_numeric(tail["volume"], errors="coerce")
-            if not bool((opens > 0).all() and (closes > 0).all() and (volumes >= 0).all()):
+            start_idx = end_idx - warmup_days
+            if not bool(np.all(series.valid_bar[start_idx:end_idx])):
                 continue
-            adtv20 = float((closes * volumes).mean())
+            adtv20 = float(np.mean(series.turnover[start_idx:end_idx]))
             if not math.isfinite(adtv20) or adtv20 < min_adtv20:
                 continue
             candidates.append((adtv20, code))

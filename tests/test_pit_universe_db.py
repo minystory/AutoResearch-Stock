@@ -109,3 +109,42 @@ def test_pit_universe_excludes_halted_or_short_history() -> None:
         warmup_days=20,
     )
     assert universe[d_day] == ["OK"]
+
+
+def test_pit_universe_handles_unsorted_duplicate_timestamps_and_non_numeric_coercion() -> None:
+    dates_all = pd.date_range("2020-01-01", periods=21, freq="D")
+    d_day = date(2020, 1, 20)
+    d_next = date(2020, 1, 21)
+
+    # 1) 비정렬 + 기준일(D) 중복 타임스탬프 + D+1 스파이크: searchsorted(side='right') 검증
+    df_dup_unsorted = _make_ohlcv(dates_all, close=10_000.0, volume=1_000_000.0)
+    df_dup_unsorted.loc[pd.Timestamp(d_next), "volume"] = 500_000_000.0
+    dup_row = df_dup_unsorted.loc[[pd.Timestamp(d_day)]].copy()
+    dup_row["volume"] = 1_200_000.0
+    df_dup_unsorted = pd.concat([df_dup_unsorted.iloc[::-1], dup_row])
+
+    # 2) 문자열 숫자 정상 변환 종목
+    df_str_valid = _make_ohlcv(dates_all, close=10_000.0, volume=800_000.0)
+    df_str_valid["close"] = df_str_valid["close"].astype(str)
+
+    # 3) 비수치 문자열/NaN/inf 포함 종목 -> 제외
+    df_non_numeric = _make_ohlcv(dates_all, close=10_000.0, volume=2_000_000.0)
+    df_non_numeric["open"] = df_non_numeric["open"].astype(object)
+    df_non_numeric.iloc[5, df_non_numeric.columns.get_loc("open")] = "invalid"
+
+    df_inf = _make_ohlcv(dates_all, close=10_000.0, volume=2_000_000.0)
+    df_inf.iloc[5, df_inf.columns.get_loc("volume")] = float("inf")
+
+    universe = build_liquidity_pit_universe(
+        {
+            "DUP_UNSORTED": df_dup_unsorted,
+            "STR_VALID": df_str_valid,
+            "NON_NUMERIC": df_non_numeric,
+            "INF_VOL": df_inf,
+        },
+        [d_day],
+        top_n=10,
+        min_adtv20=5_000_000_000.0,
+        warmup_days=20,
+    )
+    assert universe[d_day] == ["DUP_UNSORTED", "STR_VALID"]
