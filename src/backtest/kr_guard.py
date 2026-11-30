@@ -16,7 +16,12 @@ VI_RANGE_THRESHOLD = 0.08
 VI_CLOSE_FACTOR = 0.97
 
 SELL_TAX_BY_YEAR: dict[int, float] = {
-    # 한국 증권거래세 연도별 요율 (매도 측).
+    # 한국 증권거래세 연도별 요율 (매도 측, 2016~2026).
+    2016: 0.0030,
+    2017: 0.0030,
+    2018: 0.0030,
+    2019: 0.0030,
+    2020: 0.0025,
     2021: 0.0023,
     2022: 0.0023,
     2023: 0.0020,
@@ -66,8 +71,19 @@ def is_vi_suspect(df_row: pd.Series) -> bool:
     return (high - low) / close > VI_RANGE_THRESHOLD and close < high * VI_CLOSE_FACTOR
 
 
-def get_sell_tax_rate(year: int) -> float:
-    """Sell-side tax rate for a calendar year (market-independent)."""
+def get_sell_tax_rate(year: int, *, is_etf: bool = False) -> float:
+    """연도별 매도 측 증권거래세율을 반환한다.
+
+    국내 상장 ETF 매도는 증권거래세가 면제되므로 ``is_etf=True``일 때
+    ``0.0``을 반환하고, 일반 주식은 ``SELL_TAX_BY_YEAR``에서 해당 연도
+    세율을 조회한다.
+
+    Args:
+        year: 매도 발생 연도(``2016``~``2026``).
+        is_etf: ETF 여부. ``True``이면 거래세 면제(``0.0``).
+    """
+    if is_etf:
+        return 0.0
     return SELL_TAX_BY_YEAR[year]
 
 

@@ -51,3 +51,21 @@ def test_adjust_buy_price_adds_one_tick_on_suspect() -> None:
     base, ticked = 10000, 10050
     assert adjust_buy_price(base, True) == ticked
     assert adjust_buy_price(base, False) == base
+
+
+def test_sell_tax_table_covers_2016_to_2026() -> None:
+    for yr in (2016, 2017, 2018, 2019):
+        assert get_sell_tax_rate(yr) == pytest.approx(0.0030)
+    assert get_sell_tax_rate(2020) == pytest.approx(0.0025)
+    assert get_sell_tax_rate(2021) == pytest.approx(0.0023)
+    assert get_sell_tax_rate(2026) == pytest.approx(0.0020)
+
+
+def test_sell_tax_rate_is_zero_for_etf() -> None:
+    assert get_sell_tax_rate(2016, is_etf=True) == 0.0
+    assert get_sell_tax_rate(2026, is_etf=True) == 0.0
+
+
+def test_sell_tax_rate_rejects_unknown_year() -> None:
+    with pytest.raises(KeyError):
+        get_sell_tax_rate(2014)
