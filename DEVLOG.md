@@ -1,6 +1,49 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-12-01] 작업자: AI Agent (DeepSeek V4.1 Flash) — DART PIT 수집 감사·스냅샷 백업 자동화
+
+### 변경 파일
+- `scripts/audit_dart_pit.py` (신규) — OpenDART API 호출 없는 읽기 전용 감사: 연도별 커버리지·수집 계획·정정률·무결성·쿼터
+- `tests/test_audit_dart_pit.py` (신규) — 커버리지/플랜 롤업·Markdown 렌더 스모크 5건
+- `scripts/backup_dart_db.ps1` (신규) — `dart` 스키마 `pg_dump -Fc` + SHA-256·행 수 manifest
+- `docs/research/dart-pit-audit-20261201.md`, `.json` — 현재 수집 상태 감사 결과
+- `backups/dart/dart_dart_20261201_105233.*` — 로컬 스냅샷(gitignore 대상, 저장소 커밋 제외)
+- `.env` — `DB_URL`을 OHLCV_DB 서버의 앱 전용 DB/롤로 교체(값 비노출)
+- `.env.example` — `DART_DB_URL`, `DART_API_KEY` 항목 추가
+
+### 작업 내용 (What)
+1. `scripts/audit_dart_pit.py`를 추가했다. `DART_DB_URL`(또는 `--db-url`)로 `dart` 스키마를 읽고, `ohlcv` DB는 같은 서버에서 DB명만 바꿔 읽기 전용으로 조회해 연도별 상장 주식 유니버스를 만든다. API 키 없이 실행된다.
+2. 감사 결과(2026-12-01, `autoresearch_dart`):
+   - 코퍼스: `corp_code` 120,094 / 종목 매핑 4,022 / `filing` 10,999 / `pit_metric` 10,999 / `filing_event` 102,902
+   - 유니버스(ETF 제외) 기준 성공 누계 **10,842**, 연도별 매핑 커버리지 **46.8%~60.5%** (2023년 최약)
+   - 수집 계획: 3,091종목 x 9년 = **27,819 과제 중 13,093 완료, 14,726 남음**
+   - 정정: 기업-연도-보고서 그룹 89,657 중 `[기재정정]` 10,461 (**11.67%**), 이벤트 기준 정정/추가 12,859 (12.5%)
+   - 무결성: `rcept_dt` ≠ `rcept_no[:8]` **0건**(filing/filing_event), `filing` OOS 사업연도(>2023) **0건**, `filing` 2015년 이전 사업연도 **0건**
+   - 쿼터: 2026-12-01 18,000건(상한 소진)
+3. **남은 과제 수 정정**: 기존 11,727건은 `no_data` 행을 CFS/OFS별로 중복 집계한 값이었다. 수집기의 완료 규칙(`success`/`no_corp_code`/양쪽 `no_data`)으로 계산하면 **14,726건**이며, `collect_dart_pit.py --plan` 출력과 일치한다. 18,000/일 기준 1일 완료는 보장되지 않고, CFS→OFS 폴백 시 최대 2일이 필요하다.
+4. Census 범위 확인: `run_census`가 `end_de = end_year + 1`로 조회해 `filing_event`에 **FY2024 이벤트 8,150건**과 2024+ 접수 11,644건이 포함됐다. `filing`/`pit_metric`은 FY2015~2023만 있어 PIT 피처 유출은 없지만, as-filed Phase 1.5에서는 `bsns_year BETWEEN 2015 AND 2023` 필터가 필요하다.
+5. `scripts/backup_dart_db.ps1`로 `dart` 스키마를 `pg_dump -Fc`(4,951,815 bytes)로 뜨고 SHA-256(`0b26d8fe…`)·테이블별 행 수 manifest를 남겼다. 복원은 새 DB에 수행하도록 안내한다.
+6. 테스트: DART 관련 + 신규 감사 테스트 **128 passed, 1 skipped**. `ruff check`·`mypy scripts/audit_dart_pit.py` clean.
+7. **앱 DB 연결 복구**: `DB_URL`의 `<nas-host>:<port>/<database>` 플레이스홀더를 제거하고, 로컬 `OHLCV_DB` 컨테이너(PostgreSQL 16.16)에 앱 전용 롤·DB `autoresearchstock`을 생성했다. `alembic upgrade head`로 스키마를 `0002`까지 적용했고(public 3테이블 + `alembic_version`), `Settings()` 로딩과 실제 접속을 확인했다. 생성한 비밀번호는 `.env`에만 기록했으며 출력하지 않았다. 기존 `ohlcv`/`autoresearch_dart` DB는 변경하지 않았다.
+8. `.env.example`에 `DART_DB_URL`·`DART_API_KEY`를 추가해 `scripts/check_env.py`의 DART 키 누락 경고를 없앴다(남은 경고는 기존 KIS/키움·빈 선택 키).
+
+### 작업 이유 (Why)
+수집이 절반쯤 진행된 상태에서 “필요한 기간 데이터가 확보됐는가”를 감으로 판단하지 않기 위해, DB만으로 재현 가능한 감사 지표가 필요했다. 특히 남은 과제 수가 틀리면 재개 일정과 쿼터 계획이 어긋나므로 수집기와 동일한 완료 규칙으로 다시 계산했다. 백업은 이후 export·재수집 전에 현재 상태를 고정해 두기 위한 것이다.
+
+### 체크리스트 검증
+- [x] 키 보안 — `DART_API_KEY`/DB URL을 출력·리포트에 기록하지 않음
+- [x] OOS 차단 — `filing` OOS 사업연도 0건 확인, 감사에서 상시 검사
+- [x] S-003 동결 — `trading_engine/` 0줄 변경
+- [x] 테스트 — 신규 5건 포함 DART suite 128 passed
+- [x] DB 비파괴 — 감사는 SELECT, 백업은 `pg_dump`만 수행(기존 `ohlcv` DB 무변경)
+
+### 미완료 / 다음 작업
+- **Census 공백**: `filing_event`는 `end_de = end_year + 1`(2024-12-31)까지만 수집돼 2025~2026년 정정 이벤트가 없다. `filing`에는 2024+ 접수 1,341건(최대 2026-09-11)이 있으므로, as-filed Phase 1.5 전에 `--end-year 2025` 재Census(약 2,962 calls)가 필요하다.
+- 2026-12-02 00:05 KST financial 재개 → 남은 14,726건(최대 2일) 수집
+- 수집 완료 후 감사 재실행 → `export_dart_pit.py --as-of 2023-12-31` → `run_hybrid_v3.py --pit-file`
+
+---
 ## [2026-12-01] 작업자: AI Agent (DeepSeek V4.1 Flash) — OpenDART 공식 규칙 반영: 2015 시작연도·전역 rate limiter·429 쿨다운
 
 ### 변경 파일

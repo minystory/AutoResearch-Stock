@@ -1,0 +1,214 @@
+{
+  "generated_at": "2026-12-01T01:57:24.446355+00:00",
+  "years": [
+    2015,
+    2016,
+    2017,
+    2018,
+    2019,
+    2020,
+    2021,
+    2022,
+    2023
+  ],
+  "corpus": {
+    "total": 120094,
+    "mapped": 4022
+  },
+  "census": {
+    "success": 2955,
+    "no_data": 7
+  },
+  "filings": {
+    "rows": 10999,
+    "stocks": 1318,
+    "stock_years": 10999,
+    "cfs": 9061,
+    "ofs": 1938,
+    "min_year": 2015,
+    "max_year": 2023
+  },
+  "metrics": {
+    "rows": 10999,
+    "empty_rows": 0
+  },
+  "coverage": [
+    {
+      "year": 2015,
+      "universe": 2163,
+      "mapped": 2032,
+      "unmapped": 131,
+      "success": 1229,
+      "no_data": 73,
+      "no_corp_code": 0,
+      "error": 0,
+      "pending": 730,
+      "coverage_of_universe": 0.5682,
+      "coverage_of_mapped": 0.6048
+    },
+    {
+      "year": 2016,
+      "universe": 2228,
+      "mapped": 2108,
+      "unmapped": 120,
+      "success": 1215,
+      "no_data": 78,
+      "no_corp_code": 0,
+      "error": 0,
+      "pending": 815,
+      "coverage_of_universe": 0.5453,
+      "coverage_of_mapped": 0.5764
+    },
+    {
+      "year": 2017,
+      "universe": 2307,
+      "mapped": 2186,
+      "unmapped": 121,
+      "success": 1212,
+      "no_data": 68,
+      "no_corp_code": 0,
+      "error": 0,
+      "pending": 906,
+      "coverage_of_universe": 0.5254,
+      "coverage_of_mapped": 0.5544
+    },
+    {
+      "year": 2018,
+      "universe": 2365,
+      "mapped": 2245,
+      "unmapped": 120,
+      "success": 1213,
+      "no_data": 62,
+      "no_corp_code": 0,
+      "error": 0,
+      "pending": 970,
+      "coverage_of_universe": 0.5129,
+      "coverage_of_mapped": 0.5403
+    },
+    {
+      "year": 2019,
+      "universe": 2426,
+      "mapped": 2303,
+      "unmapped": 123,
+      "success": 1209,
+      "no_data": 55,
+      "no_corp_code": 0,
+      "error": 0,
+      "pending": 1039,
+      "coverage_of_universe": 0.4984,
+      "coverage_of_mapped": 0.525
+    },
+    {
+      "year": 2020,
+      "universe": 2488,
+      "mapped": 2365,
+      "unmapped": 123,
+      "success": 1199,
+      "no_data": 54,
+      "no_corp_code": 0,
+      "error": 0,
+      "pending": 1112,
+      "coverage_of_universe": 0.4819,
+      "coverage_of_mapped": 0.507
+    },
+    {
+      "year": 2021,
+      "universe": 2547,
+      "mapped": 2423,
+      "unmapped": 124,
+      "success": 1176,
+      "no_data": 63,
+      "no_corp_code": 0,
+      "error": 0,
+      "pending": 1184,
+      "coverage_of_universe": 0.4617,
+      "coverage_of_mapped": 0.4853
+    },
+    {
+      "year": 2022,
+      "universe": 2631,
+      "mapped": 2506,
+      "unmapped": 125,
+      "success": 1172,
+      "no_data": 53,
+      "no_corp_code": 0,
+      "error": 0,
+      "pending": 1281,
+      "coverage_of_universe": 0.4455,
+      "coverage_of_mapped": 0.4677
+    },
+    {
+      "year": 2023,
+      "universe": 2727,
+      "mapped": 2603,
+      "unmapped": 124,
+      "success": 1217,
+      "no_data": 4,
+      "no_corp_code": 0,
+      "error": 0,
+      "pending": 1382,
+      "coverage_of_universe": 0.4463,
+      "coverage_of_mapped": 0.4675
+    }
+  ],
+  "plan": {
+    "scope_codes": 3091,
+    "tasks_total": 27819,
+    "tasks_remaining": 14726,
+    "tasks_complete": 13093,
+    "remaining_by_year": {
+      "2015": 1636,
+      "2016": 1636,
+      "2017": 1636,
+      "2018": 1636,
+      "2019": 1636,
+      "2020": 1636,
+      "2021": 1636,
+      "2022": 1637,
+      "2023": 1637
+    }
+  },
+  "corrections": {
+    "events_total": 102902,
+    "events_original": 90043,
+    "events_correction": 12859,
+    "event_correction_rate": 0.125,
+    "gijae": 12090,
+    "cheombu_fix": 513,
+    "cheombu_add": 256,
+    "corp_year_report_groups": 89657,
+    "corp_year_report_gijae": 10461,
+    "corp_year_report_rate": 0.1167,
+    "corp_year_groups": 25952,
+    "corp_year_corrected": 8645,
+    "corp_year_chained": 8486
+  },
+  "integrity": {
+    "filing_date_mismatch": 0,
+    "event_date_mismatch": 0,
+    "filing_late_receipts": 1341,
+    "filing_oos_years": 0,
+    "filing_pre_rows": 0,
+    "event_late_receipts": 11644,
+    "event_fiscal_2024": 8150,
+    "event_pre_rows": 3057
+  },
+  "quota": {
+    "by_date": {
+      "2026-12-01": 18000
+    },
+    "total": 18000,
+    "max": 18000
+  },
+  "verdict": {
+    "ready": false,
+    "coverage_ready": false,
+    "oos_clean": true,
+    "threshold": 0.95,
+    "weakest_year": 2023,
+    "weakest_coverage_of_mapped": 0.4675,
+    "remaining_pending": 14726,
+    "remaining_error": 0,
+    "success_total": 10842
+  }
+}
