@@ -94,6 +94,8 @@
 | Type check | `python -m mypy src/ --ignore-missing-imports` |
 | Run all checks | `python -m pytest tests/ -x -q && python -m ruff check src/ && python -m mypy src/ --ignore-missing-imports` |
 
+> **백테스트·가격 캐시**: `data/shared_cache/*.pkl`은 pandas 3.x로 작성됐다. 전역 Python(pandas 2.3.3)에서는 `pd.read_pickle`이 `NotImplementedError`로 실패하므로, `run_hybrid_v3.py`·`check_pit_export.py --panel-codes` 등 패널 실행은 `.venv/Scripts/python.exe`를 사용한다.
+
 ## Conventions
 
 - Python 3.11+ type annotations required (`from __future__ import annotations`)

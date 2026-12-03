@@ -1,0 +1,428 @@
+{
+  "samples": 20,
+  "counts": {
+    "match": 20
+  },
+  "checks": [
+    {
+      "rcept_no": "20150624000039",
+      "bsns_year": 2015,
+      "fs_div": "CFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true
+      },
+      "xbrl": {
+        "operating_income": 314266000,
+        "liabilities": 6976912000,
+        "equity": 3208157000
+      },
+      "api": {
+        "operating_income": 314266000,
+        "liabilities": 6976912000,
+        "equity": 3208157000
+      }
+    },
+    {
+      "rcept_no": "20160330003505",
+      "bsns_year": 2015,
+      "fs_div": "CFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true
+      },
+      "xbrl": {
+        "operating_income": 8704863085,
+        "liabilities": 62262469500,
+        "equity": 64973024829
+      },
+      "api": {
+        "operating_income": 8704863085,
+        "liabilities": 62262469500,
+        "equity": 64973024829
+      }
+    },
+    {
+      "rcept_no": "20170330000283",
+      "bsns_year": 2016,
+      "fs_div": "OFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true
+      },
+      "xbrl": {
+        "operating_income": 21625072768,
+        "liabilities": 23311866172,
+        "equity": 220129261573
+      },
+      "api": {
+        "operating_income": 21625072768,
+        "liabilities": 23311866172,
+        "equity": 220129261573
+      }
+    },
+    {
+      "rcept_no": "20170331004151",
+      "bsns_year": 2016,
+      "fs_div": "CFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": null
+      },
+      "xbrl": {
+        "operating_income": 14842859682,
+        "liabilities": 477395146006,
+        "equity": 589221539605
+      },
+      "api": {
+        "operating_income": 14842859682,
+        "liabilities": 477395146006,
+        "equity": null
+      }
+    },
+    {
+      "rcept_no": "20180330001672",
+      "bsns_year": 2017,
+      "fs_div": "CFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true
+      },
+      "xbrl": {
+        "operating_income": -7852508840,
+        "liabilities": 38331388361,
+        "equity": 22264500449
+      },
+      "api": {
+        "operating_income": -7852508840,
+        "liabilities": 38331388361,
+        "equity": 22264500449
+      }
+    },
+    {
+      "rcept_no": "20180402004720",
+      "bsns_year": 2017,
+      "fs_div": "CFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true
+      },
+      "xbrl": {
+        "operating_income": 3638500563,
+        "liabilities": 54683358406,
+        "equity": 59768656055
+      },
+      "api": {
+        "operating_income": 3638500563,
+        "liabilities": 54683358406,
+        "equity": 59768656055
+      }
+    },
+    {
+      "rcept_no": "20190329003610",
+      "bsns_year": 2018,
+      "fs_div": "CFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true
+      },
+      "xbrl": {
+        "operating_income": -12335637118,
+        "liabilities": 23200611000,
+        "equity": 51895181663
+      },
+      "api": {
+        "operating_income": -12335637118,
+        "liabilities": 23200611000,
+        "equity": 51895181663
+      }
+    },
+    {
+      "rcept_no": "20190401004614",
+      "bsns_year": 2018,
+      "fs_div": "CFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true
+      },
+      "xbrl": {
+        "operating_income": 10423253833,
+        "liabilities": 11460701338,
+        "equity": 45199659990
+      },
+      "api": {
+        "operating_income": 10423253833,
+        "liabilities": 11460701338,
+        "equity": 45199659990
+      }
+    },
+    {
+      "rcept_no": "20200330001235",
+      "bsns_year": 2019,
+      "fs_div": "CFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true
+      },
+      "xbrl": {
+        "operating_income": 5813142782,
+        "liabilities": 25235548759,
+        "equity": 64066641948
+      },
+      "api": {
+        "operating_income": 5813142782,
+        "liabilities": 25235548759,
+        "equity": 64066641948
+      }
+    },
+    {
+      "rcept_no": "20200330004028",
+      "bsns_year": 2019,
+      "fs_div": "CFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true
+      },
+      "xbrl": {
+        "operating_income": 29249461527,
+        "liabilities": 839364024702,
+        "equity": 951307353229
+      },
+      "api": {
+        "operating_income": 29249461527,
+        "liabilities": 839364024702,
+        "equity": 951307353229
+      }
+    },
+    {
+      "rcept_no": "20210316000692",
+      "bsns_year": 2020,
+      "fs_div": "CFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true
+      },
+      "xbrl": {
+        "operating_income": -20761642679,
+        "liabilities": 70956780522,
+        "equity": 196238845485
+      },
+      "api": {
+        "operating_income": -20761642679,
+        "liabilities": 70956780522,
+        "equity": 196238845485
+      }
+    },
+    {
+      "rcept_no": "20210322000872",
+      "bsns_year": 2020,
+      "fs_div": "CFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true
+      },
+      "xbrl": {
+        "operating_income": -12572108243,
+        "liabilities": 51430394475,
+        "equity": 19490517309
+      },
+      "api": {
+        "operating_income": -12572108243,
+        "liabilities": 51430394475,
+        "equity": 19490517309
+      }
+    },
+    {
+      "rcept_no": "20220314000379",
+      "bsns_year": 2021,
+      "fs_div": "CFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true
+      },
+      "xbrl": {
+        "operating_income": 2140942000000,
+        "liabilities": 11705193000000,
+        "equity": 6988042000000
+      },
+      "api": {
+        "operating_income": 2140942000000,
+        "liabilities": 11705193000000,
+        "equity": 6988042000000
+      }
+    },
+    {
+      "rcept_no": "20220321001539",
+      "bsns_year": 2021,
+      "fs_div": "CFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true
+      },
+      "xbrl": {
+        "operating_income": 193592723916,
+        "liabilities": 138708545325,
+        "equity": 202005961745
+      },
+      "api": {
+        "operating_income": 193592723916,
+        "liabilities": 138708545325,
+        "equity": 202005961745
+      }
+    },
+    {
+      "rcept_no": "20221014000319",
+      "bsns_year": 2021,
+      "fs_div": "CFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true
+      },
+      "xbrl": {
+        "operating_income": 15896886462,
+        "liabilities": 87216810157,
+        "equity": 333151147469
+      },
+      "api": {
+        "operating_income": 15896886462,
+        "liabilities": 87216810157,
+        "equity": 333151147469
+      }
+    },
+    {
+      "rcept_no": "20230320000922",
+      "bsns_year": 2022,
+      "fs_div": "OFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true
+      },
+      "xbrl": {
+        "operating_income": 2895379738,
+        "liabilities": 20179158794,
+        "equity": 77615217380
+      },
+      "api": {
+        "operating_income": 2895379738,
+        "liabilities": 20179158794,
+        "equity": 77615217380
+      }
+    },
+    {
+      "rcept_no": "20230328000998",
+      "bsns_year": 2022,
+      "fs_div": "CFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true
+      },
+      "xbrl": {
+        "operating_income": -4622788865,
+        "liabilities": 319324397285,
+        "equity": 333811755335
+      },
+      "api": {
+        "operating_income": -4622788865,
+        "liabilities": 319324397285,
+        "equity": 333811755335
+      }
+    },
+    {
+      "rcept_no": "20240315000861",
+      "bsns_year": 2023,
+      "fs_div": "CFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true
+      },
+      "xbrl": {
+        "operating_income": 11788299787,
+        "liabilities": 58505568027,
+        "equity": 132885926579
+      },
+      "api": {
+        "operating_income": 11788299787,
+        "liabilities": 58505568027,
+        "equity": 132885926579
+      }
+    },
+    {
+      "rcept_no": "20240320002044",
+      "bsns_year": 2023,
+      "fs_div": "CFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true
+      },
+      "xbrl": {
+        "operating_income": -5691954909,
+        "liabilities": 25950633333,
+        "equity": 42691471397
+      },
+      "api": {
+        "operating_income": -5691954909,
+        "liabilities": 25950633333,
+        "equity": 42691471397
+      }
+    },
+    {
+      "rcept_no": "20261001000604",
+      "bsns_year": 2023,
+      "fs_div": "CFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true
+      },
+      "xbrl": {
+        "operating_income": -10557074113,
+        "liabilities": 4914538411,
+        "equity": 52883455236
+      },
+      "api": {
+        "operating_income": -10557074113,
+        "liabilities": 4914538411,
+        "equity": 52883455236
+      }
+    }
+  ]
+}

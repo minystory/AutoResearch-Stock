@@ -39,6 +39,8 @@ class DartTables:
     census_state: sa.Table
     collection_state: sa.Table
     api_call_log: sa.Table
+    asfiled_document: sa.Table
+    asfiled_metric: sa.Table
 
 
 def create_dart_tables(schema: str | None = SCHEMA_NAME) -> DartTables:
@@ -258,6 +260,68 @@ def create_dart_tables(schema: str | None = SCHEMA_NAME) -> DartTables:
         ),
     )
 
+    asfiled_document = sa.Table(
+        "asfiled_document",
+        metadata,
+        sa.Column("rcept_no", sa.CHAR(14), primary_key=True),
+        sa.Column("corp_code", sa.CHAR(8), nullable=False),
+        sa.Column("stock_code", sa.CHAR(6), nullable=True),
+        sa.Column("bsns_year", sa.SmallInteger(), nullable=False),
+        sa.Column("reprt_code", sa.CHAR(5), nullable=False),
+        sa.Column("rcept_dt", sa.Date(), nullable=False),
+        sa.Column(
+            "correction_count",
+            sa.Integer(),
+            nullable=False,
+            server_default=sa.text("0"),
+        ),
+        sa.Column("status", sa.Text(), nullable=False),
+        sa.Column("zip_sha256", sa.CHAR(64), nullable=True),
+        sa.Column("zip_bytes", sa.BigInteger(), nullable=True),
+        sa.Column("source_url", sa.Text(), nullable=True),
+        sa.Column("last_error", sa.Text(), nullable=True),
+        sa.Column(
+            "fetched_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.func.now(),
+        ),
+        sa.CheckConstraint(
+            "status IN ('success', 'no_data', 'error')",
+            name="ck_asfiled_document_status",
+        ),
+    )
+    sa.Index(
+        "ix_asfiled_document_year",
+        asfiled_document.c.bsns_year,
+        asfiled_document.c.stock_code,
+    )
+
+    asfiled_metric = sa.Table(
+        "asfiled_metric",
+        metadata,
+        sa.Column(
+            "rcept_no",
+            sa.CHAR(14),
+            sa.ForeignKey(_fk(schema, "asfiled_document", "rcept_no"), ondelete="CASCADE"),
+            primary_key=True,
+        ),
+        sa.Column("fs_div", sa.CHAR(3), primary_key=True),
+        sa.Column("operating_income", sa.BigInteger(), nullable=True),
+        sa.Column("liabilities", sa.BigInteger(), nullable=True),
+        sa.Column("equity", sa.BigInteger(), nullable=True),
+        sa.Column("debt_ratio", sa.Float(), nullable=True),
+        sa.Column("currency", sa.CHAR(3), nullable=False, server_default="KRW"),
+        sa.Column("parse_method", sa.Text(), nullable=False),
+        sa.Column(
+            "parsed_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.func.now(),
+        ),
+        sa.CheckConstraint("fs_div IN ('CFS', 'OFS')", name="ck_asfiled_metric_fs_div"),
+    )
+
     return DartTables(
         metadata=metadata,
         schema_meta=schema_meta,
@@ -268,6 +332,8 @@ def create_dart_tables(schema: str | None = SCHEMA_NAME) -> DartTables:
         census_state=census_state,
         collection_state=collection_state,
         api_call_log=api_call_log,
+        asfiled_document=asfiled_document,
+        asfiled_metric=asfiled_metric,
     )
 
 

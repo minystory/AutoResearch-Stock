@@ -24,6 +24,8 @@ EXPECTED_TABLES = {
     "census_state",
     "collection_state",
     "api_call_log",
+    "asfiled_document",
+    "asfiled_metric",
 }
 
 
@@ -79,7 +81,7 @@ def test_alembic_0002_offline_sql_includes_schema_tables_view_and_version(
     cfg = Config("alembic.ini")
     cfg.set_main_option("sqlalchemy.url", "postgresql+psycopg://user:pass@localhost:5432/test")
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_current_head() == "0002"
+    assert script.get_current_head() == "0003"
 
     command.upgrade(cfg, "0002", sql=True)
     upgrade_sql = capsys.readouterr().out
@@ -97,6 +99,28 @@ def test_alembic_0002_offline_sql_includes_schema_tables_view_and_version(
     downgrade_sql = capsys.readouterr().out
     assert "DROP VIEW IF EXISTS dart.v_pit_latest" in downgrade_sql
     assert "DROP SCHEMA IF EXISTS dart" in downgrade_sql
+
+
+def test_alembic_0003_offline_sql_includes_asfiled_tables(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    if not os.environ.get("DB_URL"):
+        monkeypatch.setenv("DB_URL", "postgresql+asyncpg://user:pass@localhost:5432/test")
+    cfg = Config("alembic.ini")
+    cfg.set_main_option("sqlalchemy.url", "postgresql+psycopg://user:pass@localhost:5432/test")
+
+    command.upgrade(cfg, "0003", sql=True)
+    upgrade_sql = capsys.readouterr().out
+    assert "CREATE TABLE dart.asfiled_document" in upgrade_sql
+    assert "CREATE TABLE dart.asfiled_metric" in upgrade_sql
+    assert "ix_asfiled_document_year" in upgrade_sql
+    assert "ck_asfiled_metric_fs_div" in upgrade_sql
+
+    command.downgrade(cfg, "0003:0002", sql=True)
+    downgrade_sql = capsys.readouterr().out
+    assert "DROP TABLE dart.asfiled_metric" in downgrade_sql
+    assert "DROP TABLE dart.asfiled_document" in downgrade_sql
 
 
 def test_alembic_offline_upgrade_does_not_disable_existing_loggers(

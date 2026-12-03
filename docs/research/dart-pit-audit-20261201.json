@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-01T01:57:24.446355+00:00",
+  "generated_at": "2026-12-01T03:03:55.598238+00:00",
   "years": [
     2015,
     2016,
@@ -192,6 +192,12 @@
     "event_late_receipts": 11644,
     "event_fiscal_2024": 8150,
     "event_pre_rows": 3057
+  },
+  "cross_source": {
+    "matched": 10906,
+    "date_mismatch": 0,
+    "year_mismatch": 0,
+    "report_mismatch": 0
   },
   "quota": {
     "by_date": {

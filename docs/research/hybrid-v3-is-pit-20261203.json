@@ -1,0 +1,278 @@
+{
+ "config": {
+  "start": "2016-01-01",
+  "end": "2023-12-31",
+  "oos_cutoff": "2024-01-01",
+  "allow_oos": false,
+  "capital": 50000000,
+  "satellite_max_weight": 0.3,
+  "satellite_factor": "low_vol_60",
+  "universe_method": "adtv20_liquidity_proxy",
+  "pit_file": "data/exports/dart_pit_20261203.json",
+  "pit_records": 16035,
+  "flow_cache": null,
+  "flow_tickers": 0,
+  "ledger": "docs/research/experiment_ledger.jsonl",
+  "years_covered": 7.801587301587301,
+  "long_history_ok": true,
+  "fresh_holdout_ok": false
+ },
+ "executor_mode": "paper_only",
+ "n_trials": 12,
+ "static_core": {
+  "name": "static_core",
+  "executor_mode": "paper_only",
+  "stage1_passed": true,
+  "stage2_passed": false,
+  "dsr": 0.7249437489272724,
+  "measured_failures": [],
+  "not_tested": [
+   "fresh_holdout_missing",
+   "flow_persistence_20:skipped_no_data"
+  ],
+  "summary": {
+   "net_return_pct": 54.79,
+   "cagr_pct": 5.63,
+   "max_drawdown_pct": -15.18,
+   "sharpe_ratio": 0.81,
+   "hit_ratio_pct": 87.5,
+   "total_trades": 8,
+   "total_profit_krw": 27396614,
+   "total_fees_krw": 291369,
+   "avg_hold_days": 2594.6,
+   "profit_factor": 532.5
+  },
+  "diagnostics": {
+   "price_exceeds_slot_skips": 0,
+   "cash_shortfall_skips": 0,
+   "skipped_limit_up": 0,
+   "skipped_halted": 0,
+   "rebalance_count": 99
+  },
+  "cost_2x_summary": {
+   "net_return_pct": 54.12,
+   "cagr_pct": 5.57,
+   "max_drawdown_pct": -15.2,
+   "sharpe_ratio": 0.8,
+   "hit_ratio_pct": 87.5,
+   "total_trades": 8,
+   "total_profit_krw": 27060092,
+   "total_fees_krw": 581946,
+   "avg_hold_days": 2594.6,
+   "profit_factor": 230.73
+  },
+  "jitter_net_returns_pct": [
+   54.79,
+   54.79,
+   54.79,
+   54.79
+  ],
+  "block_wfo": {
+   "blocks_evaluated": 15,
+   "positive_blocks": 10,
+   "positive_ratio": 0.6666666666666666,
+   "mean_block_sharpe": 0.9372746625196353,
+   "worst_block_mdd_pct": -15.183069223686763,
+   "block_sharpes": [
+    3.3924961515337375,
+    -0.10901767288494899,
+    3.5691974666869695,
+    0.5239492423370528,
+    -0.07467971594634436,
+    0.023303166570684705,
+    2.041468255978595,
+    -0.632397925380258,
+    2.0984263553645324,
+    2.353309691649826,
+    0.4921894166363879,
+    -1.6715500456746626,
+    -0.4466449722881148,
+    1.6174065311473462,
+    0.8816639920637267
+   ]
+  },
+  "attribution": {
+   "alpha_annualized": 0.02801708748043046,
+   "alpha_t_stat": 1.9354558275106233,
+   "residual_edge_ratio": 0.6525036849172338,
+   "r_squared": 0.6470659656236482,
+   "beta_market": 0.3367614316476558,
+   "observation_count": 1965.0,
+   "verdict": "RESIDUAL_FRAGILE"
+  }
+ },
+ "defended_core": {
+  "name": "defended_core",
+  "executor_mode": "paper_only",
+  "stage1_passed": true,
+  "stage2_passed": false,
+  "dsr": 0.7916291394865189,
+  "measured_failures": [],
+  "not_tested": [
+   "fresh_holdout_missing",
+   "flow_persistence_20:skipped_no_data"
+  ],
+  "summary": {
+   "net_return_pct": 34.81,
+   "cagr_pct": 3.81,
+   "max_drawdown_pct": -7.45,
+   "sharpe_ratio": 0.89,
+   "hit_ratio_pct": 60.2,
+   "total_trades": 88,
+   "total_profit_krw": 17405835,
+   "total_fees_krw": 3813120,
+   "avg_hold_days": 285.8,
+   "profit_factor": 3.48
+  },
+  "diagnostics": {
+   "price_exceeds_slot_skips": 0,
+   "cash_shortfall_skips": 6,
+   "skipped_limit_up": 0,
+   "skipped_halted": 0,
+   "rebalance_count": 99
+  },
+  "cost_2x_summary": {
+   "net_return_pct": 26.48,
+   "cagr_pct": 2.99,
+   "max_drawdown_pct": -7.76,
+   "sharpe_ratio": 0.7,
+   "hit_ratio_pct": 49.4,
+   "total_trades": 89,
+   "total_profit_krw": 13242852,
+   "total_fees_krw": 7381932,
+   "avg_hold_days": 288.5,
+   "profit_factor": 2.52
+  },
+  "jitter_net_returns_pct": [
+   34.81,
+   34.81,
+   34.81,
+   34.81
+  ],
+  "block_wfo": {
+   "blocks_evaluated": 15,
+   "positive_blocks": 11,
+   "positive_ratio": 0.7333333333333333,
+   "mean_block_sharpe": 1.0567498119264125,
+   "worst_block_mdd_pct": -7.447152875199703,
+   "block_sharpes": [
+    2.5596113624041275,
+    -0.5156057750309379,
+    2.7744824466872737,
+    -0.8133264376132185,
+    2.1940167073393044,
+    1.1511419528818474,
+    2.1310179405864864,
+    -0.6937275787441051,
+    0.8010265659467962,
+    2.5421784392007156,
+    1.7948807098484052,
+    0.29435801248395344,
+    1.1938016477559608,
+    0.9107455477885351,
+    -0.47335436263895847
+   ]
+  },
+  "attribution": {
+   "alpha_annualized": 0.035654160888711164,
+   "alpha_t_stat": 2.2903819059215293,
+   "residual_edge_ratio": 0.8193652926646682,
+   "r_squared": 0.024337507084204568,
+   "beta_market": 0.039808491228108006,
+   "observation_count": 1965.0,
+   "verdict": "RESIDUAL_FRAGILE"
+  }
+ },
+ "hybrid_unified": {
+  "name": "hybrid_unified",
+  "executor_mode": "paper_only",
+  "stage1_passed": true,
+  "stage2_passed": false,
+  "dsr": 0.4295194801843692,
+  "measured_failures": [],
+  "not_tested": [
+   "fresh_holdout_missing",
+   "flow_persistence_20:skipped_no_data"
+  ],
+  "summary": {
+   "net_return_pct": 24.39,
+   "cagr_pct": 2.77,
+   "max_drawdown_pct": -15.22,
+   "sharpe_ratio": 0.53,
+   "hit_ratio_pct": 46.1,
+   "total_trades": 256,
+   "total_profit_krw": 12193611,
+   "total_fees_krw": 4712045,
+   "avg_hold_days": 424.9,
+   "profit_factor": 1.62
+  },
+  "diagnostics": {
+   "price_exceeds_slot_skips": 221,
+   "cash_shortfall_skips": 4,
+   "skipped_limit_up": 0,
+   "skipped_halted": 4,
+   "rebalance_count": 99
+  },
+  "cost_2x_summary": {
+   "net_return_pct": 16.95,
+   "cagr_pct": 1.98,
+   "max_drawdown_pct": -15.91,
+   "sharpe_ratio": 0.38,
+   "hit_ratio_pct": 41.6,
+   "total_trades": 257,
+   "total_profit_krw": 8473135,
+   "total_fees_krw": 8522823,
+   "avg_hold_days": 424.1,
+   "profit_factor": 1.4
+  },
+  "jitter_net_returns_pct": [
+   27.19,
+   19.13,
+   23.85,
+   23.53
+  ],
+  "block_wfo": {
+   "blocks_evaluated": 15,
+   "positive_blocks": 8,
+   "positive_ratio": 0.5333333333333333,
+   "mean_block_sharpe": 0.6620705174566145,
+   "worst_block_mdd_pct": -15.216015365919699,
+   "block_sharpes": [
+    0.9545168700383472,
+    -0.3095850524527037,
+    5.153060034673505,
+    -0.5983727193708702,
+    0.8532766403339639,
+    1.215492379776516,
+    -1.018970799604078,
+    -1.8440851594030212,
+    1.2742912339286367,
+    3.149259899052525,
+    -0.3476264003232998,
+    0.8919597702659597,
+    1.193857896065942,
+    -0.22009626305459137,
+    -0.4159205680776138
+   ]
+  },
+  "attribution": {
+   "alpha_annualized": 0.016728422633199375,
+   "alpha_t_stat": 0.8945849433661575,
+   "residual_edge_ratio": 0.33554158801240047,
+   "r_squared": 0.19182363431710758,
+   "beta_market": 0.1406894209953888,
+   "observation_count": 1965.0,
+   "verdict": "RESIDUAL_FRAGILE"
+  }
+ },
+ "deltas": {
+  "defense_sharpe_delta": 0.07999999999999996,
+  "defense_mdd_delta": 7.7299999999999995,
+  "satellite_sharpe_delta": -0.36,
+  "satellite_mdd_delta": -7.7700000000000005
+ },
+ "not_tested": [
+  "fresh_holdout_missing",
+  "flow_persistence_20:skipped_no_data"
+ ]
+}

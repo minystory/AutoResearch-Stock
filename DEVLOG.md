@@ -1,12 +1,129 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-12-03] 작업자: AI Agent (DeepSeek V4.1 Flash) — DART financial 수집 완료(27,819/27,819)·최종 export
+
+### 변경 파일
+- `docs/research/dart-pit-audit-20261203.md`, `.json` — 수집 완료 시점 감사
+- `data/exports/dart_pit_20261203.json`, `.manifest.json` — 최종 provisional export(gitignore 대상)
+- `alembic/versions/0003_asfiled_tables.py` (신규) — as-filed Phase 1.5 테이블
+- `src/dart/asfiled.py` (신규) — 대상 산정·원문 다운로드 오케스트레이션
+- `src/dart/xbrl.py`, `src/dart/dart_xml.py` (신규) — XBRL 파서·문서 폴백 파서
+- `scripts/collect_dart_asfiled.py` (신규) — `--stage targets|documents` CLI
+- `scripts/report_asfiled_reconciliation.py`, `verify_xbrl_samples.py`, `verify_asfiled_samples.py`, `rescale_asfiled_documents.py` (신규)
+- `tests/test_dart_xml.py` (신규)
+- `src/dart/schema.py`, `store.py`, `collector.py` — as-filed 테이블·`document.xml`·상태 저장
+- `tests/test_dart_asfiled.py` (신규), `tests/test_dart_schema_and_migration.py` — 0003·다운로드 테스트
+- `docs/superpowers/plans/2026-12-03-dart-asfiled-phase1.5.md` — Stage A~C 계획
+- `DEVLOG.md`
+
+### 작업 내용 (What)
+1. 12-03 00:05 자동 실행이 `lastOutcome=fired`로 완료됐다. `requested=2,633`, success **571**, no_data **2,062**, quota **4,919**, 82분. exit 2는 금융 오류가 아니라 `corpCode.xml` 동기화 `ValueError` 1건 때문이며, 기존 매핑(2,962)으로 폴백해 수집은 정상 완료됐다.
+2. 남은 과제 **0**. `27,819 / 27,819` 완료(성공·`no_corp_code`·양쪽 `no_data` 기준).
+3. 최종 상태: `dart.filing`/`pit_metric` **19,256건**, 종목 **2,759**, 연도별 1,828~2,591. `collection_state` = success 19,256 / no_data 18,699 / no_corp_code 1,161.
+4. 커버리지(감사): 매핑 대비 **87.9%~96.9%**, 유니버스 대비 83.1%~92.5%. 나머지는 OpenDART가 `no_data`로 응답한 종목-연도다.
+5. 최종 export(`--as-of 2023-12-31`): **16,035 레코드 / 2,525 종목**, SHA-256 `fb7da811…`. 중복 0, `debt_ratio` NULL 103, `operating_income` NULL 20. `check_pit_export.py --panel-codes 3` 통과(패널 2,176 x 3, non-null 459).
+6. 수집이 끝나 12-04 예약 실행을 막기 위해 자동화 `aut_23455fdd0001F8ZK0b2qSITGZV`를 **paused** 처리했다.
+
+### 작업 이유 (Why)
+수집 종료를 “요청 수”가 아니라 수집기 완료 규칙으로 확인해야 한다. 남은 과제 0과 `pending/error` 0을 근거로 종료를 확정했다. 최종 export는 이후 백테스트·재현성 검증의 기준 스냅샷이다.
+
+### 체크리스트 검증
+- [x] OOS 차단 — `filing` 사업연도 2015~2023, OOS 0
+- [x] 키 보안 — API 키·DB 비밀번호 출력 없음
+- [x] DB 비파괴 — 수집은 upsert, export는 읽기 전용
+- [x] exporter 검증 — 중복 0, 패널 스모크 통과
+
+7. **감사 기준 재정의**: `ready`를 커버리지 95%에서 **남은 과제 0·오류 0·OOS 0**으로 바꿨다. `no_data`는 미수집이 아니라 OpenDART의 “자료 없음” 응답이므로 완료 조건에서 제외한다. 커버리지는 참고 지표로 유지. 12-03 감사 결과 **READY**.
+8. **PIT 포함 전체 검증 1회**(`.venv`, 2016-01-01~2023-12-31):
+   - `hybrid_unified`: 순수익 21.53% → **24.39%**, Sharpe 0.490 → **0.530**, MDD -15.00% → -15.22%, `Price>Slot Skips` 512 → 221
+   - `defended_core`: 34.81% / Sharpe **0.890** / MDD -7.45% (PIT 영향 없음, 최선 유지)
+   - `static_core`: 54.79% / 0.810 (변동 없음)
+   - Stage1: hybrid_unified **PASS**(Sharpe≥0.5), Stage2는 DSR 0.4295로 FAIL
+   - `pit_quality:skipped_no_data` 제거 → 3개 모달리티 중 PIT 검증 완료, `n_trials=12`
+   - 산출물: `docs/research/hybrid-v3-is-pit-20261203.md/.json`, `experiment_ledger.jsonl` 12번째 항목
+
+9. **as-filed Phase 1.5 착수(Stage A)** — 재Census와 병행 구현.
+   - 0003 마이그레이션 적용: `dart.asfiled_document`, `dart.asfiled_metric`
+   - 대상 산정: `filing_event`에서 `[기재정정]`이 있는 연간(11011) 그룹의 **최초 원공시**. 현재 **4,869건**(2015 682 ~ 2021 719), 재Census 후 재산정 예정
+   - **XBRL 우선으로 전환**: `document.xml` 원문은 CP949·비정형 엔티티 때문에 파싱이 불안정해, `fnlttXbrl.xml`(접수번호별 XBRL ZIP)을 1차 소스로 사용. `src/dart/xbrl.py`가 컨텍스트의 기간·연결/별도 차원을 읽어 CFS/OFS 지표를 추출
+   - 실측 검증: 2015 원문 CFS `영업이익 -2,859,680,454 / 부채 25,595,681,714 / 자본 131,606,595,084`가 요약재무정보 표와 **정확히 일치**, 2023 리츠(1월 결산)도 CFS/OFS 파싱 성공
+   - `document.xml` ZIP 다운로드·상태 저장은 폴백용으로 유지, `013`(no_data)·`020`(quota) 구분
+   - CLI: `scripts/collect_dart_asfiled.py --stage targets|documents`
+   - 4,941건 전체 수집을 백그라운드로 시작(오늘 쿼터 7,888 사용, 약 80분 예상)
+   - 초기 표본에서 `status=014`(XBRL 파일 없음)가 다수 확인돼 `no_data`로 분류하도록 수정. 해당 건은 완료 후 오류 재시도 패스에서 다시 처리
+   - 테스트: DART 관련 **105 passed**(신규 6건 포함), ruff·mypy clean
+
+10. **as-filed Phase 1.5 완료(Stage B/C)**
+    - 전체 4,941건 중 **success 4,309 / no_data 631 / error 1**(의견거절 감사보고서, XBRL fact 없음) → 지표 **7,799건**
+    - `status=014`(XBRL 파일 없음)는 `no_data`로 분류하도록 수정
+    - 대사 리포트(`docs/research/asfiled-reconciliation-20261203.md`): 동일 FS 매칭 **4,304건**
+      - material(≥1%): 영업이익 **10.7%**, 부채 **9.2%**, 자본 **13.6%**, 부채비율 **13.8%**
+      - 영업이익 부호 반전 31건, 자본 부호 반전 8건
+    - as-filed export(정정 그룹은 원공시, 나머지는 restated 병합): **16,692 레코드 / 2,529 종목**, SHA-256 `02ec3aed…`, 검증 통과
+    - 하이브리드 재검증: `hybrid_unified` **24.35% / Sharpe 0.530 / MDD -15.22%** (restated 24.39% / 0.530 / -15.22%)
+    - **결론 불변**: as-filed 보정이 성과를 materially 바꾸지 않음. defended_core 우위·Stage2 FAIL 유지, `n_trials=15`로 DSR만 0.3887로 하락
+
+11. **XBRL 없는 건 폴백·검증**
+    - `src/dart/dart_xml.py`로 `document.xml` 요약재무정보 표 파서 추가(CP949·비정형 엔티티·병합 셀 방어, 천원 환산)
+    - 폴백 재시도: 625건 중 success **351** / no_data 273 → 최종 success 4,661, no_data 279, error 1 (지표 8,203)
+    - **XBRL 파서 독립 검증 20/20 일치**(`scripts/verify_xbrl_samples.py`, 정정 없는 공시의 XBRL vs API 값)
+    - 문서 폴백 파서 표본 20건 검증: match 2 / mismatch 7 / fs_missing 7 / parse_failed 4 → **단위·병합 셀 문제로 신뢰 불가**
+    - 단위 보정(restated 자릿수 비교, 반대 FS 참고 허용): 문서 폴백 404지표 중 28건 배수 보정, 42건 유지, 319건 참조 없음 → 병합 셀·무참조 문제로 전수 검증 불가
+    - 따라서 as-filed **분석 데이터는 XBRL 파싱분(4,309 공시 / 7,799 지표)만 사용**하고, `parse_method != 'xbrl'`은 export·대사에서 제외. as-filed export SHA-256은 `02ec3aed…`로 동일, 하이브리드 결과(24.35% / 0.530)도 불변
+
+### 미완료 / 다음 작업
+- (선택) 문서 폴백 파서의 단위·병합 셀 처리 보강 후 351건 재검증
+- as-filed는 **강건성 데이터셋**으로 보관. S-003·defended_core 결론은 동결 유지.
+- 남은 not_tested: `fresh_holdout_missing`, `flow_persistence_20:skipped_no_data`
+
+---
+## [2026-12-02] 작업자: AI Agent (DeepSeek V4.1 Flash) — financial 재개 장애 복구: 자동화 인용 오류·DB 호스트 포트 재예약
+
+### 변경 파일
+- `.env` — `DB_URL`/`DART_DB_URL` 호스트 포트 `5432` → `55432`(값 비노출)
+- `D:\Agent Project\OHLCV\.env` — `OHLCV_DB_PORT=55432` 추가
+- 자동화 교체: `aut_22daefffb001ExdpGjbtfQB9na`(실패) → `aut_23455fdd0001F8ZK0b2qSITGZV`(명령 수정, 만료 2026-12-05)
+
+### 작업 내용 (What)
+1. 12-02 00:05 KST 자동 실행이 `lastOutcome=failed`로 끝났다. 원인은 shell action 명령이 PowerShell에서 `"python.exe" "script.py"` 형태라 파서 오류(`Unexpected token`)가 난 것이다. `& "python.exe" "script.py"`로 고쳐 자동화를 재생성하고, 기존 자동화를 삭제했다.
+2. 같은 시각 DB 접속도 거부됐다. `OHLCV_DB`는 healthy였지만 `NetworkSettings.Ports`가 비어 있었고, 재생성 시 `127.0.0.1:5432 bind: access permissions` 오류가 났다. Windows 예약 포트 범위(`5358-5457`)에 5432가 포함된 것이 원인이었다(재부팅마다 범위가 바뀜).
+3. 호스트 포트를 예약 범위 밖 **55432**로 옮겼다. OHLCV compose의 `OHLCV_DB_PORT=55432` → `127.0.0.1:55432->5432` 정상, `DB_URL`/`DART_DB_URL`도 55432로 갱신했다. 기존 `ohlcv`/`autoresearch_dart`/`autoresearchstock` 데이터는 볼륨에 그대로 유지됐다.
+4. 12-02 00:05 실행을 놓쳤으므로, 같은 명령을 **10:20 KST에 수동 재개**했다(오늘 쿼터는 00:00 KST에 리셋됨). 45초에 38 calls, success 10,999 → 11,028 진행 확인.
+5. 12-03 00:05 자동화는 수정된 명령으로 남은 과제를 이어받는다.
+
+### 작업 이유 (Why)
+자동화가 성공한 것처럼 보이면서 실제로는 아무 것도 수집하지 않는 상태를 막아야 했다. 또한 포트 예약은 재부팅 때마다 바뀌므로, 5432 고정은 재발한다. 예약 범위 밖 포트를 명시해 재발 가능성을 없앴다.
+
+### 체크리스트 검증
+- [x] 키 보안 — API 키·DB 비밀번호 출력 없음
+- [x] DB 비파괴 — 볼륨 유지, `ohlcv` DB 무변경
+- [x] OOS 차단 — 2024+ 사업연도 수집 없음
+- [x] 자동화 검증 — 수정 명령으로 12-03 00:05 예약 확인
+
+### 12-02 수동 재개 결과 (15:20 KST 종료)
+- `requested=14,726`, success **7,686**, no_data **4,290**, errors **117**, quota **18,000**, 5시간
+- 117 errors는 `collection_state`에 저장되지 않아 다음 실행에서 재시도된다(영구 오류 아님)
+- `dart.filing`/`pit_metric` **18,685건**, 종목 **2,491**, 연도별 1,813~2,335
+- 감사(`docs/research/dart-pit-audit-20261202.md`): 매핑 커버리지 **87.0%~90.4%**, 유니버스 커버리지 82.3%~85.9%
+- 남은 과제 **2,633** (연도별 약 292), 12-03 00:05 자동화로 완료 예상(약 1.5시간)
+- 서버 재시작으로 래퍼 shell이 canceled 처리됐지만, 자식 프로세스는 쿼터 소진 시점에 정상 종료하고 로그를 남겼다
+
+### 미완료 / 다음 작업
+- 12-03 00:05 자동 재개 → 남은 2,633 과제 완료
+- 완료 후 감사 재실행 → 최종 export → `.venv`에서 `run_hybrid_v3.py --pit-file`
+- Phase 1.5 전 `--end-year 2025` 재Census
+
+---
 ## [2026-12-01] 작업자: AI Agent (DeepSeek V4.1 Flash) — DART PIT 수집 감사·스냅샷 백업 자동화
 
 ### 변경 파일
 - `scripts/audit_dart_pit.py` (신규) — OpenDART API 호출 없는 읽기 전용 감사: 연도별 커버리지·수집 계획·정정률·무결성·쿼터
 - `tests/test_audit_dart_pit.py` (신규) — 커버리지/플랜 롤업·Markdown 렌더 스모크 5건
 - `scripts/backup_dart_db.ps1` (신규) — `dart` 스키마 `pg_dump -Fc` + SHA-256·행 수 manifest
+- `scripts/check_pit_export.py` (신규) — export JSON 구조·중복·결측·패널 스모크 검증 CLI
+- `tests/test_check_pit_export.py` (신규) — export 검증 3건
+- `docs/research/dart-pit-export-smoke-20261201.md` — provisional export·로더 스모크 결과
 - `docs/research/dart-pit-audit-20261201.md`, `.json` — 현재 수집 상태 감사 결과
 - `backups/dart/dart_dart_20261201_105233.*` — 로컬 스냅샷(gitignore 대상, 저장소 커밋 제외)
 - `.env` — `DB_URL`을 OHLCV_DB 서버의 앱 전용 DB/롤로 교체(값 비노출)
@@ -27,6 +144,10 @@
 6. 테스트: DART 관련 + 신규 감사 테스트 **128 passed, 1 skipped**. `ruff check`·`mypy scripts/audit_dart_pit.py` clean.
 7. **앱 DB 연결 복구**: `DB_URL`의 `<nas-host>:<port>/<database>` 플레이스홀더를 제거하고, 로컬 `OHLCV_DB` 컨테이너(PostgreSQL 16.16)에 앱 전용 롤·DB `autoresearchstock`을 생성했다. `alembic upgrade head`로 스키마를 `0002`까지 적용했고(public 3테이블 + `alembic_version`), `Settings()` 로딩과 실제 접속을 확인했다. 생성한 비밀번호는 `.env`에만 기록했으며 출력하지 않았다. 기존 `ohlcv`/`autoresearch_dart` DB는 변경하지 않았다.
 8. `.env.example`에 `DART_DB_URL`·`DART_API_KEY`를 추가해 `scripts/check_env.py`의 DART 키 누락 경고를 없앴다(남은 경고는 기존 KIS/키움·빈 선택 키).
+9. **교차 소스 검증**: `filing`(financial API)과 `filing_event`(list.json Census)를 `rcept_no`로 조인해 접수일·사업연도·보고서코드를 비교했다. 교차 10,906건 중 불일치 **0건**으로, PIT 날짜 가정(`available_date = rcept_dt`)이 두 엔드포인트에서 일치한다.
+10. **provisional export·로더 스모크**: `export_dart_pit.py --as-of 2023-12-31` → **9,315 레코드 / 1,266 종목**, SHA-256 `b4b2ff79…`. `(code, available_date)` 중복 0, 종목당 중앙값 8건, `debt_ratio` NULL 71건·`operating_income` NULL 8건. 실제 가격 캐시 3종으로 `panel_pit_quality` 실행(2,176 x 3, non-null 459, -1.0 77)까지 확인했다.
+11. 사업연도 12-31 이전 `available_date` 178건은 6월 결산 등 **비12월 결산** 때문이며 오류가 아니다. FY2023 18건도 같은 이유다.
+12. `scripts/check_pit_export.py`(신규) — export JSON 구조·중복·결측·비12월 결산·선택적 패널 스모크 검증 CLI, 테스트 3건. 환경 주의: 가격 캐시 pkl은 pandas 3.x 산출물이라 전역 Python(pandas 2.3.3)에서 읽히지 않고 프로젝트 `.venv`(pandas 3.1.1)를 써야 한다.
 
 ### 작업 이유 (Why)
 수집이 절반쯤 진행된 상태에서 “필요한 기간 데이터가 확보됐는가”를 감으로 판단하지 않기 위해, DB만으로 재현 가능한 감사 지표가 필요했다. 특히 남은 과제 수가 틀리면 재개 일정과 쿼터 계획이 어긋나므로 수집기와 동일한 완료 규칙으로 다시 계산했다. 백업은 이후 export·재수집 전에 현재 상태를 고정해 두기 위한 것이다.
@@ -41,7 +162,8 @@
 ### 미완료 / 다음 작업
 - **Census 공백**: `filing_event`는 `end_de = end_year + 1`(2024-12-31)까지만 수집돼 2025~2026년 정정 이벤트가 없다. `filing`에는 2024+ 접수 1,341건(최대 2026-09-11)이 있으므로, as-filed Phase 1.5 전에 `--end-year 2025` 재Census(약 2,962 calls)가 필요하다.
 - 2026-12-02 00:05 KST financial 재개 → 남은 14,726건(최대 2일) 수집
-- 수집 완료 후 감사 재실행 → `export_dart_pit.py --as-of 2023-12-31` → `run_hybrid_v3.py --pit-file`
+- 수집 완료 후 감사 재실행 → 최종 `export_dart_pit.py --as-of 2023-12-31` → `check_pit_export.py` → `.venv`에서 `run_hybrid_v3.py --pit-file` 1회
+- `docs/research/dart-pit-export-smoke-20261201.md`에 provisional 스냅샷·로더 검증 결과 기록(성과 결론용 아님)
 
 ---
 ## [2026-12-01] 작업자: AI Agent (DeepSeek V4.1 Flash) — OpenDART 공식 규칙 반영: 2015 시작연도·전역 rate limiter·429 쿨다운

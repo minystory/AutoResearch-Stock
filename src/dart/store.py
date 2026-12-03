@@ -90,6 +90,52 @@ class FilingEventInput:
 
 
 @dataclass(frozen=True, slots=True)
+class AnnualFilingEvent:
+    """as-filed 대상 산정용 연간 공시 이벤트 행."""
+
+    rcept_no: str
+    corp_code: str
+    stock_code: str | None
+    rcept_dt: date
+    bsns_year: int
+    reprt_code: str
+    report_nm: str | None
+    is_correction: bool
+
+
+@dataclass(frozen=True, slots=True)
+class AsFiledDocumentInput:
+    """`dart.asfiled_document` upsert 입력."""
+
+    rcept_no: str
+    corp_code: str
+    stock_code: str | None
+    bsns_year: int
+    reprt_code: str
+    rcept_dt: date
+    correction_count: int
+    status: str
+    zip_sha256: str | None = None
+    zip_bytes: int | None = None
+    source_url: str | None = None
+    last_error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AsFiledMetricInput:
+    """`dart.asfiled_metric` upsert 입력."""
+
+    rcept_no: str
+    fs_div: str
+    operating_income: int | None
+    liabilities: int | None
+    equity: int | None
+    debt_ratio: float | None
+    parse_method: str
+    currency: str = "KRW"
+
+
+@dataclass(frozen=True, slots=True)
 class StoredFilingResult:
     """`record_filing_and_metric` 결과."""
 
@@ -342,6 +388,201 @@ class DartStore:
                 ),
                 raw_sha256=str(row.raw_sha256),
                 source_url=str(row.source_url),
+            )
+            for row in rows
+        ]
+
+    async def get_annual_filing_events(
+        self,
+        *,
+        start_year: int,
+        end_year: int,
+        reprt_code: str,
+    ) -> list[AnnualFilingEvent]:
+        """as-filed 대상 산정에 필요한 연간 이벤트를 모두 읽는다."""
+        table = self.tables.filing_event
+        statement = (
+            sa.select(
+                table.c.rcept_no,
+                table.c.corp_code,
+                table.c.stock_code,
+                table.c.rcept_dt,
+                table.c.bsns_year,
+                table.c.reprt_code,
+                table.c.report_nm,
+                table.c.is_correction,
+            )
+            .where(
+                table.c.bsns_year >= start_year,
+                table.c.bsns_year <= end_year,
+                table.c.reprt_code == reprt_code,
+            )
+            .order_by(table.c.corp_code.asc(), table.c.bsns_year.asc(), table.c.rcept_dt.asc())
+        )
+        async with self.session_factory() as session:
+            rows = (await session.execute(statement)).all()
+        return [
+            AnnualFilingEvent(
+                rcept_no=str(row.rcept_no),
+                corp_code=str(row.corp_code),
+                stock_code=None if row.stock_code is None else str(row.stock_code),
+                rcept_dt=row.rcept_dt,
+                bsns_year=int(row.bsns_year),
+                reprt_code=str(row.reprt_code),
+                report_nm=None if row.report_nm is None else str(row.report_nm),
+                is_correction=bool(row.is_correction),
+            )
+            for row in rows
+        ]
+
+    async def upsert_asfiled_document(self, item: AsFiledDocumentInput) -> None:
+        """as-filed 원문 문서 상태를 `rcept_no` 기준으로 upsert한다."""
+        table = self.tables.asfiled_document
+        async with self.session_factory() as session, session.begin():
+            statement = self._dialect_insert(session, table).values(
+                rcept_no=item.rcept_no,
+                corp_code=item.corp_code,
+                stock_code=item.stock_code,
+                bsns_year=item.bsns_year,
+                reprt_code=item.reprt_code,
+                rcept_dt=item.rcept_dt,
+                correction_count=item.correction_count,
+                status=item.status,
+                zip_sha256=item.zip_sha256,
+                zip_bytes=item.zip_bytes,
+                source_url=item.source_url,
+                last_error=item.last_error,
+                fetched_at=sa.func.now(),
+            )
+            statement = statement.on_conflict_do_update(
+                index_elements=[table.c.rcept_no],
+                set_={
+                    "status": statement.excluded.status,
+                    "zip_sha256": statement.excluded.zip_sha256,
+                    "zip_bytes": statement.excluded.zip_bytes,
+                    "source_url": statement.excluded.source_url,
+                    "last_error": statement.excluded.last_error,
+                    "fetched_at": sa.func.now(),
+                },
+            )
+            await session.execute(statement)
+
+    async def get_asfiled_document_statuses(self, rcept_nos: Sequence[str]) -> dict[str, str]:
+        """`rcept_no` → as-filed 문서 수집 상태 매핑을 돌려준다."""
+        if not rcept_nos:
+            return {}
+        table = self.tables.asfiled_document
+        async with self.session_factory() as session:
+            rows = (
+                await session.execute(
+                    sa.select(table.c.rcept_no, table.c.status).where(
+                        table.c.rcept_no.in_(list(rcept_nos))
+                    )
+                )
+            ).all()
+        return {str(row.rcept_no): str(row.status) for row in rows}
+
+    async def upsert_asfiled_metric(self, item: AsFiledMetricInput) -> None:
+        """as-filed 파싱 지표를 `(rcept_no, fs_div)` 기준으로 upsert한다."""
+        table = self.tables.asfiled_metric
+        async with self.session_factory() as session, session.begin():
+            statement = self._dialect_insert(session, table).values(
+                rcept_no=item.rcept_no,
+                fs_div=item.fs_div,
+                operating_income=item.operating_income,
+                liabilities=item.liabilities,
+                equity=item.equity,
+                debt_ratio=item.debt_ratio,
+                currency=item.currency,
+                parse_method=item.parse_method,
+                parsed_at=sa.func.now(),
+            )
+            statement = statement.on_conflict_do_update(
+                index_elements=[table.c.rcept_no, table.c.fs_div],
+                set_={
+                    "operating_income": statement.excluded.operating_income,
+                    "liabilities": statement.excluded.liabilities,
+                    "equity": statement.excluded.equity,
+                    "debt_ratio": statement.excluded.debt_ratio,
+                    "currency": statement.excluded.currency,
+                    "parse_method": statement.excluded.parse_method,
+                    "parsed_at": sa.func.now(),
+                },
+            )
+            await session.execute(statement)
+
+    async def get_restated_metric(
+        self,
+        stock_code: str,
+        bsns_year: int,
+        reprt_code: str,
+        fs_div: str,
+    ) -> dict[str, float | None] | None:
+        """동일 (종목, 연도, 보고서, FS)의 최신 restated 지표를 돌려준다."""
+        filing = self.tables.filing
+        metric = self.tables.pit_metric
+        statement = (
+            sa.select(
+                metric.c.operating_income,
+                metric.c.liabilities,
+                metric.c.equity,
+                metric.c.debt_ratio,
+            )
+            .join(filing, filing.c.filing_id == metric.c.filing_id)
+            .where(
+                filing.c.stock_code == stock_code,
+                filing.c.bsns_year == bsns_year,
+                filing.c.reprt_code == reprt_code,
+                filing.c.fs_div == fs_div,
+            )
+            .order_by(filing.c.rcept_dt.desc(), filing.c.rcept_no.desc())
+            .limit(1)
+        )
+        async with self.session_factory() as session:
+            row = (await session.execute(statement)).first()
+        if row is None:
+            return None
+        return {
+            "operating_income": (
+                None if row.operating_income is None else float(row.operating_income)
+            ),
+            "liabilities": None if row.liabilities is None else float(row.liabilities),
+            "equity": None if row.equity is None else float(row.equity),
+            "debt_ratio": None if row.debt_ratio is None else float(row.debt_ratio),
+        }
+
+    async def get_asfiled_metrics(self, rcept_no: str) -> list[AsFiledMetricInput]:
+        """한 원공시의 as-filed 지표(CFS/OFS)를 돌려준다."""
+        table = self.tables.asfiled_metric
+        async with self.session_factory() as session:
+            rows = (
+                await session.execute(
+                    sa.select(
+                        table.c.rcept_no,
+                        table.c.fs_div,
+                        table.c.operating_income,
+                        table.c.liabilities,
+                        table.c.equity,
+                        table.c.debt_ratio,
+                        table.c.parse_method,
+                        table.c.currency,
+                    )
+                    .where(table.c.rcept_no == rcept_no)
+                    .order_by(table.c.fs_div.asc())
+                )
+            ).all()
+        return [
+            AsFiledMetricInput(
+                rcept_no=str(row.rcept_no),
+                fs_div=str(row.fs_div),
+                operating_income=(
+                    None if row.operating_income is None else int(row.operating_income)
+                ),
+                liabilities=None if row.liabilities is None else int(row.liabilities),
+                equity=None if row.equity is None else int(row.equity),
+                debt_ratio=None if row.debt_ratio is None else float(row.debt_ratio),
+                parse_method=str(row.parse_method),
+                currency=str(row.currency),
             )
             for row in rows
         ]
@@ -778,6 +1019,59 @@ class DartStore:
                     None if row.operating_income is None else float(row.operating_income)
                 ),
                 debt_ratio=None if row.debt_ratio is None else float(row.debt_ratio),
+            )
+            for row in rows
+        ]
+
+    async def fetch_asfiled_history_for_export(
+        self, codes: Sequence[str] | None, as_of: date
+    ) -> list[ExportPitRow]:
+        """`rcept_dt <= as_of`인 as-filed 원공시 이력을 export용으로 돌려준다."""
+        if codes is not None and not codes:
+            return []
+        document = self.tables.asfiled_document
+        metric = self.tables.asfiled_metric
+        statement = (
+            sa.select(
+                document.c.stock_code,
+                document.c.rcept_dt,
+                metric.c.operating_income,
+                metric.c.debt_ratio,
+                document.c.rcept_no,
+                document.c.bsns_year,
+                document.c.reprt_code,
+                metric.c.fs_div,
+            )
+            .join(metric, metric.c.rcept_no == document.c.rcept_no)
+            .where(
+                document.c.stock_code.is_not(None),
+                document.c.rcept_dt <= as_of,
+                metric.c.parse_method == "xbrl",
+            )
+        )
+        if codes is not None:
+            statement = statement.where(document.c.stock_code.in_(codes))
+        statement = statement.order_by(
+            document.c.stock_code.asc(),
+            document.c.rcept_dt.asc(),
+            sa.case((metric.c.fs_div == "CFS", 0), else_=1),
+            document.c.rcept_no.desc(),
+        )
+        async with self.session_factory() as session:
+            rows = (await session.execute(statement)).all()
+        return [
+            ExportPitRow(
+                code=str(row.stock_code),
+                available_date=row.rcept_dt,
+                operating_income=(
+                    None if row.operating_income is None else float(row.operating_income)
+                ),
+                debt_ratio=None if row.debt_ratio is None else float(row.debt_ratio),
+                rcept_no=str(row.rcept_no),
+                bsns_year=int(row.bsns_year),
+                reprt_code=str(row.reprt_code),
+                fs_div=str(row.fs_div),
+                is_correction=False,
             )
             for row in rows
         ]

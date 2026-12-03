@@ -93,6 +93,7 @@ class AuditResult:
     plan: dict[str, Any]
     corrections: dict[str, Any]
     integrity: dict[str, Any]
+    cross_source: dict[str, Any]
     quota: dict[str, Any]
     verdict: dict[str, Any]
 
@@ -109,6 +110,7 @@ class AuditResult:
             "plan": self.plan,
             "corrections": self.corrections,
             "integrity": self.integrity,
+            "cross_source": self.cross_source,
             "quota": self.quota,
             "verdict": self.verdict,
         }
@@ -361,6 +363,25 @@ async def _fetch_counts(engine: AsyncEngine) -> dict[str, list[dict[str, Any]]]:
                 GROUP BY 1, 2, 3
             ) grouped
         """,
+        "cross_source": """
+            WITH filings AS (
+                SELECT DISTINCT rcept_no, rcept_dt, bsns_year, reprt_code
+                FROM dart.filing
+            )
+            SELECT count(*) AS matched,
+                   count(*) FILTER (WHERE filings.rcept_dt <> events.rcept_dt)
+                       AS date_mismatch,
+                   count(*) FILTER (
+                       WHERE events.bsns_year IS NOT NULL
+                         AND filings.bsns_year <> events.bsns_year
+                   ) AS year_mismatch,
+                   count(*) FILTER (
+                       WHERE events.reprt_code IS NOT NULL
+                         AND filings.reprt_code <> events.reprt_code
+                   ) AS report_mismatch
+            FROM filings
+            JOIN dart.filing_event events ON events.rcept_no = filings.rcept_no
+        """,
         "integrity": """
             SELECT
                 (SELECT count(*) FROM dart.filing
@@ -433,23 +454,31 @@ def _corrections(
 def _verdict(
     coverage: Sequence[CoverageRow], plan: dict[str, Any], integrity: dict[str, Any]
 ) -> dict[str, Any]:
-    """Stage 1 게이트에 쓸 준비 상태를 판정한다."""
+    """수집 완료 여부와 참고용 커버리지를 판정한다.
+
+    수집 완료 기준은 남은 과제 0·오류 0·OOS 사업연도 0이다. OpenDART가
+    `no_data`로 응답한 종목-연도는 미수집이 아니므로 완료 조건에서 제외한다.
+    """
     weakest = min(coverage, key=lambda row: row.coverage_of_mapped, default=None)
-    coverage_ready = bool(coverage) and all(
+    remaining = int(plan.get("tasks_remaining") or 0)
+    errors = sum(row.error for row in coverage)
+    collection_complete = remaining == 0 and errors == 0
+    oos_clean = not (integrity.get("filing_oos_years") or 0)
+    coverage_threshold_met = bool(coverage) and all(
         row.coverage_of_mapped >= READY_COVERAGE for row in coverage
     )
-    oos_clean = not (integrity.get("filing_oos_years") or 0)
     return {
-        "ready": coverage_ready and oos_clean,
-        "coverage_ready": coverage_ready,
+        "ready": collection_complete and oos_clean,
+        "collection_complete": collection_complete,
+        "coverage_threshold_met": coverage_threshold_met,
         "oos_clean": oos_clean,
         "threshold": READY_COVERAGE,
         "weakest_year": None if weakest is None else weakest.year,
         "weakest_coverage_of_mapped": (
             0.0 if weakest is None else round(weakest.coverage_of_mapped, 4)
         ),
-        "remaining_pending": int(plan.get("tasks_remaining") or 0),
-        "remaining_error": sum(row.error for row in coverage),
+        "remaining_pending": remaining,
+        "remaining_error": errors,
         "success_total": sum(row.success for row in coverage),
     }
 
@@ -465,6 +494,7 @@ def render_markdown(result: AuditResult) -> str:
     filings = result.filings
     corrections = result.corrections
     integrity = result.integrity
+    cross_source = result.cross_source
     plan = result.plan
     verdict = result.verdict
     lines = [
@@ -474,10 +504,12 @@ def render_markdown(result: AuditResult) -> str:
         f"- 대상 사업연도: `{min(result.years)}~{max(result.years)}` "
         f"(보고서 코드 `{ANNUAL_REPORT_CODE}`)",
         f"- 준비 상태: **{'READY' if verdict['ready'] else 'NOT READY'}** "
-        f"(기준: 연도별 매핑 커버리지 {_fmt_pct(verdict['threshold'])}, "
-        f"OOS 사업연도 0건)",
+        f"(남은 과제 {plan['tasks_remaining']:,}, 오류 {verdict['remaining_error']:,}, "
+        f"OOS 사업연도 {'0' if verdict['oos_clean'] else 'CHECK'})",
         f"- 수집 계획: **{plan['tasks_complete']:,} / {plan['tasks_total']:,} 완료**, "
         f"남은 과제 **{plan['tasks_remaining']:,}**",
+        f"- 매핑 커버리지(참고): 최약 **{verdict['weakest_year']}** "
+        f"{_fmt_pct(verdict['weakest_coverage_of_mapped'])} — 나머지는 OpenDART `no_data`",
         "",
         "## 1. 코퍼스",
         "",
@@ -554,6 +586,16 @@ def render_markdown(result: AuditResult) -> str:
         f"| `rcept_dt` ≠ `rcept_no[:8]` (`filing_event`) | "
         f"{integrity.get('event_date_mismatch') or 0:,} | "
         f"{'OK' if not integrity.get('event_date_mismatch') else 'CHECK'} |",
+        f"| `filing`↔`filing_event` 접수일 불일치 "
+        f"(교차 {cross_source.get('matched') or 0:,}건) | "
+        f"{cross_source.get('date_mismatch') or 0:,} | "
+        f"{'OK' if not cross_source.get('date_mismatch') else 'CHECK'} |",
+        f"| `filing`↔`filing_event` 사업연도 불일치 | "
+        f"{cross_source.get('year_mismatch') or 0:,} | "
+        f"{'OK' if not cross_source.get('year_mismatch') else 'CHECK'} |",
+        f"| `filing`↔`filing_event` 보고서코드 불일치 | "
+        f"{cross_source.get('report_mismatch') or 0:,} | "
+        f"{'OK' if not cross_source.get('report_mismatch') else 'CHECK'} |",
         f"| OOS 사업연도(> {max(result.years)}) `filing` | "
         f"{integrity.get('filing_oos_years') or 0:,} | "
         f"{'OK' if not integrity.get('filing_oos_years') else 'FAIL'} |",
@@ -613,6 +655,7 @@ async def run_audit(args: argparse.Namespace) -> AuditResult:
         corp_years = _coerce("corp_years", payloads)
         corp_year_reports = _coerce("corp_year_reports", payloads)
         integrity = _coerce("integrity", payloads)
+        cross_source = _coerce("cross_source", payloads)
         census_rows = _coerce("census", payloads)
 
         async with engine.connect() as connection:
@@ -688,6 +731,7 @@ async def run_audit(args: argparse.Namespace) -> AuditResult:
             plan=plan,
             corrections=corrections,
             integrity=integrity,
+            cross_source=cross_source,
             quota=quota,
             verdict=_verdict(coverage, plan, integrity),
         )

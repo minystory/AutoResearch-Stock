@@ -94,6 +94,10 @@ class DartQuotaApiError(DartApiError):
     """OpenDART가 `status=020`(요청 제한 초과)을 반환했을 때 발생한다."""
 
 
+class DartNoDataError(DartApiError):
+    """OpenDART가 `status=013`(자료 없음)을 반환했을 때 발생한다."""
+
+
 @dataclass(frozen=True, slots=True)
 class FinancialStats:
     """financial 수집 실행 요약."""
@@ -154,6 +158,28 @@ def _parse_yyyymmdd(raw_value: object) -> date | None:
         return date(int(text[0:4]), int(text[4:6]), int(text[6:8]))
     except ValueError:
         return None
+
+
+def _document_error_status(content: bytes) -> str | None:
+    """`document.xml` 오류 응답(JSON/XML)에서 상태 코드를 읽는다."""
+    try:
+        payload: object = json.loads(content.decode("utf-8", errors="replace"))
+    except ValueError:
+        payload = None
+    if isinstance(payload, dict):
+        status = str(payload.get("status") or "").strip()
+        if status:
+            return status
+    try:
+        root = ElementTree.fromstring(content)
+    except ElementTree.ParseError:
+        return None
+    for tag in ("status", "result", "code"):
+        node = root.find(f".//{tag}")
+        text = "" if node is None or node.text is None else node.text.strip()
+        if text:
+            return text
+    return None
 
 
 def _extract_corp_code_xml(xml_bytes_or_zip: bytes) -> bytes:
@@ -447,6 +473,48 @@ class OpenDartClient:
         """`corpCode.xml` ZIP 원본 바이트를 가져온다."""
         response = await self._request("corpCode.xml", {})
         return response.content
+
+    async def _fetch_zip(
+        self,
+        path: str,
+        params: Mapping[str, str | int],
+    ) -> tuple[bytes, str]:
+        """ZIP 응답과 마스킹된 출처 URL을 돌려준다.
+
+        ZIP이 아니면 오류 payload의 상태 코드를 읽어 `013`은
+        `DartNoDataError`, `020`은 `DartQuotaApiError`로 구분한다.
+        """
+        response = await self._request(path, params)
+        source_url = sanitize_url(str(response.request.url))
+        content = response.content
+        if zipfile.is_zipfile(io.BytesIO(content)):
+            return content, source_url
+        status = _document_error_status(content)
+        if status in {"013", "014"}:
+            raise DartNoDataError(status, f"OpenDART no data: {source_url}")
+        if status == "020":
+            raise DartQuotaApiError(status, f"OpenDART quota exceeded: {source_url}")
+        raise DartApiError(
+            status or "invalid_document",
+            f"OpenDART document invalid: {source_url}",
+        )
+
+    async def fetch_document_zip(self, rcept_no: str) -> tuple[bytes, str]:
+        """`document.xml` 원문 ZIP과 마스킹된 출처 URL을 돌려준다."""
+        validated, _ = validate_rcept_no(rcept_no)
+        return await self._fetch_zip("document.xml", {"rcept_no": validated})
+
+    async def fetch_xbrl_zip(
+        self,
+        rcept_no: str,
+        reprt_code: str,
+    ) -> tuple[bytes, str]:
+        """`fnlttXbrl.xml` XBRL ZIP과 마스킹된 출처 URL을 돌려준다."""
+        validated, _ = validate_rcept_no(rcept_no)
+        return await self._fetch_zip(
+            "fnlttXbrl.xml",
+            {"rcept_no": validated, "reprt_code": reprt_code},
+        )
 
     async def fetch_list_page(
         self,

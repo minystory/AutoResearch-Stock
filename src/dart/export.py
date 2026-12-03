@@ -18,6 +18,7 @@ from src.dart.schema import SCHEMA_VERSION
 from src.dart.store import DartStore, ExportPitRow
 
 REVISION_MODE = "restated_only"
+REVISION_MODE_AS_FILED = "as_filed"
 SOURCE = "dart"
 _KST = timezone(timedelta(hours=9))
 
@@ -108,13 +109,14 @@ def _generated_at_kst() -> str:
     return datetime.now(_KST).isoformat(timespec="seconds")
 
 
-async def export_dart_pit_from_store(
+async def export_dart_pit_from_store(  # noqa: PLR0913 — export 설정 묶음
     store: DartStore,
     *,
     as_of: date,
     codes: Sequence[str] | None,
     out_path: Path,
     manifest_path: Path | None = None,
+    revision_mode: str = REVISION_MODE,
 ) -> ExportManifest:
     """`rcept_dt <= as_of` 전체 이력을 중복 제거해 JSON·manifest로 저장한다.
 
@@ -125,16 +127,28 @@ async def export_dart_pit_from_store(
         out_path: 레코드 JSON 리스트 출력 경로.
         manifest_path: manifest 출력 경로. `None`이면 `out_path`의
             접미사를 `.manifest.json`으로 바꾼 경로.
+        revision_mode: `restated_only`(Phase 1) 또는 `as_filed`(Phase 1.5,
+            정정된 기업-연도는 원공시, 나머지는 restated 값으로 병합).
 
     Returns:
         방금 기록한 manifest.
     """
-    rows = await store.fetch_history_for_export(codes, as_of)
+    if revision_mode == REVISION_MODE_AS_FILED:
+        asfiled_rows = await store.fetch_asfiled_history_for_export(codes, as_of)
+        covered = {(row.code, row.bsns_year) for row in asfiled_rows}
+        restated_rows = await store.fetch_history_for_export(codes, as_of)
+        rows = asfiled_rows + [
+            row for row in restated_rows if (row.code, row.bsns_year) not in covered
+        ]
+    elif revision_mode == REVISION_MODE:
+        rows = await store.fetch_history_for_export(codes, as_of)
+    else:
+        raise ValueError(f"unsupported revision_mode: {revision_mode}")
     exported = dedupe_and_sort_export_rows(rows)
     data = _write_json(out_path, [_row_payload(row) for row in exported])
     manifest = ExportManifest(
         schema_version=SCHEMA_VERSION,
-        revision_mode=REVISION_MODE,
+        revision_mode=revision_mode,
         as_of=as_of.isoformat(),
         generated_at=_generated_at_kst(),
         record_count=len(exported),

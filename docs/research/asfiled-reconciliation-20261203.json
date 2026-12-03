@@ -1,0 +1,472 @@
+{
+  "asfiled_metrics": 7799,
+  "matched": 4304,
+  "unmatched": 3495,
+  "threshold": 0.01,
+  "overall": {
+    "operating_income": {
+      "comparable": 4275,
+      "changed": 503,
+      "material": 456,
+      "material_rate": 0.1067,
+      "sign_flip": 31,
+      "median_gap": 0.211669,
+      "max_gap": 999999.0
+    },
+    "liabilities": {
+      "comparable": 4292,
+      "changed": 572,
+      "material": 393,
+      "material_rate": 0.0916,
+      "sign_flip": 0,
+      "median_gap": 0.030085,
+      "max_gap": 999999.0
+    },
+    "equity": {
+      "comparable": 4270,
+      "changed": 729,
+      "material": 582,
+      "material_rate": 0.1363,
+      "sign_flip": 8,
+      "median_gap": 0.03961,
+      "max_gap": 1003813.051602
+    },
+    "debt_ratio": {
+      "comparable": 4265,
+      "changed": 708,
+      "material": 587,
+      "material_rate": 0.1376,
+      "sign_flip": 0,
+      "median_gap": 0.05386,
+      "max_gap": 1.394329
+    }
+  },
+  "by_fs_div": {
+    "CFS": {
+      "rows": 3507,
+      "fields": {
+        "operating_income": {
+          "comparable": 3486,
+          "changed": 401,
+          "material": 361,
+          "material_rate": 0.1036,
+          "sign_flip": 22,
+          "median_gap": 0.178469,
+          "max_gap": 999999.0
+        },
+        "liabilities": {
+          "comparable": 3496,
+          "changed": 470,
+          "material": 321,
+          "material_rate": 0.0918,
+          "sign_flip": 0,
+          "median_gap": 0.027937,
+          "max_gap": 999999.0
+        },
+        "equity": {
+          "comparable": 3480,
+          "changed": 602,
+          "material": 473,
+          "material_rate": 0.1359,
+          "sign_flip": 6,
+          "median_gap": 0.03657,
+          "max_gap": 1003813.051602
+        },
+        "debt_ratio": {
+          "comparable": 3475,
+          "changed": 591,
+          "material": 483,
+          "material_rate": 0.139,
+          "sign_flip": 0,
+          "median_gap": 0.049364,
+          "max_gap": 1.394329
+        }
+      }
+    },
+    "OFS": {
+      "rows": 797,
+      "fields": {
+        "operating_income": {
+          "comparable": 789,
+          "changed": 102,
+          "material": 95,
+          "material_rate": 0.1204,
+          "sign_flip": 9,
+          "median_gap": 0.343506,
+          "max_gap": 999999.0
+        },
+        "liabilities": {
+          "comparable": 796,
+          "changed": 102,
+          "material": 72,
+          "material_rate": 0.0905,
+          "sign_flip": 0,
+          "median_gap": 0.055003,
+          "max_gap": 999999.0
+        },
+        "equity": {
+          "comparable": 790,
+          "changed": 127,
+          "material": 109,
+          "material_rate": 0.138,
+          "sign_flip": 2,
+          "median_gap": 0.061621,
+          "max_gap": 999999.0
+        },
+        "debt_ratio": {
+          "comparable": 790,
+          "changed": 117,
+          "material": 104,
+          "material_rate": 0.1316,
+          "sign_flip": 0,
+          "median_gap": 0.078425,
+          "max_gap": 0.999977
+        }
+      }
+    }
+  },
+  "by_year_cfs": {
+    "2015": {
+      "operating_income": {
+        "comparable": 421,
+        "changed": 45,
+        "material": 41,
+        "material_rate": 0.0974,
+        "sign_flip": 0,
+        "median_gap": 0.108456,
+        "max_gap": 999999.0
+      },
+      "liabilities": {
+        "comparable": 426,
+        "changed": 46,
+        "material": 36,
+        "material_rate": 0.0845,
+        "sign_flip": 0,
+        "median_gap": 0.035062,
+        "max_gap": 999999.0
+      },
+      "equity": {
+        "comparable": 416,
+        "changed": 51,
+        "material": 43,
+        "material_rate": 0.1034,
+        "sign_flip": 0,
+        "median_gap": 0.032905,
+        "max_gap": 999999.0
+      },
+      "debt_ratio": {
+        "comparable": 416,
+        "changed": 53,
+        "material": 44,
+        "material_rate": 0.1058,
+        "sign_flip": 0,
+        "median_gap": 0.050383,
+        "max_gap": 1.394329
+      }
+    },
+    "2016": {
+      "operating_income": {
+        "comparable": 276,
+        "changed": 48,
+        "material": 43,
+        "material_rate": 0.1558,
+        "sign_flip": 2,
+        "median_gap": 0.124709,
+        "max_gap": 2.185821
+      },
+      "liabilities": {
+        "comparable": 279,
+        "changed": 53,
+        "material": 33,
+        "material_rate": 0.1183,
+        "sign_flip": 0,
+        "median_gap": 0.028504,
+        "max_gap": 0.922271
+      },
+      "equity": {
+        "comparable": 278,
+        "changed": 70,
+        "material": 51,
+        "material_rate": 0.1835,
+        "sign_flip": 0,
+        "median_gap": 0.031785,
+        "max_gap": 10.730854
+      },
+      "debt_ratio": {
+        "comparable": 277,
+        "changed": 72,
+        "material": 55,
+        "material_rate": 0.1986,
+        "sign_flip": 0,
+        "median_gap": 0.040821,
+        "max_gap": 0.975005
+      }
+    },
+    "2017": {
+      "operating_income": {
+        "comparable": 361,
+        "changed": 55,
+        "material": 53,
+        "material_rate": 0.1468,
+        "sign_flip": 6,
+        "median_gap": 0.186377,
+        "max_gap": 999999.0
+      },
+      "liabilities": {
+        "comparable": 359,
+        "changed": 53,
+        "material": 36,
+        "material_rate": 0.1003,
+        "sign_flip": 0,
+        "median_gap": 0.052817,
+        "max_gap": 999999.0
+      },
+      "equity": {
+        "comparable": 356,
+        "changed": 76,
+        "material": 62,
+        "material_rate": 0.1742,
+        "sign_flip": 0,
+        "median_gap": 0.06082,
+        "max_gap": 999999.0
+      },
+      "debt_ratio": {
+        "comparable": 355,
+        "changed": 74,
+        "material": 62,
+        "material_rate": 0.1746,
+        "sign_flip": 0,
+        "median_gap": 0.063539,
+        "max_gap": 0.64194
+      }
+    },
+    "2018": {
+      "operating_income": {
+        "comparable": 352,
+        "changed": 51,
+        "material": 44,
+        "material_rate": 0.125,
+        "sign_flip": 3,
+        "median_gap": 0.142679,
+        "max_gap": 999.0
+      },
+      "liabilities": {
+        "comparable": 356,
+        "changed": 63,
+        "material": 36,
+        "material_rate": 0.1011,
+        "sign_flip": 0,
+        "median_gap": 0.01367,
+        "max_gap": 999.0
+      },
+      "equity": {
+        "comparable": 351,
+        "changed": 79,
+        "material": 60,
+        "material_rate": 0.1709,
+        "sign_flip": 0,
+        "median_gap": 0.028772,
+        "max_gap": 999.0
+      },
+      "debt_ratio": {
+        "comparable": 351,
+        "changed": 80,
+        "material": 64,
+        "material_rate": 0.1823,
+        "sign_flip": 0,
+        "median_gap": 0.036171,
+        "max_gap": 0.907647
+      }
+    },
+    "2019": {
+      "operating_income": {
+        "comparable": 291,
+        "changed": 63,
+        "material": 53,
+        "material_rate": 0.1821,
+        "sign_flip": 4,
+        "median_gap": 0.178469,
+        "max_gap": 999999.0
+      },
+      "liabilities": {
+        "comparable": 291,
+        "changed": 84,
+        "material": 53,
+        "material_rate": 0.1821,
+        "sign_flip": 0,
+        "median_gap": 0.018075,
+        "max_gap": 999999.0
+      },
+      "equity": {
+        "comparable": 292,
+        "changed": 103,
+        "material": 78,
+        "material_rate": 0.2671,
+        "sign_flip": 2,
+        "median_gap": 0.028086,
+        "max_gap": 999999.0
+      },
+      "debt_ratio": {
+        "comparable": 291,
+        "changed": 105,
+        "material": 87,
+        "material_rate": 0.299,
+        "sign_flip": 0,
+        "median_gap": 0.040738,
+        "max_gap": 0.999036
+      }
+    },
+    "2020": {
+      "operating_income": {
+        "comparable": 451,
+        "changed": 37,
+        "material": 34,
+        "material_rate": 0.0754,
+        "sign_flip": 3,
+        "median_gap": 0.412294,
+        "max_gap": 999999.0
+      },
+      "liabilities": {
+        "comparable": 452,
+        "changed": 45,
+        "material": 31,
+        "material_rate": 0.0686,
+        "sign_flip": 0,
+        "median_gap": 0.037799,
+        "max_gap": 999999.0
+      },
+      "equity": {
+        "comparable": 452,
+        "changed": 62,
+        "material": 46,
+        "material_rate": 0.1018,
+        "sign_flip": 0,
+        "median_gap": 0.041405,
+        "max_gap": 999999.0
+      },
+      "debt_ratio": {
+        "comparable": 452,
+        "changed": 55,
+        "material": 41,
+        "material_rate": 0.0907,
+        "sign_flip": 0,
+        "median_gap": 0.05371,
+        "max_gap": 0.582573
+      }
+    },
+    "2021": {
+      "operating_income": {
+        "comparable": 549,
+        "changed": 38,
+        "material": 33,
+        "material_rate": 0.0601,
+        "sign_flip": 2,
+        "median_gap": 0.230314,
+        "max_gap": 999999.0
+      },
+      "liabilities": {
+        "comparable": 548,
+        "changed": 48,
+        "material": 37,
+        "material_rate": 0.0675,
+        "sign_flip": 0,
+        "median_gap": 0.030667,
+        "max_gap": 999999.0
+      },
+      "equity": {
+        "comparable": 549,
+        "changed": 64,
+        "material": 51,
+        "material_rate": 0.0929,
+        "sign_flip": 1,
+        "median_gap": 0.053818,
+        "max_gap": 999999.0
+      },
+      "debt_ratio": {
+        "comparable": 548,
+        "changed": 61,
+        "material": 53,
+        "material_rate": 0.0967,
+        "sign_flip": 0,
+        "median_gap": 0.063383,
+        "max_gap": 0.999912
+      }
+    },
+    "2022": {
+      "operating_income": {
+        "comparable": 391,
+        "changed": 40,
+        "material": 36,
+        "material_rate": 0.0921,
+        "sign_flip": 0,
+        "median_gap": 0.23085,
+        "max_gap": 999999.0
+      },
+      "liabilities": {
+        "comparable": 391,
+        "changed": 47,
+        "material": 35,
+        "material_rate": 0.0895,
+        "sign_flip": 0,
+        "median_gap": 0.045149,
+        "max_gap": 999999.0
+      },
+      "equity": {
+        "comparable": 392,
+        "changed": 57,
+        "material": 48,
+        "material_rate": 0.1224,
+        "sign_flip": 3,
+        "median_gap": 0.070663,
+        "max_gap": 999999.0
+      },
+      "debt_ratio": {
+        "comparable": 391,
+        "changed": 54,
+        "material": 47,
+        "material_rate": 0.1202,
+        "sign_flip": 0,
+        "median_gap": 0.075391,
+        "max_gap": 0.999962
+      }
+    },
+    "2023": {
+      "operating_income": {
+        "comparable": 394,
+        "changed": 24,
+        "material": 24,
+        "material_rate": 0.0609,
+        "sign_flip": 2,
+        "median_gap": 0.739782,
+        "max_gap": 999999.0
+      },
+      "liabilities": {
+        "comparable": 394,
+        "changed": 31,
+        "material": 24,
+        "material_rate": 0.0609,
+        "sign_flip": 0,
+        "median_gap": 0.034102,
+        "max_gap": 999999.0
+      },
+      "equity": {
+        "comparable": 394,
+        "changed": 40,
+        "material": 34,
+        "material_rate": 0.0863,
+        "sign_flip": 0,
+        "median_gap": 0.044408,
+        "max_gap": 1003813.051602
+      },
+      "debt_ratio": {
+        "comparable": 394,
+        "changed": 37,
+        "material": 30,
+        "material_rate": 0.0761,
+        "sign_flip": 0,
+        "median_gap": 0.035411,
+        "max_gap": 0.390569
+      }
+    }
+  }
+}

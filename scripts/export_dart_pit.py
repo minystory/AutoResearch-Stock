@@ -46,6 +46,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="pkl 캐시 디렉터리(파일명이 종목코드)",
     )
     parser.add_argument("--db-url", help="DB URL(미지정 시 DART_DB_URL, DB_URL)")
+    parser.add_argument(
+        "--revision-mode",
+        choices=("restated_only", "as_filed"),
+        default="restated_only",
+        help="restated_only(Phase 1) 또는 as_filed(Phase 1.5)",
+    )
     parser.add_argument("--out", type=Path, required=True, help="레코드 JSON 리스트 출력 경로")
     parser.add_argument(
         "--manifest",
@@ -107,6 +113,7 @@ async def run_export_cli(argv: Sequence[str] | None = None) -> int:
             codes=codes,
             out_path=args.out,
             manifest_path=args.manifest,
+            revision_mode=args.revision_mode,
         )
     except Exception as exc:  # 조회·쓰기 실패를 설정 오류 종료 코드로 변환
         logger.error("dart export failed type=%s", type(exc).__name__)

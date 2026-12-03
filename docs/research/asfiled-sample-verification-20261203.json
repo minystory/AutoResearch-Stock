@@ -1,0 +1,297 @@
+{
+  "samples": 20,
+  "counts": {
+    "match": 2,
+    "mismatch": 7,
+    "fs_missing": 7,
+    "parse_failed": 4
+  },
+  "checks": [
+    {
+      "rcept_no": "20150629000211",
+      "bsns_year": 2015,
+      "fs_div": "CFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true,
+        "debt_ratio": true
+      },
+      "xbrl": {
+        "operating_income": -2859680454,
+        "liabilities": 25595681714,
+        "equity": 131606595084,
+        "debt_ratio": 19.44863150487493
+      },
+      "document": {
+        "operating_income": -2859680000,
+        "liabilities": 25595682000,
+        "equity": 131606595000,
+        "debt_ratio": 19.44863173460266
+      }
+    },
+    {
+      "rcept_no": "20160330001910",
+      "bsns_year": 2015,
+      "fs_div": "OFS",
+      "result": "mismatch",
+      "fields": {
+        "operating_income": false,
+        "liabilities": null,
+        "equity": null,
+        "debt_ratio": null
+      },
+      "xbrl": {
+        "operating_income": -3437503986,
+        "liabilities": 28144092933,
+        "equity": 22633295268,
+        "debt_ratio": 124.34818969021899
+      },
+      "document": {
+        "operating_income": -3437503986000,
+        "liabilities": null,
+        "equity": null,
+        "debt_ratio": null
+      }
+    },
+    {
+      "rcept_no": "20160330003861",
+      "bsns_year": 2015,
+      "fs_div": "CFS",
+      "result": "mismatch",
+      "fields": {
+        "operating_income": false,
+        "liabilities": false,
+        "equity": false,
+        "debt_ratio": true
+      },
+      "xbrl": {
+        "operating_income": 159801098072,
+        "liabilities": 874753138135,
+        "equity": 2950098391168,
+        "debt_ratio": 29.651659780359687
+      },
+      "document": {
+        "operating_income": 159801,
+        "liabilities": 874753,
+        "equity": 2950098,
+        "debt_ratio": 29.65165902963224
+      }
+    },
+    {
+      "rcept_no": "20170331001419",
+      "bsns_year": 2016,
+      "fs_div": "CFS",
+      "result": "fs_missing"
+    },
+    {
+      "rcept_no": "20170331005452",
+      "bsns_year": 2016,
+      "fs_div": "CFS",
+      "result": "parse_failed",
+      "error": "ValueError"
+    },
+    {
+      "rcept_no": "20180330003869",
+      "bsns_year": 2017,
+      "fs_div": "CFS",
+      "result": "mismatch",
+      "fields": {
+        "operating_income": false,
+        "liabilities": false,
+        "equity": false,
+        "debt_ratio": true
+      },
+      "xbrl": {
+        "operating_income": 658290113,
+        "liabilities": 27074324252,
+        "equity": 38951690591,
+        "debt_ratio": 69.50744330017777
+      },
+      "document": {
+        "operating_income": 658,
+        "liabilities": 27074,
+        "equity": 38952,
+        "debt_ratio": 69.50605873896077
+      }
+    },
+    {
+      "rcept_no": "20180402004924",
+      "bsns_year": 2017,
+      "fs_div": "OFS",
+      "result": "mismatch",
+      "fields": {
+        "operating_income": null,
+        "liabilities": false,
+        "equity": false,
+        "debt_ratio": true
+      },
+      "xbrl": {
+        "operating_income": 1198046708,
+        "liabilities": 21203473069,
+        "equity": 6031165175,
+        "debt_ratio": 351.5651197365856
+      },
+      "document": {
+        "operating_income": null,
+        "liabilities": 21203473069000,
+        "equity": 6031165175000,
+        "debt_ratio": 351.5651197365856
+      }
+    },
+    {
+      "rcept_no": "20190401002146",
+      "bsns_year": 2018,
+      "fs_div": "OFS",
+      "result": "mismatch",
+      "fields": {
+        "operating_income": false,
+        "liabilities": false,
+        "equity": false,
+        "debt_ratio": true
+      },
+      "xbrl": {
+        "operating_income": 7008984222,
+        "liabilities": 36857868771,
+        "equity": 147661659879,
+        "debt_ratio": 24.961028340872534
+      },
+      "document": {
+        "operating_income": 7009000,
+        "liabilities": 36858000,
+        "equity": 147662000,
+        "debt_ratio": 24.961059717462856
+      }
+    },
+    {
+      "rcept_no": "20190401005113",
+      "bsns_year": 2018,
+      "fs_div": "CFS",
+      "result": "parse_failed",
+      "error": "ValueError"
+    },
+    {
+      "rcept_no": "20200330003407",
+      "bsns_year": 2019,
+      "fs_div": "CFS",
+      "result": "fs_missing"
+    },
+    {
+      "rcept_no": "20210317000421",
+      "bsns_year": 2020,
+      "fs_div": "CFS",
+      "result": "fs_missing"
+    },
+    {
+      "rcept_no": "20210319001106",
+      "bsns_year": 2020,
+      "fs_div": "CFS",
+      "result": "fs_missing"
+    },
+    {
+      "rcept_no": "20210329001169",
+      "bsns_year": 2020,
+      "fs_div": "CFS",
+      "result": "fs_missing"
+    },
+    {
+      "rcept_no": "20220317001293",
+      "bsns_year": 2021,
+      "fs_div": "CFS",
+      "result": "fs_missing"
+    },
+    {
+      "rcept_no": "20220322000312",
+      "bsns_year": 2021,
+      "fs_div": "OFS",
+      "result": "mismatch",
+      "fields": {
+        "operating_income": null,
+        "liabilities": false,
+        "equity": false,
+        "debt_ratio": true
+      },
+      "xbrl": {
+        "operating_income": 12217569129,
+        "liabilities": 78837067773,
+        "equity": 167232335925,
+        "debt_ratio": 47.142239170991836
+      },
+      "document": {
+        "operating_income": null,
+        "liabilities": 78837067773000,
+        "equity": 167232335925000,
+        "debt_ratio": 47.142239170991836
+      }
+    },
+    {
+      "rcept_no": "20230302000630",
+      "bsns_year": 2022,
+      "fs_div": "CFS",
+      "result": "match",
+      "fields": {
+        "operating_income": true,
+        "liabilities": true,
+        "equity": true,
+        "debt_ratio": true
+      },
+      "xbrl": {
+        "operating_income": 53800859859,
+        "liabilities": 802491626000,
+        "equity": 625521811283,
+        "debt_ratio": 128.29154979488555
+      },
+      "document": {
+        "operating_income": 53801000000,
+        "liabilities": 802492000000,
+        "equity": 625522000000,
+        "debt_ratio": 128.29157088000102
+      }
+    },
+    {
+      "rcept_no": "20230321001233",
+      "bsns_year": 2022,
+      "fs_div": "CFS",
+      "result": "fs_missing"
+    },
+    {
+      "rcept_no": "20230615000156",
+      "bsns_year": 2023,
+      "fs_div": "OFS",
+      "result": "parse_failed",
+      "error": "ValueError"
+    },
+    {
+      "rcept_no": "20240320000957",
+      "bsns_year": 2023,
+      "fs_div": "CFS",
+      "result": "mismatch",
+      "fields": {
+        "operating_income": false,
+        "liabilities": false,
+        "equity": false,
+        "debt_ratio": false
+      },
+      "xbrl": {
+        "operating_income": 5736203424,
+        "liabilities": 48712205334,
+        "equity": 65478755536,
+        "debt_ratio": 74.3939082764305
+      },
+      "document": {
+        "operating_income": 5164789000,
+        "liabilities": 17789178000,
+        "equity": 10139946000,
+        "debt_ratio": 175.43661475120282
+      }
+    },
+    {
+      "rcept_no": "20240401004557",
+      "bsns_year": 2023,
+      "fs_div": "CFS",
+      "result": "parse_failed",
+      "error": "ValueError"
+    }
+  ]
+}
