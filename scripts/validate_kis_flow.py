@@ -11,9 +11,10 @@ import argparse
 import json
 import logging
 import os
+import sys
 import time
 from collections.abc import Sequence
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -21,13 +22,11 @@ import httpx
 import pandas as pd
 from dotenv import load_dotenv
 
+from src.collector.investor_flow import _cache_path
 from src.collector.kis_flow import (
     DATE_COLUMN,
-    FOREIGN_COLUMN,
-    INSTITUTION_COLUMN,
     normalize_kis_investor_rows,
 )
-from src.collector.investor_flow import _cache_path
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
@@ -38,6 +37,7 @@ PAPER_BASE = "https://openapivts.koreainvestment.com:29443"
 TOKEN_CACHE = Path(r"C:\Users\jismm\AppData\Local\Temp\opencode\kis_token_cache.json")
 WINDOW_DAYS = 25
 REQUEST_INTERVAL = 0.25
+DATE_TOKEN_LENGTH = 8
 EXIT_OK = 0
 EXIT_ERROR = 4
 
@@ -121,7 +121,7 @@ def _fetch_window(
     return list(payload.get("output2") or [])
 
 
-def _fetch_range(
+def _fetch_range(  # noqa: PLR0913 — 수집 입력 묶음
     client: httpx.Client,
     token: str,
     appkey: str,
@@ -136,7 +136,7 @@ def _fetch_range(
         window = _fetch_window(client, token, appkey, ticker, anchor)
         for row in window:
             raw_date = str(row.get(DATE_COLUMN, ""))
-            if len(raw_date) != 8 or not raw_date.isdigit():
+            if len(raw_date) != DATE_TOKEN_LENGTH or not raw_date.isdigit():
                 continue
             row_date = date(int(raw_date[:4]), int(raw_date[4:6]), int(raw_date[6:8]))
             if start <= row_date <= end:
@@ -223,7 +223,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         "end": end.isoformat(),
         "out_dir": str(args.out_dir),
     }
-    print(json.dumps(summary, ensure_ascii=False))
+    sys.stdout.write(json.dumps(summary, ensure_ascii=False) + "\n")
 
 
 if __name__ == "__main__":
