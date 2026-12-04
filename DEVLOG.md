@@ -36,10 +36,16 @@ OOS 데이터를 사전 등록된 프로토콜과 동결 설정으로 1회 평�
 - [x] 데이터 무결성 — PIT export 중복 0, 패널 스모크 통과
 - [x] 결론 — defended_core 우위 유지, S-003 동결
 
+5. **Phase 3 판정**: KIS 토큰 발급이 모의·실전 도메인 모두 HTTP 403
+   (`EGW00103 유효하지 않은 AppKey`)으로 실패. API도 단일 날짜·페이지네이션 구조라
+   전 기간·전 종목 수집 비용이 과도하다. `flow_persistence_20`은 **`not_tested` 유지**,
+   Stage 2는 **FAIL 확정**. 근거: `docs/research/flow-not-tested-decision-20261204.md`.
+
 ### 미완료 / 다음 작업
-- KIS 수급(`flow_persistence_20`) 구현 또는 `not_tested` 수용 결정 → Stage 2 통과의 유일한 잔여 조건
+- 유효한 KIS 키·대체 수급 원천 확보 전까지 flow 재개하지 않는다.
 - defended_core DSR 0.9492(기준 0.95) — 추가 trial 없이 재평가하지 않는다.
 - OOS 전용(2024~2026) 보조 리포트는 선택 사항
+- S-003 동결·paper-only 유지
 
 ---
 ## [2026-12-04] 작업자: AI Agent (DeepSeek V4.1 Flash) — DART PIT Phase 1.5 마감: 백업·세션 상태 정리
