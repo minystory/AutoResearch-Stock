@@ -8,16 +8,19 @@ DART PIT Phase 1·1.5와 Hybrid v3 설정을 **동결한 상태**에서 2024-01-
 | 구간 | 기간 | 용도 |
 |---|---|---|
 | IS | 2016-01-01 ~ 2023-12-31 | 기존 결과(참조) |
-| OOS | 2024-01-01 ~ 2026-12-03 | 홀드아웃 |
-| 전체 | 2016-01-01 ~ 2026-12-03 | Stage 1/2 게이트(공식 1회) |
+| OOS | 2024-01-01 ~ 2026-12-02 | 홀드아웃 |
+| 전체 | 2016-01-01 ~ 2026-12-02 | Stage 1/2 게이트(공식 1회) |
 
 - `fresh_holdout_ok` 기준(2026-12-01 이후) 충족.
+- ETF 일봉은 OHLCV_DB가 2026-11-25에서 끊겨, 11-26~12-02 구간만 네이버 일봉으로 보충했다(주식은 12-03까지 DB).
 - OOS 전용 수치는 보조 리포트로만 산출하며, 설정 변경 근거로 사용하지 않는다.
 
 ## 3. 데이터
-- OHLCV: `data/shared_cache/krx_stocks_oos`, `krx_etf_oos` (2015-01-01~2026-12-03, OHLCV_DB export)
+- OHLCV: `data/shared_cache/krx_stocks_oos`, `krx_etf_oos` (2015-01-01~2026-12-02)
+  - 주식·시장: OHLCV_DB export
+  - ETF 꼬리(11-26~12-02): 네이버 일봉 보충
 - DART: FY2024·FY2025 연간 재무를 1회 수집, `restated_only`
-- PIT export: `--as-of 2026-12-03`
+- PIT export: `--as-of 2026-12-02`
 - 수집·export 후 데이터 체크섬을 기록한다.
 
 ## 4. 설정 동결
@@ -32,9 +35,9 @@ DART PIT Phase 1·1.5와 Hybrid v3 설정을 **동결한 상태**에서 2024-01-
 
 ## 5. 실행 규칙
 1. 공식 실행은 **1회**:
-   `--allow-oos --start 2016-01-01 --end 2026-12-03`
+   `--allow-oos --start 2016-01-01 --end 2026-12-02`
 2. OOS 전용 보조 실행(선택):
-   `--allow-oos --start 2024-01-01 --end 2026-12-03`
+   `--allow-oos --start 2024-01-01 --end 2026-12-02`
    - 같은 설정, 결과는 리포트에만 사용
 3. `experiment_ledger.jsonl`에 기록하고 SHA-256·설정 fingerprint를 남긴다.
 
