@@ -23,6 +23,7 @@ from scripts.export_shared_cache import (
 def test_strip_symbol_extracts_code() -> None:
     assert strip_symbol("stock:krx:005930@Asia/Seoul") == "005930"
     assert strip_symbol("stock:krx:102110@Asia/Seoul") == "102110"
+    assert strip_symbol("stock:krx:0001A0@Asia/Seoul") == "0001A0"
 
 
 def test_strip_symbol_rejects_unknown_format() -> None:

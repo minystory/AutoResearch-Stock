@@ -64,7 +64,12 @@ def strip_symbol(key: str) -> str:
     if len(parts) < SYMBOL_PARTS_MIN:
         raise ValueError(f"unknown symbol key: {key}")
     code = parts[-1].split("@")[0]
-    if not (len(code) == KRX_CODE_LEN and code.isdigit()):
+    if not (
+        len(code) == KRX_CODE_LEN
+        and code.isascii()
+        and code.isalnum()
+        and code == code.upper()
+    ):
         raise ValueError(f"unknown symbol key: {key}")
     return code
 
