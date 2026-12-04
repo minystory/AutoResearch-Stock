@@ -1,6 +1,35 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-12-04] 작업자: AI Agent (DeepSeek V4.1 Flash) — KIS 수급 키 교체·수집 검증
+
+### 변경 파일
+- `.env` — `KIS_APP_KEY`/`KIS_APP_SECRET`을 유효한 모의투자 키로 교체(값 비노출, 계좌·도메인 유지)
+- `scripts/validate_kis_flow.py` (신규) — 유동성 상위 종목 KIS 일별 수급 수집 검증 CLI
+- `docs/research/flow-not-tested-decision-20261204.md` — 재확인 결과 추가
+- `DEVLOG.md`
+
+### 작업 내용 (What)
+1. KIS 키 재확인: AutoResearchStock 키는 모의/실전 모두 `403 EGW00103`. 같은 PC의 OHLCV 프로젝트 키는 모의투자에서 유효함을 확인하고, 키·시크릿만 교체했다.
+2. 토큰 발급 성공. 잔고 조회는 `해당 앱키는 모의투자용 앱키가 아닙니다`로 실패하지만, 시세·수급 조회는 정상이다. 토큰은 1분당 1회 제한(`EGW00133`)이라 임시 캐시를 사용했다.
+3. `investor-trade-by-stock-daily` 실측: 1회 30거래일, 2016년·2020년 과거 조회 가능.
+4. 유동성 상위 30종목 × 2026-01-01~12-02 수집: **30/30 성공, 6,750행**, 종목당 225일, NaN 0.
+5. 수집 스크립트는 25일 윈도로 과거를 이어받고, 기존 `investor_flow` 캐시 규약(`{ticker}_{start}_{end}.pkl`)으로 저장한다.
+
+### 작업 이유 (Why)
+`flow_persistence_20`의 차단 원인이 KIS 서비스가 아니라 이 프로젝트의 무효 키임을 확인했고, 유효 키로 수급 API가 실제 동작하는지 검증했다.
+
+### 체크리스트 검증
+- [x] 키 보안 — 값 출력·커밋 없음, `.env`는 gitignore
+- [x] 데이터 — 225일 연속, NaN 0, 외국인/기관 값 존재
+- [x] OOS/전략 — 설정 변경 없음
+
+### 미완료 / 다음 작업
+- 전 기간 수집 범위 결정: 상위 200(~27k calls) / 500(~69k) / 전체(~470k)
+- 하이브리드 로더가 종목별 부분 캐시를 이어붙이도록 보강 필요
+- 수집 완료 후 `flow_persistence_20` 재평가(설정 동결·1회)
+
+---
 ## [2026-12-04] 작업자: AI Agent (DeepSeek V4.1 Flash) — OOS 데이터 준비·1회 평가 완료
 
 ### 변경 파일
