@@ -1,6 +1,47 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-12-04] 작업자: AI Agent (DeepSeek V4.1 Flash) — OOS 데이터 준비·1회 평가 완료
+
+### 변경 파일
+- `scripts/export_shared_cache.py`, `tests/test_export_shared_cache.py` — KRX 영숫자 코드 지원
+- `docs/research/oos-protocol-20261204.md` — OOS 프로토콜 사전 등록
+- `docs/research/hybrid-v3-oos-20261204.md/.json` — 공식 OOS 1회 결과
+- `DEVLOG.md`, `sessions/session_latest.json`
+
+### 작업 내용 (What)
+1. **OHLCV OOS 캐시**: OHLCV_DB에서 2015-01-01~2026-12-03을 export.
+   - 주식 3,453종목, ETF 7종. IS 유니버스 3,091 + 2024년 이후 신규 324 = **3,415종목**으로 제한.
+   - IS 구간 종가 차이 0.0 확인. ETF는 DB가 11-25에서 끊겨 11-26~12-02만 네이버 일봉으로 보충.
+2. **DART FY2024·FY2025 수집**: 6,182과제 → success 5,037, no_data 887, errors 258(말단 상태로 재시도 불필요), 2시간 9분, 쿼터 7,748. `collection_state`/`filing`에 2024·2025 반영.
+3. **PIT export**: `--as-of 2026-12-02` → **23,606 레코드 / 2,768종목**, FY2024 2,522·FY2025 2,487 포함, SHA-256 `052674f6…`.
+4. **OOS 1회 평가**(2016-01-01~2026-12-02, `--allow-oos`, 설정 동결):
+
+| arm | Net% | Sharpe | MDD% | DSR | Stage1 | Stage2 |
+|---|---:|---:|---:|---:|---|---|
+| static_core | 140.20 | 0.970 | -15.73 | 0.9016 | PASS | FAIL |
+| **defended_core** | 80.69 | **1.080** | **-7.45** | 0.9492 | PASS | FAIL |
+| hybrid_unified | 87.01 | 0.880 | -15.22 | 0.8375 | PASS | FAIL |
+
+- `fresh_holdout_missing` 해소. 남은 `not_tested`는 `flow_persistence_20:skipped_no_data`뿐.
+- defended_core DSR **0.9492**로 기준 0.95에 0.0008 미달.
+- 새틀라이트 기여 **-0.200 Sharpe** (IS -0.360 대비 개선됐으나 여전히 음수).
+
+### 작업 이유 (Why)
+OOS 데이터를 사전 등록된 프로토콜과 동결 설정으로 1회 평가해, IS에서 관찰된 defended_core 우위가 홀드아웃에서도 유지되는지 확인했다.
+
+### 체크리스트 검증
+- [x] OOS 1회 — 프로토콜 등록 후 단 1회 실행
+- [x] 설정 동결 — 파라미터 변경 0
+- [x] 데이터 무결성 — PIT export 중복 0, 패널 스모크 통과
+- [x] 결론 — defended_core 우위 유지, S-003 동결
+
+### 미완료 / 다음 작업
+- KIS 수급(`flow_persistence_20`) 구현 또는 `not_tested` 수용 결정 → Stage 2 통과의 유일한 잔여 조건
+- defended_core DSR 0.9492(기준 0.95) — 추가 trial 없이 재평가하지 않는다.
+- OOS 전용(2024~2026) 보조 리포트는 선택 사항
+
+---
 ## [2026-12-04] 작업자: AI Agent (DeepSeek V4.1 Flash) — DART PIT Phase 1.5 마감: 백업·세션 상태 정리
 
 ### 변경 파일
