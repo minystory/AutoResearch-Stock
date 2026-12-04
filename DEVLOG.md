@@ -1,6 +1,33 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-12-04] 작업자: AI Agent (DeepSeek V4.1 Flash) — DART PIT Phase 1.5 마감: 백업·세션 상태 정리
+
+### 변경 파일
+- `scripts/backup_dart_db.ps1` — 백업 대상에 `asfiled_document`/`asfiled_metric` 추가
+- `sessions/session_latest.json` — DART PIT 완료 상태·다음 계획 반영
+- `DEVLOG.md`
+
+### 작업 내용 (What)
+1. Phase 1.5 종료 시점의 `dart` 스키마 전체(as-filed 테이블 포함)를 `pg_dump -Fc`로 백업하고 SHA-256·행 수 manifest를 남겼다.
+2. 세션 상태를 갱신했다: DART PIT Phase 1(2015~2023, 27,819/27,819), 재Census(2025~26), as-filed Phase 1.5(XBRL 4,309공시/7,799지표, 대사·export·하이브리드 검증) 결과와 다음 OOS 준비 계획.
+3. 전체 루트 테스트를 재실행해 회귀가 없음을 확인했다: **730 passed, 2 skipped**.
+
+### 작업 이유 (Why)
+수집·검증이 끝난 데이터와 코드를 재현 가능한 스냅샷으로 고정하고, 다음 세션이 OOS 준비부터 바로 이어갈 수 있도록 상태를 남기기 위해서다.
+
+### 체크리스트 검증
+- [x] 키 보안 — API 키·DB 비밀번호 출력 없음
+- [x] OOS 차단 — `filing` 사업연도 2015~2023, OOS 0
+- [x] 백업 — as-filed 테이블 포함, SHA-256 manifest
+- [x] 테스트 — 전체 루트 스위트 재실행
+
+### 미완료 / 다음 작업
+- Phase 1: OHLCV 2024-01-01~2026-12-03 export, DART FY2024·FY2025 수집, PIT as-of 2026-12-03
+- Phase 2: OOS 1회 실행 (`--allow-oos --end 2026-12-03`) — flow 미구현으로 Stage 2는 FAIL 예상
+- Phase 3: KIS 수급 구현 또는 `not_tested` 수용
+
+---
 ## [2026-12-03] 작업자: AI Agent (DeepSeek V4.1 Flash) — DART financial 수집 완료(27,819/27,819)·최종 export
 
 ### 변경 파일

@@ -76,6 +76,8 @@ $Tables = @(
     "census_state",
     "collection_state",
     "api_call_log",
+    "asfiled_document",
+    "asfiled_metric",
     "schema_meta"
 )
 
