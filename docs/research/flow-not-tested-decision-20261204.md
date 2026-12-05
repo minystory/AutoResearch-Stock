@@ -48,6 +48,14 @@
   - 수급 3종목 × 2026-11-01~12-02: 3/3 성공, 69행.
   - 현재 `.env`는 데이터 수집용 vts/paper 설정. 계좌 API는 real 도메인 필요.
 
+## 2026-12-05 결과 갱신 — not_tested 해소, Stage2는 DSR로 FAIL
+- KIS 상위 500종목 수급 수집 완료: 500/500, 1,338,500행, NaN 0.
+- `--flow-cache` 적용 OOS 재평가: `not_tested=[]` (flow 포함 전 모달리티 검증).
+- 성과는 수급 미적용과 동일(hybrid 87.01%/0.880) — `low_vol_60` 전략이 flow 팩터를
+  사용하지 않음.
+- Stage2는 DSR 미달로 FAIL: defended 0.9418, static 0.8894, hybrid 0.8206 (n_trials 21).
+- 결론: Kiwoom 샤딩·전 종목 수급 확대는 Stage2 통과에 불필요. S-003 동결 유지.
+
 ## 금지
 - Stage 2를 통과시키기 위해 게이트·기간·파라미터를 조정하는 행위
 - `not_tested`를 측정값으로 바꾸는 행위

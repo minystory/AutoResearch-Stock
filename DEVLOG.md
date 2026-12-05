@@ -49,11 +49,21 @@
      제한 초당 20회·일 40,000회를 문서화: `docs/research/kiwoom-flow-api-spec-20261205.md`.
    - 21:10 KST 재시도 자동화(`aut_2440b724f0018CtIX8f8Yx2KBI`) 예약.
 
+9. **KIS 상위 500 수급 수집 완료**: **500/500 성공, 1,338,500행**, 종목당 2,677일,
+   NaN 0, 기간 2016-01-04~2026-12-02. 캐시 `data/flow_cache_oos`.
+10. **수급 포함 OOS 재평가**: `--flow-cache` 적용, `flow_tickers=500`.
+    - `not_tested=[]` — 마지막 미검증 모달리티 해소.
+    - 성과는 수급 미적용과 **동일**(hybrid 87.01%/0.880, defended 80.69%/1.080):
+      `low_vol_60` 새틀라이트가 수급 팩터를 사용하지 않기 때문.
+    - Stage2는 **DSR 미달**로 FAIL: defended 0.9418, static 0.8894, hybrid 0.8206
+      (n_trials 21). 게이트·기간·파라미터 조정 금지.
+    - 따라서 Kiwoom 샤딩/전 종목 수급 확대는 **Stage2 통과에 불필요** → 21:10 재시도 자동화 취소.
+
 ### 미완료 / 다음 작업
-- 전 기간 수급 수집 범위(상위 200/500/전체) 결정 — KIS 500종목 수집 진행 중(약 14:00 완료 예상)
+- Stage2는 DSR 기준 미달로 구조적 FAIL — 추가 trial 없이 재평가 금지
+- defended_core 우위 유지, S-003 동결·paper-only
+- Kiwoom 수급은 향후 팩터를 실제로 사용할 때만 재검토
 - 계좌 API 필요 시 base/type를 real로 전환
-- KRX 대량 작업은 게이트 적용 후 야간·분할 실행
-- Kiwoom 점검 종료 후 KIS와 20종목 표본 비교 → 일치 시 티커 샤딩
 
 ---
 ## [2026-12-04] 작업자: AI Agent (DeepSeek V4.1 Flash) — KIS 수급 키 교체·수집 검증
