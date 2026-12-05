@@ -7,6 +7,7 @@ Modules:
   - news:     Naver news article crawler
   - fundamental: DART API fundamental data collector
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -17,6 +18,13 @@ from pathlib import Path
 import anyio
 from dotenv import load_dotenv
 
+from src.collector.krx_gate import (
+    KrxBlockedError,
+    KrxCallGate,
+    KrxDailyCapError,
+    is_block_error,
+)
+
 # .env → os.environ: pykrx(auth.py)가 os.getenv("KRX_ID")로 직접 읽으므로 사전 로드 필요
 load_dotenv(Path(__file__).resolve().parent.parent.parent / ".env")
 
@@ -26,6 +34,9 @@ logger = logging.getLogger("autoresearchstock.collector")
 PYKRX_MAX_RETRIES = 3
 PYKRX_BASE_DELAY = 1.0  # 초기 대기 시간(초)
 PYKRX_BACKOFF = 2.0  # 지수 백오프 승수
+
+# 전역 호출 게이트: 1.5s 간격 + 0~0.5s 지터, 일 3,000회, 차단 시 30분 쿨다운
+KRX_GATE = KrxCallGate()
 
 
 async def retry_pykrx_call[T](
@@ -53,10 +64,16 @@ async def retry_pykrx_call[T](
     """
     last_exc: Exception | None = None
     for attempt in range(max_retries):
+        await KRX_GATE.acquire()
         try:
             return await anyio.to_thread.run_sync(fn, *args)
+        except (KrxBlockedError, KrxDailyCapError):
+            raise
         except Exception as exc:
             last_exc = exc
+            if is_block_error(exc):
+                KRX_GATE.record_block()
+                raise KrxBlockedError(str(exc)) from exc
             if attempt < max_retries - 1:
                 wait = PYKRX_BASE_DELAY * (PYKRX_BACKOFF**attempt)
                 tag = f" {label}" if label else ""

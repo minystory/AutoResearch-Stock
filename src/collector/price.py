@@ -9,6 +9,7 @@ Usage:
     await collector.backfill(start=date(2020,1,1), end=date(2024,12,31))
     await collector.collect_recent(days=5)
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -21,7 +22,8 @@ import anyio
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.collector import PYKRX_BASE_DELAY
+from src.collector import KRX_GATE
+from src.collector.krx_gate import KrxBlockedError, is_block_error
 from src.database.models import PriceDaily
 
 logger = logging.getLogger("autoresearchstock.collector.price")
@@ -80,15 +82,12 @@ class PriceCollector:
         markets = ["KOSPI", "KOSDAQ"]
 
         for market in markets:
-            tickers = await anyio.to_thread.run_sync(
-                pykrx.stock.get_market_ticker_list, market
-            )
+            tickers = await anyio.to_thread.run_sync(pykrx.stock.get_market_ticker_list, market)
             for ticker in tickers:
                 total_tickers += 1
+                await KRX_GATE.acquire()
                 try:
-                    rows = await self._fetch_ticker_with_retry(
-                        pykrx, ticker, start, end
-                    )
+                    rows = await self._fetch_ticker_with_retry(pykrx, ticker, start, end)
                     if not rows:
                         continue
                     await self._upsert_rows(rows)
@@ -99,9 +98,6 @@ class PriceCollector:
                     msg = f"[{market}] {ticker}: {exc}"
                     error_list.append(msg)
                     logger.warning("Failed to collect %s: %s", ticker, exc)
-
-                # pykrx KRX API rate limiting 방지: 요청 간 100ms 대기
-                await asyncio.sleep(PYKRX_BASE_DELAY * 0.1)
 
         result = CollectResult(
             total_tickers=total_tickers,
@@ -131,7 +127,12 @@ class PriceCollector:
         for attempt in range(max_retries):
             try:
                 return await self._fetch_ticker_async(pykrx_module, ticker, start, end)
+            except KrxBlockedError:
+                raise
             except Exception as exc:
+                if is_block_error(exc):
+                    KRX_GATE.record_block()
+                    raise KrxBlockedError(str(exc)) from exc
                 if attempt < max_retries - 1:
                     wait = 1.0 * (2.0**attempt)
                     logger.warning(
@@ -167,11 +168,10 @@ class PriceCollector:
         """Lazy-import pykrx so missing dependency is a runtime error, not import error."""
         try:
             import pykrx  # noqa: PLC0415  # lazy import: only imported when needed
+
             return pykrx
         except ImportError as exc:
-            raise PykrxNotInstalledError(
-                "pykrx is not installed. Run: uv add pykrx"
-            ) from exc
+            raise PykrxNotInstalledError("pykrx is not installed. Run: uv add pykrx") from exc
 
     @staticmethod
     def _fetch_ticker_sync(
