@@ -38,6 +38,11 @@
      상태를 `data/krx_call_state.json`에 영속화.
    - `retry_pykrx_call`과 `PriceCollector.backfill`에 연결. 차단 감지 시 재시도하지 않고 중단.
    - 테스트: 게이트 간격·일일 상한·쿨다운·비활성 4건.
+7. **KIS 호출 게이트**: `src/collector/kis_gate.py` 추가.
+   - 0.35s 간격 + 0~0.15s 지터, **일 20,000회 상한**
+   - 초당 제한(`EGW00201`) 5초 쿨다운, 인증·차단 300초 쿨다운
+   - 상태 `data/kis_call_state.json`, 수급 수집 스크립트에 연결
+   - 테스트 4건.
 
 ### 미완료 / 다음 작업
 - 전 기간 수급 수집 범위(상위 200/500/전체) 결정 — KIS 500종목 수집 진행 중

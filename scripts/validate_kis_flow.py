@@ -27,6 +27,7 @@ from src.collector.kis_flow import (
     DATE_COLUMN,
     normalize_kis_investor_rows,
 )
+from src.collector.kis_gate import KisBlockedError, KisCallGate
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
@@ -36,12 +37,13 @@ KST = timezone(timedelta(hours=9))
 PAPER_BASE = "https://openapivts.koreainvestment.com:29443"
 TOKEN_CACHE = Path(r"C:\Users\jismm\AppData\Local\Temp\opencode\kis_token_cache.json")
 WINDOW_DAYS = 30
-REQUEST_INTERVAL = 0.25
 DATE_TOKEN_LENGTH = 8
 MAX_RETRIES = 3
 HTTP_TOO_MANY_REQUESTS = 429
 EXIT_OK = 0
 EXIT_ERROR = 4
+
+KIS_GATE = KisCallGate()
 
 
 def _token() -> tuple[str, str]:
@@ -84,7 +86,7 @@ def _token() -> tuple[str, str]:
     raise RuntimeError("token failed")
 
 
-def _fetch_window(
+async def _fetch_window(
     client: httpx.Client,
     token: str,
     appkey: str,
@@ -93,7 +95,9 @@ def _fetch_window(
 ) -> list[dict[str, Any]]:
     """한 앵커 날짜의 30거래일 수급을 가져온다."""
     appsecret = os.environ.get("KIS_APP_SECRET", "")
-    for attempt in range(MAX_RETRIES):
+    payload: dict[str, Any] = {}
+    for _attempt in range(MAX_RETRIES):
+        await KIS_GATE.acquire()
         response = client.get(
             f"{PAPER_BASE}/uapi/domestic-stock/v1/quotations/investor-trade-by-stock-daily",
             headers={
@@ -113,20 +117,18 @@ def _fetch_window(
             timeout=30.0,
         )
         payload = response.json()
-        if response.status_code == HTTP_TOO_MANY_REQUESTS or payload.get("msg_cd") in {
-            "EGW00201",
-            "EGW00133",
-        }:
-            wait = 2.0 if attempt < MAX_RETRIES - 1 else 10.0
-            logger.warning(
-                "flow throttled ticker=%s anchor=%s code=%s wait=%.0fs",
-                ticker,
-                anchor,
-                payload.get("msg_cd"),
-                wait,
-            )
-            time.sleep(wait)
+        message_code = payload.get("msg_cd")
+        if response.status_code == HTTP_TOO_MANY_REQUESTS or message_code == "EGW00201":
+            KIS_GATE.record_throttle()
+            logger.warning("flow throttled ticker=%s anchor=%s", ticker, anchor)
             continue
+        if message_code == "EGW00133":
+            KIS_GATE.record_throttle(65.0)
+            logger.warning("token throttle ticker=%s anchor=%s", ticker, anchor)
+            continue
+        if response.status_code in {401, 403} or message_code in {"EGW00103", "EGW00104"}:
+            KIS_GATE.record_block()
+            raise KisBlockedError(str(message_code))
         break
     if payload.get("rt_cd") != "0":
         logger.warning(
@@ -139,7 +141,7 @@ def _fetch_window(
     return list(payload.get("output2") or [])
 
 
-def _fetch_range(  # noqa: PLR0913 — 수집 입력 묶음
+async def _fetch_range(  # noqa: PLR0913 — 수집 입력 묶음
     client: httpx.Client,
     token: str,
     appkey: str,
@@ -147,11 +149,11 @@ def _fetch_range(  # noqa: PLR0913 — 수집 입력 묶음
     start: date,
     end: date,
 ) -> list[dict[str, Any]]:
-    """`start`~`end`를 25일 윈도로 나눠 수집한다."""
+    """`start`~`end`를 `WINDOW_DAYS` 윈도로 나눠 수집한다."""
     rows: dict[str, dict[str, Any]] = {}
     anchor = end
     while anchor >= start:
-        window = _fetch_window(client, token, appkey, ticker, anchor)
+        window = await _fetch_window(client, token, appkey, ticker, anchor)
         for row in window:
             raw_date = str(row.get(DATE_COLUMN, ""))
             if len(raw_date) != DATE_TOKEN_LENGTH or not raw_date.isdigit():
@@ -160,7 +162,6 @@ def _fetch_range(  # noqa: PLR0913 — 수집 입력 묶음
             if start <= row_date <= end:
                 rows[raw_date] = row
         anchor -= timedelta(days=WINDOW_DAYS)
-        time.sleep(REQUEST_INTERVAL)
     return list(rows.values())
 
 
