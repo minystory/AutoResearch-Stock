@@ -44,10 +44,16 @@
    - 상태 `data/kis_call_state.json`, 수급 수집 스크립트에 연결
    - 테스트 4건.
 
+8. **Kiwoom 확인**: 12/5 08:30~21:00 전체 서비스 점검으로 API 불가(토큰 요청 302 → `/start.html`).
+   - `KA10059`(종목별투자자기관별), host `api.kiwoom.com`/`mockapi.kiwoom.com`,
+     제한 초당 20회·일 40,000회를 문서화: `docs/research/kiwoom-flow-api-spec-20261205.md`.
+   - 21:10 KST 재시도 자동화(`aut_2440b724f0018CtIX8f8Yx2KBI`) 예약.
+
 ### 미완료 / 다음 작업
-- 전 기간 수급 수집 범위(상위 200/500/전체) 결정 — KIS 500종목 수집 진행 중
+- 전 기간 수급 수집 범위(상위 200/500/전체) 결정 — KIS 500종목 수집 진행 중(약 14:00 완료 예상)
 - 계좌 API 필요 시 base/type를 real로 전환
 - KRX 대량 작업은 게이트 적용 후 야간·분할 실행
+- Kiwoom 점검 종료 후 KIS와 20종목 표본 비교 → 일치 시 티커 샤딩
 
 ---
 ## [2026-12-04] 작업자: AI Agent (DeepSeek V4.1 Flash) — KIS 수급 키 교체·수집 검증
