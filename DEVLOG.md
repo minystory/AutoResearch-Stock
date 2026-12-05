@@ -1,6 +1,40 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-12-05] 작업자: AI Agent (DeepSeek V4.1 Flash) — KIS 키 중복 정리·신규 키 검증
+
+### 변경 파일
+- `.env` — KIS 키 2블록 중복 제거, 신규 키 유지, `KIS_ACCOUNT_TYPE`/`KIS_BASE_URL` 복원
+- `DEVLOG.md`, `docs/research/flow-not-tested-decision-20261204.md`
+
+### 작업 내용 (What)
+1. `.env`에 `KIS_APP_KEY`/`KIS_APP_SECRET`/`KIS_ACCOUNT_NUMBER`가 **2블록 중복**으로 들어가고
+   `KIS_BASE_URL`·`KIS_ACCOUNT_TYPE`이 누락된 것을 확인했다. python-dotenv는 마지막 값을
+   쓰므로 의도한 키가 무시될 수 있는 상태였다.
+2. 첫 블록(신규 키)만 남기고 중복을 제거, `KIS_ACCOUNT_TYPE=paper`,
+   `KIS_BASE_URL=https://openapivts.koreainvestment.com:29443`을 복원했다.
+3. 신규 키 검증: 모의(vts)·실전 도메인 토큰 모두 **200**. vts 잔고 조회는
+   “해당 앱키는 모의투자용 앱키가 아닙니다” → 신규 키는 **실전 앱키**다.
+4. 수급 API 검증: 3종목 × 2026-11-01~12-02, **3/3 성공, 69행**.
+5. 데이터 수집 용도로는 vts/paper 설정을 유지했다(수급·시세 정상). 계좌·잔고 API를
+   쓰려면 `KIS_BASE_URL=https://openapi.koreainvestment.com:9443`,
+   `KIS_ACCOUNT_TYPE=real`로 바꿔야 한다.
+
+### 작업 이유 (Why)
+중복 키는 어느 값이 적용되는지 불명확하고, 누락된 base/type은 실행 실패를 만든다.
+신규 키의 유효성과 도메인 성격을 확인해 수급 수집에 바로 쓸 수 있는 상태로 정리했다.
+
+### 체크리스트 검증
+- [x] 키 보안 — 값 출력·커밋 없음
+- [x] 중복 제거 — KIS 키 각 1개
+- [x] 수급 검증 — 3/3 성공, 69행
+- [x] 전략 — 설정 변경 없음
+
+### 미완료 / 다음 작업
+- 전 기간 수집 범위(상위 200/500/전체) 결정
+- 계좌 API 필요 시 base/type를 real로 전환
+
+---
 ## [2026-12-04] 작업자: AI Agent (DeepSeek V4.1 Flash) — KIS 수급 키 교체·수집 검증
 
 ### 변경 파일
