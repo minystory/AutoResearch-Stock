@@ -64,9 +64,14 @@
     - 근거: `docs/research/stage2-acceptance-20261205.md`.
     - Kiwoom 샤딩·전 종목 수급 확대 중단(Stage2 통과에 무기여).
 
+12. **신규 가설 OOS 정책 수립**: `docs/research/oos-policy-20261205.md`,
+    `hypothesis-prereg-template.md`, `hypothesis-registry.md` 추가.
+    - H-001이 KRX 2024-01-01~2026-12-02 OOS를 1회 사용 → **재사용 금지**.
+    - 신규 가설은 전방 OOS(2027+) 또는 독립 데이터셋으로만 평가.
+
 ### 미완료 / 다음 작업
 - S-003 paper trading 모니터링 유지
-- 새 가설은 별도 사전 등록·별도 OOS로만 진행
+- 새 가설은 사전 등록 + 미사용 OOS로만 진행
 - 계좌 API 필요 시 base/type를 real로 전환
 
 ---
