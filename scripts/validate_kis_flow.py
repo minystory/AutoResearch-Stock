@@ -39,6 +39,7 @@ WINDOW_DAYS = 30
 REQUEST_INTERVAL = 0.25
 DATE_TOKEN_LENGTH = 8
 MAX_RETRIES = 3
+HTTP_TOO_MANY_REQUESTS = 429
 EXIT_OK = 0
 EXIT_ERROR = 4
 
@@ -112,7 +113,10 @@ def _fetch_window(
             timeout=30.0,
         )
         payload = response.json()
-        if response.status_code == 429 or payload.get("msg_cd") in {"EGW00201", "EGW00133"}:
+        if response.status_code == HTTP_TOO_MANY_REQUESTS or payload.get("msg_cd") in {
+            "EGW00201",
+            "EGW00133",
+        }:
             wait = 2.0 if attempt < MAX_RETRIES - 1 else 10.0
             logger.warning(
                 "flow throttled ticker=%s anchor=%s code=%s wait=%.0fs",
