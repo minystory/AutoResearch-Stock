@@ -35,9 +35,10 @@ logger = logging.getLogger("autoresearchstock.kis")
 KST = timezone(timedelta(hours=9))
 PAPER_BASE = "https://openapivts.koreainvestment.com:29443"
 TOKEN_CACHE = Path(r"C:\Users\jismm\AppData\Local\Temp\opencode\kis_token_cache.json")
-WINDOW_DAYS = 25
+WINDOW_DAYS = 30
 REQUEST_INTERVAL = 0.25
 DATE_TOKEN_LENGTH = 8
+MAX_RETRIES = 3
 EXIT_OK = 0
 EXIT_ERROR = 4
 
@@ -91,25 +92,38 @@ def _fetch_window(
 ) -> list[dict[str, Any]]:
     """한 앵커 날짜의 30거래일 수급을 가져온다."""
     appsecret = os.environ.get("KIS_APP_SECRET", "")
-    response = client.get(
-        f"{PAPER_BASE}/uapi/domestic-stock/v1/quotations/investor-trade-by-stock-daily",
-        headers={
-            "authorization": f"Bearer {token}",
-            "appkey": appkey,
-            "appsecret": appsecret,
-            "tr_id": "FHPTJ04160001",
-            "custtype": "P",
-        },
-        params={
-            "FID_COND_MRKT_DIV_CODE": "J",
-            "FID_INPUT_ISCD": ticker,
-            "FID_INPUT_DATE_1": anchor.strftime("%Y%m%d"),
-            "FID_ORG_ADJ_PRC": "",
-            "FID_ETC_CLS_CODE": "",
-        },
-        timeout=30.0,
-    )
-    payload = response.json()
+    for attempt in range(MAX_RETRIES):
+        response = client.get(
+            f"{PAPER_BASE}/uapi/domestic-stock/v1/quotations/investor-trade-by-stock-daily",
+            headers={
+                "authorization": f"Bearer {token}",
+                "appkey": appkey,
+                "appsecret": appsecret,
+                "tr_id": "FHPTJ04160001",
+                "custtype": "P",
+            },
+            params={
+                "FID_COND_MRKT_DIV_CODE": "J",
+                "FID_INPUT_ISCD": ticker,
+                "FID_INPUT_DATE_1": anchor.strftime("%Y%m%d"),
+                "FID_ORG_ADJ_PRC": "",
+                "FID_ETC_CLS_CODE": "",
+            },
+            timeout=30.0,
+        )
+        payload = response.json()
+        if response.status_code == 429 or payload.get("msg_cd") in {"EGW00201", "EGW00133"}:
+            wait = 2.0 if attempt < MAX_RETRIES - 1 else 10.0
+            logger.warning(
+                "flow throttled ticker=%s anchor=%s code=%s wait=%.0fs",
+                ticker,
+                anchor,
+                payload.get("msg_cd"),
+                wait,
+            )
+            time.sleep(wait)
+            continue
+        break
     if payload.get("rt_cd") != "0":
         logger.warning(
             "flow failed ticker=%s anchor=%s code=%s",
@@ -172,6 +186,7 @@ def _liquid_tickers(
 def main(argv: Sequence[str] | None = None) -> None:
     """스크립트 진입점."""
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     parser = argparse.ArgumentParser(description="KIS 수급 수집 검증")
     parser.add_argument("--start", default="2026-01-01")
     parser.add_argument("--end", default="2026-12-02")
@@ -196,28 +211,39 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     success = 0
     empty = 0
+    skipped = 0
     total_rows = 0
+    start_tag = start.strftime("%Y%m%d")
+    end_tag = end.strftime("%Y%m%d")
     with httpx.Client() as client:
         for index, ticker in enumerate(tickers, start=1):
+            cache_path = _cache_path(str(args.out_dir), ticker, start_tag, end_tag)
+            if cache_path.exists():
+                skipped += 1
+                continue
             rows = _fetch_range(client, token, appkey, ticker, start, end)
             frame = normalize_kis_investor_rows(rows)
             if frame.empty:
                 empty += 1
                 continue
-            frame.to_pickle(
-                _cache_path(
-                    str(args.out_dir), ticker, start.strftime("%Y%m%d"), end.strftime("%Y%m%d")
-                )
-            )
+            frame.to_pickle(cache_path)
             success += 1
             total_rows += len(frame)
-            if index % 10 == 0:
-                logger.info("progress=%d/%d rows=%d", index, len(tickers), total_rows)
+            if index % 25 == 0:
+                logger.info(
+                    "progress=%d/%d success=%d skipped=%d rows=%d",
+                    index,
+                    len(tickers),
+                    success,
+                    skipped,
+                    total_rows,
+                )
 
     summary = {
         "tickers": len(tickers),
         "success": success,
         "empty": empty,
+        "skipped": skipped,
         "rows": total_rows,
         "start": start.isoformat(),
         "end": end.isoformat(),
