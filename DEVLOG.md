@@ -59,10 +59,14 @@
       (n_trials 21). 게이트·기간·파라미터 조정 금지.
     - 따라서 Kiwoom 샤딩/전 종목 수급 확대는 **Stage2 통과에 불필요** → 21:10 재시도 자동화 취소.
 
+11. **Stage 2 FAIL 수용 결정**: defended_core DSR 0.9418 < 0.95로 구조적 FAIL.
+    - 추가 튜닝·게이트 조정·OOS 재분할 금지, **paper-only** 유지, S-003 동결.
+    - 근거: `docs/research/stage2-acceptance-20261205.md`.
+    - Kiwoom 샤딩·전 종목 수급 확대 중단(Stage2 통과에 무기여).
+
 ### 미완료 / 다음 작업
-- Stage2는 DSR 기준 미달로 구조적 FAIL — 추가 trial 없이 재평가 금지
-- defended_core 우위 유지, S-003 동결·paper-only
-- Kiwoom 수급은 향후 팩터를 실제로 사용할 때만 재검토
+- S-003 paper trading 모니터링 유지
+- 새 가설은 별도 사전 등록·별도 OOS로만 진행
 - 계좌 API 필요 시 base/type를 real로 전환
 
 ---
