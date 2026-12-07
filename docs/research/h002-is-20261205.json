@@ -1,0 +1,96 @@
+{
+  "hypothesis_id": "H-002",
+  "executor_mode": "paper_only",
+  "allow_oos": false,
+  "summary": {
+    "net_return_pct": 3.14,
+    "cagr_pct": 0.4,
+    "max_drawdown_pct": -52.15,
+    "sharpe_ratio": 0.12,
+    "hit_ratio_pct": 39.2,
+    "total_trades": 222,
+    "total_profit_krw": 1567897,
+    "total_fees_krw": 14002616,
+    "avg_hold_days": 48.0,
+    "profit_factor": 1.02
+  },
+  "holdout_summary": null,
+  "h20_ic": 0.14088929158858854,
+  "h20_hac_t_stat": 7.9294451768081595,
+  "h20_ic_passed": true,
+  "cost_2x_net_return_pct": -24.96,
+  "jitter_outputs": {
+    "k4_b12": {
+      "net_return_pct": 2.07,
+      "total_trades": 174
+    },
+    "k6_b12": {
+      "net_return_pct": -2.71,
+      "total_trades": 271
+    },
+    "k5_b10": {
+      "net_return_pct": 1.21,
+      "total_trades": 234
+    },
+    "k5_b15": {
+      "net_return_pct": -4.75,
+      "total_trades": 206
+    }
+  },
+  "placebo_metrics": {
+    "median_sharpe": -0.3,
+    "median_net_return_pct": -54.99
+  },
+  "residual_attribution": {
+    "alpha_annualized": -0.033902450484907136,
+    "alpha_t_stat": -0.6438945090922592,
+    "residual_edge_ratio": -0.21557608769708136,
+    "r_squared": 0.3252319199015581,
+    "beta_market": 0.6292088086842861,
+    "observation_count": 1905.0,
+    "verdict": "RESIDUAL_FRAGILE"
+  },
+  "block_wfo": {
+    "blocks_evaluated": 14,
+    "positive_blocks": 7,
+    "positive_ratio": 0.5,
+    "mean_block_sharpe": 0.11749908855362275,
+    "worst_block_mdd_pct": -31.200866298769814,
+    "block_sharpes": [
+      -1.2534157705572357,
+      0.5359555603961502,
+      -0.6662006145538486,
+      -1.252509032934485,
+      -1.3945013220313278,
+      -1.0826756703020886,
+      -0.8559244270356897,
+      0.5615332272634866,
+      2.9481462478914846,
+      0.1819882615308137,
+      -0.8680633020505293,
+      3.7530607056154985,
+      0.3013264500381795,
+      0.73626692648031
+    ]
+  },
+  "dsr": 0.05208882951894239,
+  "n_trials": 22,
+  "not_tested": [
+    "oos_not_evaluated"
+  ],
+  "stage1_passed": false,
+  "stage2_passed": false,
+  "failure_reasons": [
+    "stage1:sharpe_below_min",
+    "stage1:mdd_exceeds_limit",
+    "stage1:cost_2x_non_positive",
+    "stage1:jitter_failed",
+    "stage1:residual_alpha",
+    "stage2:oos_blocked"
+  ],
+  "config_fingerprint": "eaddfc3f64a467ad006b3d12328c32b14e8317215a4f4b7e847329403b46f051",
+  "ledger_rows_after": 22,
+  "flow_coverage": 0.998001,
+  "start": "2016-04-01",
+  "end": "2023-12-31"
+}

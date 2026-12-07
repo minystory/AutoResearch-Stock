@@ -1,6 +1,318 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-12-07] 작업자: AI Agent — H-006 SDD 구현·`pro` 통합 리뷰 및 Stage 1 IS 1회 공식 평가 (기각)
+
+### 변경 파일
+- `src/collector/h006_signal_pit.py` — 무수정 `PIT_MCap Top-150`·재무 안전망(TTM 영업흑자·`자본>0`·`부채비율<=200%`·`65`거래일 신선도)·`60`일 연속 정상거래·`ADTV20>=20억` 기반 `FlowAccum60 + LowVol60` Rank Z-Score 및 `ic_score_panel` / `long_score_panel` 분리 빌더 구현
+- `src/portfolio/h006_voltarget_engine.py` — 연 4회 분기 알파 교체 + 20거래일 공분산 변동성 타게팅(`target_vol=10%`, `±10%p` 데드밴드, 보유주 비례 리사이징, `RegimePhase` + 60일 추세, 상한가 차순위 승계·거래정지 매도 이연·`130730` 스윕) 2계층 백테스트 엔진 구현
+- `src/research/h006_validation.py` — `H006Config`·브레드스 일치 5시드 플라시보(`m(D)` 보존)·`unscaled_100pct` 대조군·Stage 1 7종 게이트·Stage 2(DSR·블록 WFO·홀드아웃)·OOS 봉인 및 원장 1행 기록 하네스 구현
+- `scripts/run_h006.py` — IS 가드(`end < 2024-01-01`)·QMJ/MCap 매니페스트(`>=95%` + SHA-256)·수급 커버리지(`>=98%`) 중단 규칙을 강제한 CLI 실행기 구현
+- `tests/test_h006_signal_pit.py`, `tests/test_h006_voltarget_engine.py`, `tests/test_h006_validation.py`, `tests/test_run_h006.py` — SDD 전 태스크 Strict TDD 단위·가드·E2E 테스트(29건) 추가
+- `docs/research/h006-is-20261207.md`, `docs/research/h006-is-20261207.json` — Stage 1 IS 1회 공식 평가 리포트 생성
+- `docs/research/experiment_ledger.jsonl` — `H-006` IS 평가 1행 append (`25 → 26`)
+- `docs/research/h006-pitmcap-flow-lowvol-voltarget-prereg-20261207.md`, `docs/research/hypothesis-registry.md` — §9 확정 지문, §10 실측 결과 반영 및 상태 `closed` 전환
+
+### 작업 내용 (What)
+1. **SDD 순차 구현 및 독립 리뷰**:
+   - Task 1~4를 Strict TDD로 순차 구현하고 매 태스크 독립 리뷰어 게이트를 통과했다(Task 3에서 `_normalize_ic_price_frame` 대소문자/중복 컬럼 정규화 버그 1건 포착 후 Fix Round 1 재검수 통과).
+   - `research` (`pro`) 에이전트 전체 통합 리뷰 `APPROVED` (이연 Minor 11건 전건 이연 판정) 및 회귀 테스트 7개 파일 **`70 passed in 193.85s`**, `ruff check`/`ruff format --check` 클린, H-006 소스 4종 `mypy` 오류 `0`건 확인(`trading_engine/`·보호 파일 8종 diff 공백).
+2. **공식 Stage 1 IS 1회 평가 (`2016-05-16 ~ 2023-12-31`, `n_trials = 26`, `paper_only`, 추가 API 0건)**:
+   - 데이터 커버리지: DART QMJ `96.13%` (`0.961332`), PIT 시총 `98.42%` (`0.984182`), KIS 60일 수급 `100.00%` (`1.0`).
+   - 전략 (`H-006` Vol-Target 10%): Net `-18.00%` (`CAGR -2.57%`), `Sharpe = -0.29`, `MDD = -29.00%`, `Total Trades = 390` (`total_fees = 9,386,754 KRW`), `cost_2x = -25.97%`, `H60 Rank IC = -0.0062 (HAC t = -0.49)`, 보조 `Long Eligible H60 IC = -0.0452 (t = -3.36)`, 지터 4종 `-20.86% ~ -12.08%`, 브레드스 일치 플라시보(`Sharpe -0.11 / -7.95%`) 미달, `102110` 대비 잔여 알파 `-4.17% (t = -1.52)`, 블록 WFO `6/14 (0.4286)`, `DSR = 0.0024`.
+   - 대조군 `unscaled_100pct` (`-22.07%`, `Sharpe -0.24`, `MDD -40.95%`, `Trades 225`) 대비 `MDD`를 `11.95%p` 감축했으나 Stage 1 7종 게이트 `0/7`로 기각(`closed`, `2024+` 홀드아웃 미열람).
+
+### 작업 이유 (Why)
+기수집 Step 0 대형 우량주 데이터셋 위에서 외국인·기관 60일 수급 지속성 + 저변동성 직접 롱과 20일 공분산 변동성 타게팅 결합 전략을 다중검정(`n_trials = 26`) 하에 엄격히 검증하고, 기각 시 사후 튜닝 없이 투명하게 종결하기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — `trading_engine/`·보호 파일 8종·기존 `hybrid_portfolio.py`·`dart_qmj_pit.py` 미수정(`git diff` 공백), 회귀 70건 전수 통과
+- [x] Feature flag 적용 — `ExecutorMode.PAPER_ONLY` 고정, `--allow-oos` 미사용 (`not_tested = ["oos_not_evaluated"]`)
+- [x] 테스트 추가 — H-006 단위·무결성·E2E 테스트 4개 파일(29건) 추가 및 통과
+
+### 미완료 / 다음 작업
+- `H-006` 기각(`closed`) 종결. 기존 백로그 잔여 후보(`CAND-BUYBACK-INSIDER`) 또는 신규 알파 방향 검토 대기
+
+---
+## [2026-12-07] 작업자: AI Agent — H-006 (PIT_MCap Top-150 수급·저변동성 직접 롱 + 20일 공분산 변동성 타게팅) 사전 등록
+
+### 변경 파일
+- `docs/research/h006-pitmcap-flow-lowvol-voltarget-prereg-20261207.md` — `H-006` (`H-20261207-pitmcap-flow-lowvol-voltarget`) 사전 등록 명세서 신규 작성 (`registered`)
+- `docs/research/hypothesis-registry.md` — `H-006` 신규 등재 (`registered`)
+
+### 작업 내용 (What)
+1. 기수집 Step 0 자산(`dart_pit_qmj_h005_is.json` `96.13%`, `pit_mcap_h005_is.json` `98.42%`, `flow_cache_oos` `99.46%`)의 SHA-256 및 30개 동결 전략 키(`4557f73b4f1b4cea6e1ce2c857568fdf3d8936760c16e9604f478d7942b1330f`)를 사전 등록 명세서에 고정했다.
+2. 연 4회 분기 알파 교체(`0.5*Z(FlowAccum60) + 0.5*Z(LowVol60)`, 양수 매집 하드 게이트, `top_k=15`, `buffer_rank=25`, `inv_vol`)와 20거래일 공분산 변동성 타게팅(`target_vol=10%`, `±10%p` 데드밴드, `130730` 스윕)을 분리한 2계층 아키텍처 및 Stage 1/2 게이트를 동결했다.
+
+### 작업 이유 (Why)
+Subagent-Driven Development(SDD) 착수 전 가설·수식·지터·브레드스 일치 플라시보·홀드아웃 봉인 규칙을 사전 동결해 `n_trials = 26` 공정 검증을 보장하기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 문서 전용 변경(`src/`, `scripts/`, `tests/`, `trading_engine/`, `experiment_ledger.jsonl` 미수정)
+- [x] Feature flag 적용 — 해당 없음(사전 등록 단계)
+- [x] 테스트 추가 — SDD Task 1~4에서 Strict TDD로 추가 예정
+
+### 미완료 / 다음 작업
+- Task 1~4 SDD 구현·독립 리뷰 → `pro` 통합 리뷰·회귀 테스트 → Stage 1 IS(`2016-05-16 ~ 2023-12-31`, `n_trials = 26`) 단 1회 평가
+
+---
+## [2026-12-06] 작업자: AI Agent — H-005 Step 0 완비·TDD/`pro` 리뷰 및 Stage 1 IS 1회 공식 평가 (기각)
+
+### 변경 파일
+- `src/collector/dart_qmj_pit.py` — OpenDART QMJ 확장 재무 파서·`stockTotqySttus` 보통주(`_is_common_stock_se` 변형 라벨 포함) 파서·무수정 원주가 기반 `PIT_MCap` 상위 `150` 산출·동일 `fs_div` 12개월 TTM·QMJ 3대 기둥(Profitability·Safety·Growth) Rank Z-Score 및 `60`일 수급 `Q1` 배제 패널 빌더 구현
+- `scripts/collect_h005_step0.py` — Step 0-A1(`fnlttMultiAcnt`·단건 보충+배치 캐시), Step 0-A2(`stockTotqySttus` 2패스 + KIS `FHKST03010100` 월간+분할월 일간 무수정 원주가), Step 0-B(`FHPTJ04160001` 60거래일 수급 보충) CLI 구현 (`AsyncRateLimiter` 2.0 req/s·`HTTP 429` 즉시 중단·비밀 무노출)
+- `src/research/h005_validation.py` — `H005Config`(28개 동결 키)·`config_fingerprint`·Stage 1 7종 게이트·`pure_qmj`/`102110` 비교·Stage 2(DSR·블록 WFO·홀드아웃)·OOS 봉인 및 원장 1행 기록 하네스 구현
+- `scripts/run_h005.py` — IS 가드(`end < 2024-01-01`)·QMJ/MCap 매니페스트(`>=95%` + `sha256`)·수급(`>=98%`) 사전 중단 CLI 실행기 구현
+- `tests/test_dart_qmj_pit.py`, `tests/test_collect_h005_step0.py`, `tests/test_h005_validation.py`, `tests/test_run_h005.py` — SDD 전 태스크 TDD 단위·가드·E2E 테스트 추가
+- `data/exports/dart_pit_qmj_h005_is.json`, `data/exports/dart_pit_qmj_h005_is.manifest.json`, `data/exports/pit_mcap_h005_is.json`, `data/exports/pit_mcap_h005_is.manifest.json`, `data/exports/flow_cache_h005_is_manifest.json` — Step 0-A1/A2/B IS 아티팩트 및 SHA-256 매니페스트 생성
+- `docs/research/h005-is-20261206.md`, `docs/research/h005-is-20261206.json` — Stage 1 IS 1회 공식 평가 리포트 생성
+- `docs/research/experiment_ledger.jsonl` — `H-005` IS 평가 1행 append (`24 → 25`)
+- `docs/research/h005-pitmcap-qmj-negflow-prereg-20261206.md`, `docs/research/hypothesis-registry.md`, `docs/research/future-hypothesis-backlog.md` — §9 Step 0 SHA-256/`config_hash` 확정, §10 결과 기록 및 상태 `closed` 전환
+
+### 작업 내용 (What)
+1. **Step 0 데이터 백필 (`<= 2023-12-31` 인과 절단)**:
+   - OpenDART QMJ 확장 재무: `56,602`건/`2,533`종목(시드 `872`종목 이벤트 `25,370`건 기준 커버리지 **`96.13%`**, SHA-256 `fdd2a82da8ac785c33380b0b1fe226b786fa4f0cf23cae3ef1f1b78f7952ba9f`).
+   - PIT 시가총액(`stockTotqySttus` × KIS 무수정 원주가): `17,537` 보통주 총수·`871`종목(커버리지 **`98.42%`**, 상장폐지 수정주가 폴백 `0`건, SHA-256 `11a793bc9ab88c317a541921ba6ee2d2cd6500ac064a07c310f411bb1c4be2e4`; `2017-05-16` 삼성전자 `005930` `326.24조 원` `#1` 정합 검증).
+   - KIS 60거래일 수급 보충: `644`파일/`45,557`행 추가 적재(`post_avg_coverage = 99.46%`, 패널 시 `1.0000`, manifest `sha256 = a3306c535288a37247f989403dbc53760e1c84d4e4510003972f6fefeab8ff16`).
+2. **SDD 구현·`pro` 리뷰·최종 회귀 검증**: Task 1~4 독립 리뷰 + `pro` 전체 통합 리뷰 + 보통주 `se` 라벨 변형 정규화(`_is_common_stock_se`) `pro` 리뷰(`APPROVED`) 후 최종 회귀 테스트 7개 파일 **`71 passed in 129.43s`**, `ruff check`/`ruff format --check` 클린, `H-005` 소스 4종 `mypy` 오류 `0`건 확인(`src/` 전체 `97`개 파일 실행 시 미수정 기존 파일 `7`곳의 기존 오류 `14`건만 P0-6 확인; `trading_engine/`·보호 파일 `8`종 diff `0`줄).
+3. **공식 Stage 1 IS 1회 평가 (`2016-05-16 ~ 2023-12-31`, `n_trials = 25`, `paper_only`)**:
+   - **결과**: Net `-17.37%` (CAGR `-2.47%`), `Sharpe = -0.14`, `MDD = -43.13%`, `Total Trades = 269`, `cost_2x = -24.49%`, `H60 Rank IC = -0.0114 (HAC t = -0.64)`, 지터 4종 `-23.75% ~ -15.45%`, 플라시보 중앙값(`Sharpe -0.07 / -12.85%`) 미달, `102110` 대비 잔여 알파 `-5.94% (t = -1.60)`, 블록 WFO `7/14 (0.5000)`, `DSR = 0.0088`. 보조 `pure_qmj` `-14.85%` (`Sharpe -0.12`), `102110 Buy&Hold` `+76.39%`.
+   - **판정**: Stage 1 실패(`6/7` + `IC` 미달)로 `2024+` 홀드아웃 미열람 상태에서 즉시 기각(`closed`).
+
+### 작업 이유 (Why)
+사전 등록(`H-20261206-pitmcap-qmj-negflow`) 규칙에 따라 PIT 시총 상위 150 대형주 내 QMJ 복합 팩터 + 60거래일 수급 `Q1` 배제 전략을 1회 IS 검증으로 엄격히 판정하고, 탈락 시 사후 튜닝·OOS 열람 없이 종결하기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — `trading_engine/`·보호 파일 8종·기존 `hybrid_portfolio.py` 미수정(`git diff` 공백), SDD 회귀 테스트 7개 파일 71건 전수 통과
+- [x] Feature flag 적용 — 실행 모드 `ExecutorMode.PAPER_ONLY` 고정, `--allow-oos` 미사용 (`not_tested = ["oos_not_evaluated"]`)
+- [x] 테스트 추가 — H-005 단위·가드·E2E 테스트(4개 파일) 추가 및 통과
+
+### 미완료 / 다음 작업
+- `H-005` 기각(`closed`) 종결에 따라 잔여 백로그 후보(`CAND-BUYBACK-INSIDER`)로 이동할지, 또는 여기서 연구를 마무리할지 사용자 판단 대기
+
+---
+## [2026-12-06] 작업자: AI Agent — H-005 (PIT 시가총액 대형주 QMJ + 60일 수급 Q1 배제) 사전 등록
+
+### 변경 파일
+- `docs/research/h005-pitmcap-qmj-negflow-prereg-20261206.md` — `H-005` (`H-20261206-pitmcap-qmj-negflow`) 사전 등록 명세서 신규 작성 (`registered`)
+- `docs/research/hypothesis-registry.md` — `H-005` 신규 등재 및 잔여 백로그 후보(`CAND-BUYBACK-INSIDER`) 상태 반영
+- `docs/research/future-hypothesis-backlog.md` — `CAND-PITMCAP-QMJ-NEGFLOW`의 `H-005` 승격 완료(`registered`) 및 `H-004` `closed` 이력 반영
+
+### 작업 내용 (What)
+1. 사용자 선택에 따라 백로그 후보 `CAND-PITMCAP-QMJ-NEGFLOW`를 **H-005 (`H-20261206-pitmcap-qmj-negflow`)** 로 승격·사전 등록했다.
+2. 선행 가설 실패 교훈(`ADTV20` 역선택 배제, `H-004` 단일 YoY `SUE_OP` 역방향 IC(`-0.0211`) 탈피, 15종목 집중 낙폭(`-52.33%`) 완화)을 반영해 **KIS 무수정 원주가(`FHKST03010100`, `FID_ORG_ADJ_PRC="1"`) × OpenDART 보통주 발행주식총수(`stockTotqySttus`) 기반 `PIT_MCap` 상위 150 대형주 + QMJ 3대 기둥(Profitability·Safety·Growth) 동일가중 Z-Score + 60거래일 수급 `FlowIntensity60` 하위 25%(`Q1`) 배제 + `top_k = 25`/`buffer_rank = 40`/`inv_vol(60d)`/`130730` 스윕** 규칙을 동결했다.
+3. Step 0 선행 데이터 요건으로 Step 0-A1(OpenDART QMJ 확장 재무), Step 0-A2(DART 보통주 총수 + KIS 원주가 `PIT_MCap`), Step 0-B(60일 수급 보충) 및 각 커버리지 중단 기준(`>= 95%` / `>= 98%`)을 고정했다(백테스트·수익률·원장 미실행, `n_trials = 24` 유지).
+
+### 작업 이유 (Why)
+Stage 1 IS 탐색 전 액면분할·수정주가 왜곡 없는 PIT 시가총액 산출 규칙과 QMJ·60일 수급 필터 및 검증·중단 기준을 문서로 선고정하기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 문서 전용 변경(`src/`, `scripts/`, `tests/`, `trading_engine/`, `experiment_ledger.jsonl` 미수정)
+- [x] Feature flag 적용 — 해당 없음(구현 전 사전 등록 단계)
+- [x] 테스트 추가 — 해당 없음(Step 0·구현 승인 후 TDD 반영 예정)
+
+### 미완료 / 다음 작업
+- 사용자 `H-005` 명세 검토 승인 후 Step 0-A1/A2/B 데이터 보충 → TDD 구현·독립 리뷰 → Stage 1 IS(`2016-05-16 ~ 2023-12-31`, `n_trials = 25`) 1회 평가 진행
+
+---
+## [2026-12-06] 작업자: AI Agent — H-004 Step 0 보충·TDD 구현·독립 리뷰 및 Stage 1 IS 1회 공식 평가 (기각)
+
+### 변경 파일
+- `src/backtest/hybrid_portfolio.py` — 명시적 `rebalance_dates: frozenset[date] | None` 지원 및 `_extract_price` `df.at` 단건 조회 고속화
+- `src/collector/dart_quarterly_pit.py` — OpenDART `fnlttMultiAcnt` 분기·연간 PIT 파서, 동일 `fs_div` 단독 분기(`1Q/2Q/3Q/4Q`) `SUE_OP` 계산, 65거래일 신선도·20거래일 시장 달력 결측 봉 차단·`Q1` 투매 배제 패널 빌더 구현
+- `scripts/collect_h004_step0.py` — Step 0-A OpenDART `fnlttMultiAcnt`/`fnlttSinglAcntAll` 분기 수집기 및 Step 0-B KIS 수급 백필 CLI 구현
+- `src/research/h004_validation.py` — `H004Config`·`config_fingerprint`·Stage 1 7종 게이트·`pure_pead`/`102110` 비교·Stage 2(DSR·블록 WFO·홀드아웃)·OOS 봉인 및 원장 1행 기록 하네스 구현
+- `scripts/run_h004.py` — IS 가드(`end < 2024-01-01`)·DART(`>=95%` + `sha256`)/수급(`>=98%`) 사전 중단 CLI 실행기 구현
+- `tests/test_hybrid_portfolio.py`, `tests/test_dart_quarterly_pit.py`, `tests/test_collect_h004_step0.py`, `tests/test_h004_validation.py`, `tests/test_run_h004.py` — TDD 단위·가드·E2E 테스트 추가
+- `data/exports/dart_pit_quarterly_h004_is.json`, `data/exports/dart_pit_quarterly_h004_is.manifest.json`, `data/exports/flow_cache_h004_is_manifest.json` — Step 0-A/0-B IS 아티팩트 및 SHA-256 매니페스트 생성
+- `docs/research/h004-is-20261206.md`, `docs/research/h004-is-20261206.json` — Stage 1 IS 1회 공식 평가 리포트 생성
+- `docs/research/experiment_ledger.jsonl` — `H-004` IS 평가 1행 append (`23 → 24`)
+- `docs/research/h004-dart-pead-flow-filter-prereg-20261206.md`, `docs/research/hypothesis-registry.md` — §9 Step 0 SHA-256 확정, §10 결과 기록 및 상태 `closed` 전환
+
+### 작업 내용 (What)
+1. **Step 0 데이터 백필**: OpenDART 분기·연간 PIT (`38,328`건/`2,525`종목, `coverage = 0.973811`, SHA-256 `2495cda1...`)와 KIS 수급 캐시(`2,016`파일/`79,379`행 보충, `post_avg_coverage = 0.9877`, SHA-256 `0b1c78e2...`)를 인과 절단(`<= 2023-12-31`) 하에 완비했다.
+2. **독립 `pro` 코드 리뷰 및 TDD 보완**: 리뷰어가 지적한 Important 2건(20거래일 시장 달력 결측 봉/행 누락 정지 차단 + `vols >= 0`, DART 매니페스트 누락 fail-closed + `sha256` 검증) 및 Minor 4건을 TDD로 수정·재검증했다(`trading_engine/` 및 보호 파일 8종 diff 0줄).
+3. **최종 회귀·정적 검증**: 관련 테스트 7개 파일 `40 passed in 88.62s`, `ruff check` 클린, `H-004` 소스 5종 `mypy` 오류 0건(`src/` 전체 `95`개 파일 실행 시 미수정 기존 파일 7곳의 기존 오류 14건만 P0-6 확인).
+4. **공식 Stage 1 IS 1회 평가 (`2016-05-16 ~ 2023-12-31`, `n_trials = 24`, `paper_only`)**:
+   - **결과**: Net `-16.53%` (CAGR `-2.34%`), `Sharpe = -0.05`, `MDD = -52.33%`, `H60 Rank IC = -0.0211 (t = -2.26)`, `cost_2x = -24.83%`, 지터 4종 `-4.10% ~ -16.41%`, 플라시보 중앙값(`Sharpe -0.04 / -11.49%`) 미달, `102110` 대비 잔여 알파 `-5.95% (t = -1.16)`, 블록 WFO `7/14 (0.5000)`, `DSR = 0.0169`. 보조 `pure_pead` `-4.60%`, `102110 Buy&Hold` `+76.39%`.
+   - **판정**: Stage 1 실패로 `2024+` 홀드아웃 미열람 상태에서 즉시 기각(`closed`).
+
+### 작업 이유 (Why)
+사전 등록(`H-20261206-dart-pead-flow-filter`) 규칙에 따라 PIT 분기 `SUE_OP` 서프라이즈 + 수급 `Q1` 배제 효과를 1회 IS 검증으로 반증 여부를 엄격히 판정하고, 탈락 시 사후 튜닝·OOS 열람 없이 가설을 종결하기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — `trading_engine/` 및 보호 파일 8종 변경 없음(`git diff` 공백), `src/backtest/hybrid_portfolio.py` 변경 후 기존 `test_hybrid_portfolio`·`test_hybrid_core`·`test_h002_validation` 전수 통과
+- [x] Feature flag 적용 — 실행 모드 `ExecutorMode.PAPER_ONLY` 고정, `--allow-oos` 미사용
+- [x] 테스트 추가 — 신규·보강 테스트 포함 40개 회귀 테스트 전수 통과 확인
+
+### 미완료 / 다음 작업
+- `H-004` 기각(`closed`) 종결에 따라 차기 백로그 후보(`CAND-BUYBACK-INSIDER`, `CAND-PITMCAP-QMJ-NEGFLOW`) 검토 또는 리서치 마무리 여부 사용자 판단 대기
+
+---
+## [2026-12-06] 작업자: AI Agent — H-004 (DART 분기 PEAD + PIT 자본총계 상위 200 + 수급 Q1 배제) 사전 등록
+
+### 변경 파일
+- `docs/research/h004-dart-pead-flow-filter-prereg-20261206.md` — `H-004` (`H-20261206-dart-pead-flow-filter`) 사전 등록 명세서 신규 작성 (`registered`)
+- `docs/research/hypothesis-registry.md` — `H-004` 신규 등재 및 잔여 차기 후보 2종 백로그 상태 반영
+- `docs/research/future-hypothesis-backlog.md` — `CAND-PEAD-FLOW`의 `H-004` 사전 등록 승격 완료(`registered`) 반영
+
+### 작업 내용 (What)
+1. `H-003` Stage 1 IS 탈락·종결 후 `future-hypothesis-backlog.md` 1순위 후보인 `CAND-PEAD-FLOW`를 **H-004 (`H-20261206-dart-pead-flow-filter`)** 로 승격·사전 등록했다.
+2. 선행 가설 실패 교훈(`ADTV20` 역선택 배제, 연 4회 초저회전, 수급 `Q1` 지뢰 차단 필터 전환)을 반영해 **DART PIT 자본총계(`equity`) 상위 200 유니버스(`ADTV20 >= 20억`) + 단일 분기 영업이익 서프라이즈 `SUE_OP = (OI_q - OI_{q-4}) / Equity_q` + 외국인·기관 20일 순매수 강도 하위 20%(`Q1`) 배제 + `top_k = 15`/`buffer_rank = 25`/`130730` 스윕** 규칙을 동결했다.
+3. Step 0 선행 데이터 요건으로 PIT 자본총계 상위 200 누적 `275`종목 기준 OpenDART `fnlttMultiAcnt.json` 분기 재무(`11013`·`11012`·`11014`·`11011`, 약 `110~180`회 호출) 및 KIS 수급 캐시 누락 `77`종목 보충을 명시했다(수익률·백테스트·원장 미실행, `n_trials = 23` 유지).
+
+### 작업 이유 (Why)
+Stage 1 IS 탐색 전 모든 유니버스·피처·리밸런싱·비용·중단 규칙과 Step 0 데이터 무결성 기준을 문서로 선고정해 사후 튜닝과 룩어헤드를 차단하기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 문서 전용 변경(`src/`, `scripts/`, `tests/`, `trading_engine/`, `experiment_ledger.jsonl` 미수정)
+- [x] Feature flag 적용 — 해당 없음(구현 전 사전 등록 단계)
+- [x] 테스트 추가 — 해당 없음(Step 0·구현 승인 후 TDD 반영 예정)
+
+### 미완료 / 다음 작업
+- 사용자 `H-004` 명세 승인 후 Step 0-A(OpenDART 분기 PIT 수집) 및 Step 0-B(KIS 누락 77종목 수급 보충) → TDD 구현·독립 리뷰 → Stage 1 IS(`2016-05-16 ~ 2023-12-31`, `n_trials = 24`) 1회 평가
+
+---
+## [2026-12-06] 작업자: AI Agent — H-003 TDD 구현, 독립 리뷰 보완 및 Stage 1 IS 1회 공식 평가 (기각)
+
+### 변경 파일
+- `src/portfolio/cross_asset_voltarget.py` — 4-지평(`21·63·126·252`) 단기자금(`130730`) 초과수익 TSMOM·60일 공분산 Ex-Ante 변동성 타게팅(`8%`)·무매매 밴드(`5%p`)·KRX ETF 비과세(`0.0%`) 포트폴리오 백테스터 신규 구현
+- `src/research/h003_validation.py` — `H003Config`·Spec §9 `config_fingerprint`·Stage 1 7종 게이트·`static_ew` 보조 비교·Stage 2(DSR·블록 WFO `>=8`/`>=0.625`·홀드아웃 단독)·`allow_oos=False` 차단 및 원장 1행 기록 하네스 신규 구현
+- `scripts/run_h003.py` — IS(`end < 2024-01-01`) 봉인 가드·7종 ETF 무결성 사전 중단(`>=253` 예열 바·결측/`<=0`/NaN 차단) CLI 실행기 신규 구현
+- `tests/test_cross_asset_voltarget.py`, `tests/test_h003_validation.py`, `tests/test_run_h003.py` — TDD 단위·통합·가드 테스트 12종 작성
+- `docs/research/h003-is-20261206.md`, `docs/research/h003-is-20261206.json` — Stage 1 IS 1회 공식 평가 리포트 생성
+- `docs/research/experiment_ledger.jsonl` — `H-003` IS 평가 1행 append (`22 → 23`)
+- `docs/research/h003-etf-cross-asset-voltarget-prereg-20261206.md`, `docs/research/hypothesis-registry.md` — `H-003` 상태 `closed` 전환 및 실측 결과 기록
+
+### 작업 내용 (What)
+1. 사전 등록된 `H-003` 명세대로 크로스-에셋 TSMOM + 공분산 변동성 타게팅 엔진 및 Stage 1/2 검증 파이프라인을 TDD로 구현했다(기존 `src/`·`trading_engine/`·보호 파일 8종 수정 0줄).
+2. 독립 `pro` 코드 리뷰(Critical 0건, Important 2건, Minor 6건) 결과를 반영해 `130730` 현금 스윕 밴드 예외 격리 테스트, `vol_floor=0.03`·정지 폴백·해석적 수식 일치 테스트, `open` 컬럼·`inf` 방어 보강을 1회 패스로 적용했다.
+3. 검증 결과: 대상 + 하이브리드 회귀 테스트 `28 passed`, `ruff` 및 `mypy --explicit-package-bases --follow-imports=silent`(3개 소스) 0건 오류(기존 미수정 4개 파일 8건 P0-6 공지).
+4. `scripts.run_h003` Stage 1 IS(`2016-04-01 ~ 2023-12-31`, `n_trials = 23`, `paper_only`) 1회 공식 평가 결과:
+   - **통과 6종**: 추세 시그널 스프레드 `+0.2594%p` (`active +0.3607%` vs `inactive +0.1013%`), Net `+31.14%` (CAGR `+3.56%`), `Sharpe = 0.74`, `MDD = -8.10%`, `cost_2x = +20.14%`, 지터 4종 전건 양수(`+25.51% ~ +37.78%`), 플라시보 중앙값(`Sharpe 0.46 / +18.79%`) 우위, 블록 WFO `10/14 (0.7143)`
+   - **탈락 1종**: `stage1:residual_alpha` (`alpha_annualized = +2.51%`, `HAC alpha_t_stat = 1.61 < 2.00`), 보조 참고 `static_ew`는 `Sharpe 0.88 / Net +51.93% / MDD -13.32%`, `DSR (n_trials=23) = 0.5245`
+   - §8 중단 규칙에 따라 `2024-01-01 ~ 2026-12-02` 홀드아웃을 열람하지 않고(`not_tested = ["oos_not_evaluated"]`) `H-003`을 `closed`로 마감했다.
+
+### 작업 이유 (Why)
+사전 등록 가설의 IS 검증·OOS 봉인·다중검정 원장 규율을 준수해 사후 튜닝 없이 `H-003`을 객관적으로 평가·종료하고 차기 후보 백로그로 넘기기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 기존 엔진·보호 파일 0줄 수정, `experiment_ledger.jsonl` `22 → 23`줄 정상 추가, OOS 홀드아웃 미조회 보존
+- [x] Feature flag 적용 — `ExecutorMode.PAPER_ONLY` 및 `allow_oos=False` 기본 차단 유지
+- [x] 테스트 추가 — 신규 테스트 파일 3종 12개 테스트 통과 포함 28개 회귀 테스트 통과
+
+### 미완료 / 다음 작업
+- `docs/research/future-hypothesis-backlog.md` 차기 후보(`CAND-PEAD-FLOW` 등) 착수 여부 사용자 판단 대기
+
+---
+## [2026-12-06] 작업자: AI Agent — H-003 ETF 크로스-에셋+변동성 타게팅 사전 등록 및 차기 후보 백로그 저장
+
+### 변경 파일
+- `docs/research/h003-etf-cross-asset-voltarget-prereg-20261206.md` — `H-003` (`H-20261206-etf-cross-asset-voltarget`) 사전 등록 명세서 신규 작성 (`registered`)
+- `docs/research/future-hypothesis-backlog.md` — 차기 전략 가설 후보 3종(DART PEAD+수급 확인, 자사주/내부자 이벤트, PIT 시총 대형주 QMJ+투매 배제) 백로그 신규 저장
+- `docs/research/hypothesis-registry.md` — `H-003` 등록 및 차기 백로그 링크 반영
+
+### 작업 내용 (What)
+1. 사용자 지시에 따라 `H-002` 사이클을 공식 중단·마무리하고, 최우선 신규 가설인 **KRX 상장 5대 직교 거시 자산군 ETF(`069500`, `143850`, `152380`, `132030`, `138230`) 연속 4-지평(`21·63·126·252`일) 초과수익 TSMOM + 60일 공분산 기반 Ex-Ante 변동성 타게팅(`8.0%`) + `130730` 단일 현금 스윕**을 `H-003`으로 사전 등록했다.
+2. 나머지 3개 전문가 제안 가설은 선행 실패 교훈(`ADTV20` 역선택 금지, 연 2~4회 초저회전, 수급의 지뢰 회피 필터화)과 함께 `docs/research/future-hypothesis-backlog.md`에 영구 저장했다.
+3. 로컬 ETF 캐시 메타데이터(7종 `2015-01-02 ~ 2026-12-02`, 결측 0건, SHA-256)만 확인했으며 수익률·백테스트·원장은 일체 미실행(0 peek).
+
+### 작업 이유 (Why)
+KRX ETF 비과세(`0.0%`) 및 거시 자산군 분산·변동성 타게팅으로 `n_trials = 22` 이후 `DSR >= 0.95` 달성 가능성을 극대화하는 독립 가설을 사후 튜닝 없이 사전 동결하기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 문서 전용 변경(`src/`, `scripts/`, `tests/`, `experiment_ledger.jsonl` 미수정)
+- [ ] Feature flag 적용 — 해당 없음(구현 단계 전 명세 단계)
+- [ ] 테스트 추가 — 해당 없음(명세 승인 후 구현 계획에서 반영 예정)
+
+### 미완료 / 다음 작업
+- 사용자 `H-003` 사전 등록 명세 검토·승인 후 구현 계획 수립 → TDD 구현 → Stage 1 IS(`2016-04-01 ~ 2023-12-31`, `n_trials = 23`) 1회 평가
+
+---
+## [2026-12-05] 작업자: AI Agent — H-002 Step 0 IS 수급 보충 및 Stage 1 IS 1회 공식 평가 (기각)
+
+### 변경 파일
+- `data/exports/flow_cache_h002_is_manifest.json` — Step 0 IS(`2016-04-01 ~ 2023-12-31`) 보충 완료 수급 캐시 SHA-256 매니페스트 (`1098315a44961f476455dc52210cfb491de56015ed71bc4c6c799a0a5944bc42`)
+- `docs/research/h002-is-20261205.md`, `docs/research/h002-is-20261205.json` — Stage 1 IS 1회 공식 평가 리포트
+- `docs/research/experiment_ledger.jsonl` — `H-002` IS 평가 1행 append (`n_trials = 22`)
+- `docs/research/h002-krx-flow-pit-prereg-20261205.md`, `docs/research/hypothesis-registry.md` — `H-002` 상태 `closed` 전환 및 실측 결과 기록
+
+### 작업 내용 (What)
+1. Step 0 IS 실수급 보충 완료: PIT ADTV20 상위 100 보통주 중 누락 `1,137`개 종목(상장폐지 `112`개 포함)을 KIS API로 보충해 신규 캐시 `2,426`개 파일(`179,643`행)을 저장했다 (`flow_coverage = 99.80%`).
+2. `scripts.run_h002` Stage 1 IS(`2016-04-01 ~ 2023-12-31`, `n_trials = 22`, `paper_only`) 1회 평가 결과 `stage1_passed = False`로 판정되었다.
+   - 통과: `H20 Rank IC = 0.1409 (HAC t = 7.93)`, 무작위 플라시보 중앙값(`Sharpe -0.30`, `Net -54.99%`) 우위, 블록 WFO `7/14 (0.50)`
+   - 탈락: `Sharpe = 0.12`, `MDD = -52.15%`, `cost_2x = -24.96%`, 지터(`k6_b12 -2.71%`, `k5_b15 -4.75%`), 잔여 알파 `-3.39% (t = -0.64)`
+3. §8 중단 규칙에 따라 `2024-01-01 ~ 2026-12-02` 홀드아웃을 열람하지 않고(`not_tested = ["oos_not_evaluated"]`) `H-002`를 즉시 `closed` 처리했다.
+
+### 작업 이유 (Why)
+사전 등록 프로토콜에 따라 생존편향 제거 후 IS Stage 1 단일 검증에서 탈락한 가설을 사후 튜닝 없이 투명하게 기각하고 OOS 홀드아웃 무결성을 보존하기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 코드 변경 없음, `experiment_ledger.jsonl` `21 → 22`줄 정상 추가, OOS 홀드아웃 미조회 보존
+- [x] Feature flag 적용 — 해당 없음
+- [x] 테스트 추가 — 해당 없음
+
+### 미완료 / 다음 작업
+- 필요 시 확인된 H20 수급 IC(`0.1409`)를 기반으로 분산·비용·베타 중립 구조를 개선한 신규 가설(`H-003`) 사전 등록 여부 검토
+
+---
+## [2026-12-05] 작업자: AI Agent — H-002 수급+PIT 검증 파이프라인 구현
+
+### 변경 파일
+- `src/collector/investor_flow.py` — 공용 인덱스 정규화 `normalize_datetime_frame_index` 및 다중 수급 캐시 병합·인과 절단(`<= end`) 로더 `load_flow_cache_slice` 추가
+- `src/rule_engine/alpha_candidates.py` — `filter_pit_fundamentals(..., require_known=...)` 긍정 확인 지원 및 `bisect_right` 기반 `index_pit_records`·`filter_pit_fundamentals_indexed` 추가
+- `src/rule_engine/factor_library.py` — H-002 수급 지속성 패널 `panel_h002_flow_persistence`(100만 원→원화 환산, 20일 양수 수급 필터, `ADTV20 >= 100억`, 인과성) 구현
+- `src/backtest/hybrid_portfolio.py` — `HybridBacktestConfig.sell_tax_multiplier` 추가(주식 매도세 배율 스트레스 지원, `130730` ETF 비과세 유지)
+- `src/research/h002_validation.py` — H-002 검증 하네스(`H002Config` Spec §9 해시, Stage 1 7종 게이트, 5-시드 순위 셔플 플라시보, 2배 비용·4종 지터, NaN fail-closed, Stage 2 `DSR >= 0.95`·`WFO >= 5/8`·홀드아웃 단독 평가, `allow_oos=False` 차단) 구현
+- `scripts/backfill_pit_flow.py` — Step 0 PIT 유동성 상위 100 보통주 수급 누락 구간 인벤토리(`--dry-run`) 및 KIS API 재개형 백필 CLI(HTTP/JSON 재시도·원자적 `.pkl.tmp` 저장·매니페스트 SHA-256 생성) 구현
+- `scripts/run_h002.py` — IS(`end < 2024-01-01`) 봉인 가드, PIT top-100 20거래일 수급 커버리지 `< 0.98` 중단 규칙, `confirmed_universe` 팩터 마스킹, `130730` 레짐 방어 CLI 구현
+- `tests/test_h002_primitives.py`, `tests/test_backfill_pit_flow.py`, `tests/test_h002_validation.py`, `tests/test_run_h002.py`, `tests/test_hybrid_portfolio.py` — 단위·통합·가드 테스트 추가
+
+### 작업 내용 (What)
+1. Pre-registered `H-002` 명세(`docs/research/h002-krx-flow-pit-prereg-20261205.md`)에 맞춰 기존 하이브리드 백테스트 엔진(`run_hybrid_backtest`)을 재사용해 `top_k=5`, `buffer_rank=12`, `weight_scheme="equal"`, `130730` 유휴·약세장 스윕, `ExecutorMode.PAPER_ONLY` 검증 파이프라인을 구축했다.
+2. 독립 `pro` 코드 리뷰(Critical 2건·Important 6건)를 반영해 `confirmed_universe` 팩터 마스킹, Step 0/Step 1 유동성 top-100·20거래일 윈도 정합성 일치, `NaN` fail-closed 게이트, 라이브러리 레벨 `allow_oos` 가드, DART 이진 탐색 인덱싱, KIS 네트워크 재시도·원자적 캐시 저장을 완료했다.
+3. 검증 결과: 대상 테스트 `47 passed`, 전체 루트 테스트 `761 passed, 2 skipped`, `ruff` 및 `mypy --follow-imports=silent`(7개 소스) 0건 오류, `trading_engine/` 및 보호 파일 8종 0줄 diff, `experiment_ledger.jsonl` 원장 `21줄` 미변경을 확인했다.
+
+### 작업 이유 (Why)
+Step 0 PIT 수급 보충 전 `H-002` 백필 대상 정밀 산정 및 생존편향·미래참조·과적합이 원천 차단된 IS/OOS 검증 체계를 완비하기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 기존 `H-001` 백테스트 및 `trading_engine/`, `experiment_ledger.jsonl` 무영향(전체 761개 테스트 통과)
+- [x] Feature flag 적용 — `require_known=False`, `sell_tax_multiplier=1.0` 기본값으로 하위 호환성 100% 유지
+- [x] 테스트 추가 — H-002 전용 4개 신규 테스트 파일 및 `test_hybrid_portfolio.py` 테스트 보강
+
+### 미완료 / 다음 작업
+- Step 0 IS `--dry-run` 인벤토리 결과 검토 및 사용자 승인 후 실보충(`backfill_pit_flow`) 실행
+- 보충 완료 후 `experiment_ledger.jsonl` Stage 1 IS 1회 공식 평가 (`n_trials=22`)
+
+---
+## [2026-12-05] 작업자: AI Agent — OOS 정책 v2 개정 및 H-002 가설 사전 등록 명세 작성
+
+### 변경 파일
+- `docs/research/oos-policy-20261205.md` — 3단계 DSR 보정 검증 프로토콜(v2.0)로 개정
+- `docs/research/hypothesis-prereg-template.md` — §5 검증 구간 항목을 v2.0 프로토콜에 맞춰 동기화
+- `docs/research/h002-krx-flow-pit-prereg-20261205.md` — H-002(KRX 외국인·기관 수급 + DART PIT 5종목 집중 스윙 + 130730 스윕) 사전 등록 명세서 신규 작성
+- `docs/research/hypothesis-registry.md` — `H-002` 등록(`registered`) 및 v2.0 정책 반영
+
+### 작업 내용 (What)
+1. 기존 OOS 정책(과거 구간 1회 사용 후 영구 봉인·2027+ 대기)이 블록 WFO 및 `DSR >= 0.95` 표본 검정력과 양립하지 않음을 정리하고, IS 단독 Stage 1 스크리닝 → 설정 동결 Stage 2(`DSR` 누적 보정) → 단기 실시간 페이퍼 트레이딩의 3단계 프로토콜(v2.0)로 개정했다.
+2. `H-002`(`H-20261205-krx-flow-pit-swing`) 사전 등록 명세서를 작성하고 레지스트리에 등재했다.
+   - PIT 유동성 상위 100 보통주(`ADTV20 >= 100억 원`) + DART PIT 긍정 확인(`operating_income > 0`, `0 <= debt_ratio <= 200%`) + 20일 누적 순매수 양수 조건
+   - 단일 스코어(`FlowIntensity20 × FlowConsistency20`), `top_k = 5`, `buffer_rank = 12`, `rebalance_days = 20`, `BEARISH` 및 빈 슬롯 `130730` 스윕, 무작위 랭킹 플라시보 대조
+   - Step 0(PIT 상위 100 보통주 수급 누락분 선행 보충)으로 생존편향 제거 의무화
+
+### 작업 이유 (Why)
+`H-001` 실패 원인이었던 고가주 슬롯 탈락(`348건`), 회전비용 잠식, 미사용 모달리티(KIS 수급 + DART PIT) 문제를 해결한 독립 가설을 사후 튜닝 없이 검증하기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 문서 전용 변경(`src/`, `scripts/`, `tests/`, `.env`, `experiment_ledger.jsonl` 미수정)
+- [ ] Feature flag 적용 — 해당 없음(구현 단계 전 명세 단계)
+- [ ] 테스트 추가 — 해당 없음(명세 승인 후 구현 계획에서 반영 예정)
+
+### 미완료 / 다음 작업
+- 사용자 명세 검토 승인 후 구현 계획 수립 (`Step 0` PIT 수급 보충 및 `H-002` IS 1회 평가 파이프라인)
+
+---
 ## [2026-12-05] 작업자: AI Agent (DeepSeek V4.1 Flash) — KIS 키 중복 정리·신규 키 검증
 
 ### 변경 파일

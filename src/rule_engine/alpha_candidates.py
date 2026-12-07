@@ -7,7 +7,8 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from bisect import bisect_right
+from collections.abc import Mapping, Sequence
 from datetime import date
 
 import pandas as pd
@@ -130,38 +131,93 @@ def score_flow_drift(
     return float(recent.tail(window).sum()) / max(adtv20, MIN_ADTV_FLOOR)
 
 
+PitRecordIndex = dict[str, tuple[list[date], list[PitFundamentalRecord]]]
+
+
+def _record_passes_pit(
+    known: PitFundamentalRecord | None,
+    *,
+    max_debt_ratio: float,
+    require_known: bool,
+) -> bool:
+    """단일 최신 DART 공시 레코드가 PIT 재무 스크리닝 조건을 통과하는지 판정한다."""
+    if known is None:
+        return not require_known
+    if require_known and (
+        known.operating_income is None
+        or not math.isfinite(known.operating_income)
+        or known.debt_ratio is None
+    ):
+        return False
+    if known.operating_income is not None and known.operating_income <= 0:
+        return False
+    if known.debt_ratio is None:
+        return True
+    return math.isfinite(known.debt_ratio) and 0.0 <= known.debt_ratio <= max_debt_ratio
+
+
+def index_pit_records(records: Sequence[PitFundamentalRecord]) -> PitRecordIndex:
+    """종목별 PIT 레코드를 공시일 오름차순으로 사전 인덱싱한다(이진 탐색용)."""
+    grouped: dict[str, list[tuple[date, int, PitFundamentalRecord]]] = {}
+    for seq_idx, record in enumerate(records):
+        grouped.setdefault(record.code, []).append((record.available_date, seq_idx, record))
+    indexed: PitRecordIndex = {}
+    for code, entries in grouped.items():
+        entries.sort(key=lambda item: (item[0], item[1]))
+        dates = [item[0] for item in entries]
+        ordered = [item[2] for item in entries]
+        indexed[code] = (dates, ordered)
+    return indexed
+
+
+def filter_pit_fundamentals_indexed(
+    codes: Sequence[str],
+    indexed: Mapping[str, tuple[list[date], list[PitFundamentalRecord]]],
+    asof: date,
+    *,
+    max_debt_ratio: float = 300.0,
+    require_known: bool = False,
+) -> set[str]:
+    """사전 인덱싱된 DART PIT 레코드로 기준일(`<= asof`) 통과 종목 집합을 O(M log F)로 조회한다."""
+    qualified: set[str] = set()
+    for code in codes:
+        bucket = indexed.get(code)
+        known: PitFundamentalRecord | None = None
+        if bucket is not None:
+            dates, ordered = bucket
+            pos = bisect_right(dates, asof) - 1
+            if pos >= 0:
+                known = ordered[pos]
+        if _record_passes_pit(known, max_debt_ratio=max_debt_ratio, require_known=require_known):
+            qualified.add(code)
+    return qualified
+
+
 def filter_pit_fundamentals(
     codes: Sequence[str],
     records: Sequence[PitFundamentalRecord],
     asof: date,
     *,
     max_debt_ratio: float = 300.0,
+    require_known: bool = False,
 ) -> set[str]:
-    """DART PIT 부정적 스크리닝 통과 종목 집합을 돌려준다.
+    """DART PIT 재무 스크리닝 통과 종목 집합을 돌려준다.
 
-    종목별로 `available_date <= asof`인 최신 공시 1건만 참조한다(룩어헤드 0).
-    영업적자(`operating_income <= 0`)·부채과다 종목은 배제한다.
-    공시 미확보 종목은 부정적 스크리닝 대상이 아니므로 통과시킨다.
+    종목별로 ``available_date <= asof``인 최신 공시 1건만 참조한다(룩어헤드 0).
+    ``require_known=False``(기본값)에서는 미공시 종목을 통과시키고 영업적자·부채과다
+    종목만 배제하며, ``require_known=True``에서는 최신 공시·영업이익(> 0)·부채비율
+    (``0 <= debt_ratio <= max_debt_ratio``)이 모두 명시적으로 확인된 종목만 통과시킨다.
     """
     latest: dict[str, PitFundamentalRecord] = {}
     for record in records:
         if record.available_date <= asof:
             current: PitFundamentalRecord | None = latest.get(record.code)
-            if current is None or record.available_date > current.available_date:
+            if current is None or record.available_date >= current.available_date:
                 latest[record.code] = record
-    qualified: set[str] = set()
-    for code in codes:
-        known = latest.get(code)
-        if known is None:
-            qualified.add(code)
-            continue
-        if known.operating_income is not None and known.operating_income <= 0:
-            continue
-        if known.debt_ratio is not None and (
-            not math.isfinite(known.debt_ratio)
-            or known.debt_ratio < 0.0
-            or known.debt_ratio > max_debt_ratio
-        ):
-            continue
-        qualified.add(code)
-    return qualified
+    return {
+        code
+        for code in codes
+        if _record_passes_pit(
+            latest.get(code), max_debt_ratio=max_debt_ratio, require_known=require_known
+        )
+    }

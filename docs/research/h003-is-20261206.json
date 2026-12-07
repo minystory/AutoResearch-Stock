@@ -1,0 +1,108 @@
+{
+  "hypothesis_id": "H-003",
+  "executor_mode": "paper_only",
+  "allow_oos": false,
+  "summary": {
+    "net_return_pct": 31.14,
+    "cagr_pct": 3.56,
+    "max_drawdown_pct": -8.1,
+    "sharpe_ratio": 0.74,
+    "hit_ratio_pct": 49.5,
+    "total_trades": 188,
+    "total_profit_krw": 15568636,
+    "total_fees_krw": 5225222,
+    "avg_hold_days": 362.7,
+    "profit_factor": 2.24
+  },
+  "static_ew_summary": {
+    "net_return_pct": 51.93,
+    "cagr_pct": 5.55,
+    "max_drawdown_pct": -13.32,
+    "sharpe_ratio": 0.88,
+    "hit_ratio_pct": 88.9,
+    "total_trades": 9,
+    "total_profit_krw": 25965531,
+    "total_fees_krw": 311549,
+    "avg_hold_days": 2186.3,
+    "profit_factor": 138.46
+  },
+  "holdout_summary": null,
+  "trend_signal_metrics": {
+    "active_count": 390,
+    "inactive_count": 85,
+    "active_mean_excess_pct": 0.3607,
+    "inactive_mean_excess_pct": 0.1013,
+    "spread_pct": 0.2594,
+    "passed": true
+  },
+  "cost_2x_net_return_pct": 20.14,
+  "jitter_outputs": {
+    "tv06_r20": {
+      "net_return_pct": 25.51,
+      "total_trades": 192
+    },
+    "tv10_r20": {
+      "net_return_pct": 32.93,
+      "total_trades": 191
+    },
+    "tv08_r15": {
+      "net_return_pct": 37.78,
+      "total_trades": 229
+    },
+    "tv08_r25": {
+      "net_return_pct": 31.57,
+      "total_trades": 161
+    }
+  },
+  "placebo_metrics": {
+    "median_sharpe": 0.46,
+    "median_net_return_pct": 18.79
+  },
+  "residual_attribution": {
+    "alpha_annualized": 0.025129297824510722,
+    "alpha_t_stat": 1.6108066293992105,
+    "residual_edge_ratio": 0.5618279932583893,
+    "r_squared": 0.21373923569985687,
+    "beta_market": 0.13439427735662504,
+    "observation_count": 1905.0,
+    "verdict": "RESIDUAL_FRAGILE"
+  },
+  "block_wfo": {
+    "blocks_evaluated": 14,
+    "positive_blocks": 10,
+    "positive_ratio": 0.7142857142857143,
+    "mean_block_sharpe": 0.8461512954784384,
+    "worst_block_mdd_pct": -8.101466392119294,
+    "block_sharpes": [
+      0.8192541819551705,
+      1.8256626468473944,
+      1.5628191595513543,
+      -0.11324522377109437,
+      0.36516982547145904,
+      3.2831744635491598,
+      0.9393283382797318,
+      0.04434534497683397,
+      2.7126125540204233,
+      1.1119933512042122,
+      -0.7490609589195015,
+      -0.21622919006158034,
+      -0.6061957822946923,
+      0.8664894258892673
+    ]
+  },
+  "dsr": 0.5244656473426017,
+  "n_trials": 23,
+  "not_tested": [
+    "oos_not_evaluated"
+  ],
+  "stage1_passed": false,
+  "stage2_passed": false,
+  "failure_reasons": [
+    "stage1:residual_alpha",
+    "stage2:oos_blocked"
+  ],
+  "config_fingerprint": "ebd1949d5b996bc13035cf64ec3dc79a58bec7101a5ae5d738f2610c5084899d",
+  "ledger_rows_after": 23,
+  "start": "2016-04-01",
+  "end": "2023-12-31"
+}

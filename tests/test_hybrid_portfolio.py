@@ -18,6 +18,10 @@ _EXPECTED_2016_TAX_DIFF_KRW = 300
 _MIN_HALT_NAV = 45_000_000.0
 _EXPECTED_MIN_CASH_SHORTFALLS = 2
 _EXPECTED_MIN_HALTED_SKIPS = 2
+_ALT_REBALANCE_STEP = 5
+_CALENDAR_REBAL_SECOND_IDX = 15
+_CALENDAR_BT_DAYS = 25
+_EXPECTED_CALENDAR_REBALANCES = 2
 
 
 def _make_ohlcv(
@@ -398,3 +402,168 @@ def test_open_limit_up_skips_top_satellite_and_succeeds_next_ranked_newcomer() -
     runner_up_trades = [t for t in out.trades if t.code == "NEXT_RANK"]
     assert len(runner_up_trades) == 1
     assert runner_up_trades[0].entry_date == days[1]
+
+
+def test_hybrid_sell_tax_multiplier_doubles_stock_tax_only_and_keeps_etf_zero() -> None:
+    """sell_tax_multiplier=2.0은 주식 매도세만 2배로 적용하고 ETF 매도세는 0%로 유지해야 한다."""
+    start = "2015-03-02"
+    etf_prices, idx = _make_uptrend_etfs(
+        _WARMUP_DAYS + 25, start=start, base=10_000.0, step_noise=0.0
+    )
+    bt_idx = idx[_WARMUP_DAYS:]
+    days = [ts.date() for ts in bt_idx]
+    stock_prices = {"STK01": _make_ohlcv(np.full(len(idx), 50_000.0), start=start)}
+    universe = {d: ["STK01"] for d in days}
+    panel = pd.DataFrame({"STK01": np.full(len(bt_idx), 1.0)}, index=bt_idx)
+    panel.loc[bt_idx[_REBALANCE_BAR_IDX], "STK01"] = float("nan")
+
+    core_cfg = HybridCoreConfig(
+        max_satellite_weight=1.0,
+        risk_etfs=("130730",),
+        safe_haven_etfs=("130730",),
+    )
+    base_cfg = HybridBacktestConfig(
+        capital=50_000_000,
+        rebalance_days=_REBALANCE_BAR_IDX,
+        satellite_max_weight=1.0,
+        satellite_top_k=1,
+        satellite_buffer_rank=1,
+        satellite_weight_scheme="equal",
+        core_config=core_cfg,
+    )
+    tax2x_cfg = HybridBacktestConfig(
+        capital=50_000_000,
+        rebalance_days=_REBALANCE_BAR_IDX,
+        satellite_max_weight=1.0,
+        satellite_top_k=1,
+        satellite_buffer_rank=1,
+        satellite_weight_scheme="equal",
+        sell_tax_multiplier=2.0,
+        core_config=core_cfg,
+    )
+    out_1x = run_hybrid_backtest(
+        etf_prices, stock_prices, universe, panel, days, config=base_cfg, mode="hybrid"
+    )
+    out_2x = run_hybrid_backtest(
+        etf_prices, stock_prices, universe, panel, days, config=tax2x_cfg, mode="hybrid"
+    )
+    sells_1x = [t for t in out_1x.trades if t.code == "STK01"]
+    sells_2x = [t for t in out_2x.trades if t.code == "STK01"]
+    assert len(sells_1x) == 1
+    assert len(sells_2x) == 1
+    expected_2x_tax = get_sell_tax_rate(_YEAR_2016, is_etf=False) * 2.0
+    assert sells_2x[0].exit_price == CostModel(tax_rate_sell=expected_2x_tax).sell_cost(50_000)
+    assert sells_2x[0].exit_price < sells_1x[0].exit_price
+    etf_sells_1x = [t for t in out_1x.trades if t.code == "130730"]
+    etf_sells_2x = [t for t in out_2x.trades if t.code == "130730"]
+    assert len(etf_sells_2x) >= 1
+    assert [t.exit_price for t in etf_sells_2x] == [t.exit_price for t in etf_sells_1x]
+    assert all(
+        t.exit_price
+        == CostModel(tax_rate_sell=0.0).sell_cost(
+            int(etf_prices["130730"].loc[pd.Timestamp(t.exit_date), "close"])
+        )
+        for t in etf_sells_2x
+    )
+
+
+def test_hybrid_full_equity_slot_sweeps_unfilled_and_bearish_cash_to_130730() -> None:
+    """적격 3종목 시 잔여 40%와 BEARISH 100%가 130730으로 스윕되는지 검증한다."""
+    total_bars = _WARMUP_DAYS + 45
+    start = "2015-03-02"
+    etf_prices, idx = _make_uptrend_etfs(total_bars, start=start, base=10_000.0, step_noise=0.0)
+    bt_idx = idx[_WARMUP_DAYS:]
+    days = [ts.date() for ts in bt_idx]
+    stock_prices = {
+        f"STK0{i}": _make_ohlcv(np.full(total_bars, 20_000.0), start=start) for i in range(1, 6)
+    }
+    universe = {d: list(stock_prices) for d in days}
+    panel = pd.DataFrame(
+        {
+            "STK01": np.full(len(bt_idx), 3.0),
+            "STK02": np.full(len(bt_idx), 2.0),
+            "STK03": np.full(len(bt_idx), 1.0),
+            "STK04": np.full(len(bt_idx), float("nan")),
+            "STK05": np.full(len(bt_idx), float("nan")),
+        },
+        index=bt_idx,
+    )
+    regime_exposure = {d: (0.0 if pos >= _REBALANCE_BAR_IDX else 1.0) for pos, d in enumerate(days)}
+    cfg = HybridBacktestConfig(
+        capital=50_000_000,
+        rebalance_days=_REBALANCE_BAR_IDX,
+        no_trade_band=0.05,
+        satellite_max_weight=1.0,
+        satellite_top_k=5,
+        satellite_buffer_rank=12,
+        satellite_weight_scheme="equal",
+        core_config=HybridCoreConfig(
+            max_satellite_weight=1.0,
+            risk_etfs=("130730",),
+            safe_haven_etfs=("130730",),
+        ),
+    )
+    out = run_hybrid_backtest(
+        etf_prices,
+        stock_prices,
+        universe,
+        panel,
+        days,
+        config=cfg,
+        regime_exposure=regime_exposure,
+        mode="hybrid",
+    )
+    assert out.diagnostics["price_exceeds_slot_skips"] == 0
+    assert any(t.code == "STK01" for t in out.trades)
+    etf_trades = [t for t in out.trades if t.code == "130730"]
+    assert len(etf_trades) >= 1
+    # 강제 청산 직전(마지막 전날)까지 130730 스윕 포지션이 90% 이상 유지됨을 검증한다.
+    assert out.invested[-2] > _MIN_HALT_NAV
+
+
+def test_hybrid_backtest_supports_explicit_rebalance_dates() -> None:
+    """``rebalance_dates`` 지정 시 ``rebalance_days`` 대신 지정 일자에서만 리밸런싱한다."""
+    total_bars = _WARMUP_DAYS + _CALENDAR_BT_DAYS
+    start = "2015-03-02"
+    etf_prices, idx = _make_uptrend_etfs(total_bars, start=start, base=10_000.0, step_noise=0.0)
+    bt_idx = idx[_WARMUP_DAYS:]
+    days = [ts.date() for ts in bt_idx]
+    stock_prices = {
+        code: _make_ohlcv(np.full(total_bars, 20_000.0), start=start)
+        for code in ("STK01", "STK02")
+    }
+    universe = {d: ["STK01", "STK02"] for d in days}
+    # days[5] 시점부터 STK02 점수가 앞서지만 days[15]에만 리밸런싱되면 days[16] 시가에 교체된다.
+    s1_scores = np.where(np.arange(len(bt_idx)) < _ALT_REBALANCE_STEP, 2.0, 1.0)
+    s2_scores = np.where(np.arange(len(bt_idx)) < _ALT_REBALANCE_STEP, 1.0, 2.0)
+    panel = pd.DataFrame({"STK01": s1_scores, "STK02": s2_scores}, index=bt_idx)
+    cfg = HybridBacktestConfig(
+        capital=50_000_000,
+        rebalance_days=_ALT_REBALANCE_STEP,
+        rebalance_dates=frozenset({days[0], days[_CALENDAR_REBAL_SECOND_IDX]}),
+        satellite_max_weight=1.0,
+        satellite_top_k=1,
+        satellite_buffer_rank=1,
+        satellite_weight_scheme="equal",
+        core_config=HybridCoreConfig(
+            max_satellite_weight=1.0,
+            risk_etfs=("130730",),
+            safe_haven_etfs=("130730",),
+        ),
+    )
+    out = run_hybrid_backtest(
+        etf_prices,
+        stock_prices,
+        universe,
+        panel,
+        days,
+        config=cfg,
+        regime_exposure=dict.fromkeys(days, 1.0),
+        mode="hybrid",
+    )
+    assert out.diagnostics["rebalance_count"] == _EXPECTED_CALENDAR_REBALANCES
+    assert any(
+        t.code == "STK01" and t.exit_date == days[_CALENDAR_REBAL_SECOND_IDX + 1]
+        for t in out.trades
+    )
+

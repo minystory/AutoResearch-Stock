@@ -63,6 +63,69 @@ def load_or_flow_cache(
     return pd.read_pickle(path)
 
 
+def normalize_datetime_frame_index(frame: pd.DataFrame) -> pd.DataFrame:
+    """DataFrame 인덱스를 정렬된 tz-naive 자정 기준 DatetimeIndex로 정규화한다."""
+    idx = pd.to_datetime(frame.index, errors="coerce")
+    if idx.tz is not None:
+        idx = idx.tz_convert("Asia/Seoul").tz_localize(None)
+    valid_mask = ~idx.isna()
+    if not bool(valid_mask.any()):
+        return frame.iloc[0:0].copy()
+    normalized = frame.iloc[valid_mask].copy()
+    normalized.index = pd.DatetimeIndex(idx[valid_mask]).normalize()
+    if not normalized.index.is_monotonic_increasing:
+        normalized = normalized.sort_index(kind="mergesort")
+    if normalized.index.has_duplicates:
+        normalized = normalized.loc[~normalized.index.duplicated(keep="last")]
+    return normalized
+
+
+_normalize_flow_frame_index = normalize_datetime_frame_index
+
+
+def load_flow_cache_slice(
+    ticker: str,
+    start: date,
+    end: date,
+    *,
+    cache_dir: str,
+) -> pd.DataFrame | None:
+    """종목의 다중 수급 캐시 파일을 병합한 뒤 ``[start, end]`` 구간만 인과적으로 절단한다."""
+    if start > end:
+        return None
+    root = Path(cache_dir)
+    if not root.exists():
+        return None
+    candidate_paths = sorted(root.glob(f"{ticker}_*.pkl"))
+    fallback_path = root / f"{ticker}.pkl"
+    if fallback_path.exists():
+        candidate_paths.append(fallback_path)
+
+    frames: list[pd.DataFrame] = []
+    for path in candidate_paths:
+        raw = pd.read_pickle(path)
+        if not isinstance(raw, pd.DataFrame) or raw.empty:
+            continue
+        normalized = _normalize_flow_frame_index(raw)
+        if not normalized.empty:
+            frames.append(normalized)
+    if not frames:
+        return None
+
+    merged = pd.concat(frames, axis=0)
+    if not merged.index.is_monotonic_increasing:
+        merged = merged.sort_index(kind="mergesort")
+    if merged.index.has_duplicates:
+        merged = merged.loc[~merged.index.duplicated(keep="last")]
+
+    start_ts = pd.Timestamp(start)
+    end_ts = pd.Timestamp(end)
+    sliced = merged.loc[(merged.index >= start_ts) & (merged.index <= end_ts)].copy()
+    if sliced.empty:
+        return None
+    return sliced
+
+
 def fetch_investor_flow(
     ticker: str, start: str, end: str, *, cache_dir: str | None = None
 ) -> pd.DataFrame:

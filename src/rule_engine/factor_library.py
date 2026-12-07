@@ -17,6 +17,8 @@ import pandas as pd
 from src.collector.investor_flow import PitFundamentalRecord
 
 MIN_ADTV_KRW = 5_000_000_000.0
+H002_MIN_ADTV_KRW = 10_000_000_000.0
+H002_FLOW_UNIT_SCALE = 1_000_000.0
 LIQUIDITY_LOOKBACK = 20
 MOM_LOOKBACK = 126
 MOM_SKIP = 21
@@ -212,6 +214,132 @@ def panel_flow_persistence_20(
         return persistence.reindex(df.index)
 
     return _assemble(prices, days, compute)
+
+
+def _normalize_frame_datetime_index(frame: pd.DataFrame) -> pd.DataFrame:
+    """DataFrame 인덱스를 정렬된 tz-naive 자정 기준 DatetimeIndex로 정규화한다."""
+    idx = pd.to_datetime(frame.index, errors="coerce")
+    if idx.tz is not None:
+        idx = idx.tz_convert("Asia/Seoul").tz_localize(None)
+    valid = ~idx.isna()
+    out = frame.iloc[valid].copy()
+    out.index = pd.DatetimeIndex(idx[valid]).normalize()
+    if not out.index.is_monotonic_increasing:
+        out = out.sort_index(kind="mergesort")
+    if out.index.has_duplicates:
+        out = out.loc[~out.index.duplicated(keep="last")]
+    return out
+
+
+def _normalize_series_index(series: pd.Series) -> pd.Series:
+    """시계열 인덱스를 정렬된 tz-naive 자정 기준 DatetimeIndex로 정규화한다."""
+    idx = pd.to_datetime(series.index, errors="coerce")
+    if idx.tz is not None:
+        idx = idx.tz_convert("Asia/Seoul").tz_localize(None)
+    valid = ~idx.isna()
+    out = pd.Series(series.to_numpy()[valid], index=pd.DatetimeIndex(idx[valid]).normalize())
+    if not out.index.is_monotonic_increasing:
+        out = out.sort_index(kind="mergesort")
+    if out.index.has_duplicates:
+        out = out.loc[~out.index.duplicated(keep="last")]
+    return out
+
+
+def _h002_eligible_mask(df: pd.DataFrame, *, min_adtv_krw: float) -> pd.Series:
+    """``ADTV20 >= min_adtv_krw`` 및 최근 20봉 정상 거래(``open > 0``, ``close > 0``) 판정."""
+    if len(df) < LIQUIDITY_LOOKBACK:
+        return pd.Series(False, index=df.index)
+    closes = df["close"].astype(float)
+    opens = df["open"].astype(float)
+    volumes = df["volume"].astype(float)
+    adtv20 = (closes * volumes).rolling(
+        LIQUIDITY_LOOKBACK, min_periods=LIQUIDITY_LOOKBACK
+    ).mean()
+    clean_bars = (
+        ((opens > 0.0) & (closes > 0.0))
+        .rolling(LIQUIDITY_LOOKBACK, min_periods=LIQUIDITY_LOOKBACK)
+        .sum()
+        >= LIQUIDITY_LOOKBACK
+    )
+    return (adtv20 >= min_adtv_krw) & clean_bars
+
+
+def _compute_h002_flow_series(  # noqa: PLR0913 — 단일 종목 H-002 수급 스코어 계산
+    df: pd.DataFrame,
+    flow: pd.DataFrame | None,
+    *,
+    window: int,
+    min_adtv_krw: float,
+    flow_unit_scale: float,
+    require_positive_sum: bool,
+) -> pd.Series | None:
+    """단일 종목의 H-002 수급 지속성 스코어 시계열을 계산한다."""
+    if df.empty or flow is None or flow.empty:
+        return None
+    net = _flow_net_series(flow)
+    if net is None or net.empty:
+        return None
+    work_df = _normalize_frame_datetime_index(df)
+    if work_df.empty:
+        return None
+    aligned_net = _normalize_series_index(net).reindex(work_df.index).astype(float)
+    scaled_sum = aligned_net.rolling(window, min_periods=window).sum() * flow_unit_scale
+    positive_ratio = (
+        aligned_net.gt(0.0).where(aligned_net.notna()).rolling(window, min_periods=window).mean()
+    )
+    adtv20 = (
+        work_df["close"].astype(float) * work_df["volume"].astype(float)
+    ).rolling(LIQUIDITY_LOOKBACK, min_periods=LIQUIDITY_LOOKBACK).mean()
+    eligible = _h002_eligible_mask(work_df, min_adtv_krw=min_adtv_krw)
+    if require_positive_sum:
+        eligible = eligible & (scaled_sum > 0.0)
+    score = (scaled_sum / adtv20.where(adtv20 > 0.0)) * positive_ratio
+    return score.where(eligible)
+
+
+def panel_h002_flow_persistence(  # noqa: PLR0913 — H-002 사전 등록 파라미터 계약
+    prices: Mapping[str, pd.DataFrame],
+    days: Sequence[date],
+    flows: Mapping[str, pd.DataFrame],
+    *,
+    window: int = FLOW_WINDOW,
+    min_adtv_krw: float = H002_MIN_ADTV_KRW,
+    flow_unit_scale: float = H002_FLOW_UNIT_SCALE,
+    require_positive_sum: bool = True,
+) -> pd.DataFrame:
+    """H-002 전용 외국인·기관 수급 지속성(원화 환산·양수 필터) 스코어 패널.
+
+    KIS 순매수 대금(기본 백만 원 단위)을 ``flow_unit_scale``로 원화 환산해
+    20일 평균 거래대금(``ADTV20 >= min_adtv_krw``)으로 나누고 순매수일 비율을 곱한다.
+    유효 수급 관측치가 ``window``일 미만(``min_periods=window``)이거나 누적 순매수가
+    0 이하(``require_positive_sum=True``)이면 ``NaN``으로 마스킹한다.
+    """
+    if window < 1:
+        raise ValueError("window must be at least 1")
+    if min_adtv_krw <= 0.0:
+        raise ValueError("min_adtv_krw must be positive")
+    if flow_unit_scale <= 0.0:
+        raise ValueError("flow_unit_scale must be positive")
+
+    target = pd.DatetimeIndex([pd.Timestamp(day) for day in days])
+    data: dict[str, pd.Series] = {}
+    for code, df in prices.items():
+        if df.empty:
+            continue
+        series = _compute_h002_flow_series(
+            df,
+            flows.get(code),
+            window=window,
+            min_adtv_krw=min_adtv_krw,
+            flow_unit_scale=flow_unit_scale,
+            require_positive_sum=require_positive_sum,
+        )
+        data[code] = (
+            pd.Series(float("nan"), index=target)
+            if series is None
+            else series.reindex(target)
+        )
+    return pd.DataFrame(data, index=target).sort_index()
 
 
 def _pit_quality_value(

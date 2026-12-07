@@ -39,6 +39,7 @@ class HybridBacktestConfig:
 
     capital: int = 50_000_000
     rebalance_days: int = 20
+    rebalance_dates: frozenset[date] | None = None
     no_trade_band: float = 0.05
     satellite_max_weight: float = 0.30
     satellite_top_k: int = 10
@@ -46,6 +47,7 @@ class HybridBacktestConfig:
     satellite_weight_scheme: Literal["inv_vol", "equal"] = "inv_vol"
     vol_lookback: int = 20
     cost: CostModel = field(default_factory=CostModel)
+    sell_tax_multiplier: float = 1.0
     core_config: HybridCoreConfig = field(default_factory=HybridCoreConfig)
 
     def __post_init__(self) -> None:
@@ -67,6 +69,8 @@ class HybridBacktestConfig:
             )
         if self.vol_lookback < _MIN_VOL_OBSERVATIONS:
             raise ValueError("vol_lookback must be >= 2")
+        if not math.isfinite(self.sell_tax_multiplier) or self.sell_tax_multiplier < 0.0:
+            raise ValueError("sell_tax_multiplier must be finite and >= 0.0")
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,7 +169,7 @@ def _extract_price(df: pd.DataFrame | None, day: date, col: str) -> int | None:
     ts = pd.Timestamp(day)
     if ts not in df.index:
         return None
-    raw_val = df.loc[[ts], col_name].iloc[0]
+    raw_val = df.at[ts, col_name] if df.index.is_unique else df.loc[[ts], col_name].iloc[0]
     if pd.isna(raw_val):
         return None
     fval = float(raw_val)
@@ -216,9 +220,15 @@ def _extract_row_and_prev_close(
     return row, float(prev_pos.iloc[-1])
 
 
-def _sell_cost_model(base: CostModel, sell_day: date, *, is_etf: bool) -> CostModel:
-    """매도 연도와 ETF 여부에 따라 거래세를 반영한 원가 모형을 생성한다."""
-    tax_rate = get_sell_tax_rate(sell_day.year, is_etf=is_etf)
+def _sell_cost_model(
+    base: CostModel,
+    sell_day: date,
+    *,
+    is_etf: bool,
+    sell_tax_multiplier: float = 1.0,
+) -> CostModel:
+    """매도 연도와 ETF 여부에 따라 거래세(스트레스 배수 포함)를 반영한 원가 모형을 생성한다."""
+    tax_rate = get_sell_tax_rate(sell_day.year, is_etf=is_etf) * sell_tax_multiplier
     if tax_rate == base.tax_rate_sell:
         return base
     return CostModel(
@@ -232,6 +242,8 @@ def _execute_sell(
     state: _PortfolioState,
     order: _SellOrder,
     base_cost: CostModel,
+    *,
+    sell_tax_multiplier: float = 1.0,
 ) -> None:
     """지정 수량을 매도 체결하고 거래 비용·현금·실현 거래 기록을 갱신한다."""
     held = state.holdings.get(order.code)
@@ -241,7 +253,12 @@ def _execute_sell(
     if actual_qty <= 0:
         return
 
-    sell_model = _sell_cost_model(base_cost, order.sell_day, is_etf=held.is_etf)
+    sell_model = _sell_cost_model(
+        base_cost,
+        order.sell_day,
+        is_etf=held.is_etf,
+        sell_tax_multiplier=sell_tax_multiplier,
+    )
     sell_price = sell_model.sell_cost(order.raw_price)
     state.fees += (order.raw_price - sell_price) * actual_qty
     state.cash += sell_price * actual_qty
@@ -527,6 +544,7 @@ def _execute_pending_sells(
             state,
             _SellOrder(code, held.quantity, raw_open, exec_day),
             ctx.cfg.cost,
+            sell_tax_multiplier=ctx.cfg.sell_tax_multiplier,
         )
     state.pending_stock_sells = remaining_stock_sells
 
@@ -550,6 +568,7 @@ def _execute_pending_sells(
                 state,
                 _SellOrder(code, sell_qty, raw_open, exec_day),
                 ctx.cfg.cost,
+                sell_tax_multiplier=ctx.cfg.sell_tax_multiplier,
             )
     state.pending_core_sells = remaining_core_sells
 
@@ -618,7 +637,12 @@ def _sweep_safe_havens_for_cash(
         raw_open = _extract_price(ctx.etf_prices.get(code), exec_day, "open")
         if held is None or held.quantity <= 0 or raw_open is None:
             continue
-        sell_price = _sell_cost_model(ctx.cfg.cost, exec_day, is_etf=True).sell_cost(raw_open)
+        sell_price = _sell_cost_model(
+            ctx.cfg.cost,
+            exec_day,
+            is_etf=True,
+            sell_tax_multiplier=ctx.cfg.sell_tax_multiplier,
+        ).sell_cost(raw_open)
         if sell_price > 0:
             tradable.append((code, raw_open, sell_price, held.quantity * raw_open))
 
@@ -631,7 +655,12 @@ def _sweep_safe_havens_for_cash(
         if held is None:
             continue
         qty = min(held.quantity, math.ceil((shortfall * (val / total_val)) / sell_price))
-        _execute_sell(state, _SellOrder(code, qty, raw_open, exec_day), ctx.cfg.cost)
+        _execute_sell(
+            state,
+            _SellOrder(code, qty, raw_open, exec_day),
+            ctx.cfg.cost,
+            sell_tax_multiplier=ctx.cfg.sell_tax_multiplier,
+        )
 
     for code, raw_open, sell_price, _ in tradable:
         if state.cash >= needed_cash:
@@ -640,7 +669,12 @@ def _sweep_safe_havens_for_cash(
         if held is None:
             continue
         extra_qty = min(held.quantity, math.ceil((needed_cash - state.cash) / sell_price))
-        _execute_sell(state, _SellOrder(code, extra_qty, raw_open, exec_day), ctx.cfg.cost)
+        _execute_sell(
+            state,
+            _SellOrder(code, extra_qty, raw_open, exec_day),
+            ctx.cfg.cost,
+            sell_tax_multiplier=ctx.cfg.sell_tax_multiplier,
+        )
 
 
 def _execute_satellite_buys(
@@ -734,7 +768,12 @@ def _liquidate_remaining_positions(
         held = state.holdings[code]
         prices = ctx.etf_prices if held.is_etf else ctx.stock_prices
         close_px = _latest_valid_close(prices.get(code), last_day) or held.last_valid_close
-        _execute_sell(state, _SellOrder(code, held.quantity, close_px, last_day), ctx.cfg.cost)
+        _execute_sell(
+            state,
+            _SellOrder(code, held.quantity, close_px, last_day),
+            ctx.cfg.cost,
+            sell_tax_multiplier=ctx.cfg.sell_tax_multiplier,
+        )
 
 
 def run_hybrid_backtest(  # noqa: PLR0913 — 태스크 명세 공개 시그니처 유지
@@ -788,7 +827,12 @@ def run_hybrid_backtest(  # noqa: PLR0913 — 태스크 명세 공개 시그니�
             equity.append(nav_day)
             invested_track.append(float(pos_val))
 
-        if pos % cfg.rebalance_days == 0 and pos + 1 < len(sorted_days):
+        is_rebalance_day = (
+            day in cfg.rebalance_dates
+            if cfg.rebalance_dates is not None
+            else pos % cfg.rebalance_days == 0
+        )
+        if is_rebalance_day and pos + 1 < len(sorted_days):
             state.diagnostics["rebalance_count"] += 1
             sat_target_sum, sat_buys, sat_weights = _plan_satellite_rebalance(state, ctx, day)
             core_buys = _plan_core_rebalance(state, ctx, day, nav_day, sat_target_sum)
