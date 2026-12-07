@@ -1,0 +1,170 @@
+{
+  "hypothesis_id": "H-009",
+  "executor_mode": "paper_only",
+  "allow_oos": false,
+  "summary": {
+    "net_return_pct": 28.78,
+    "cagr_pct": 3.38,
+    "max_drawdown_pct": -21.96,
+    "sharpe_ratio": 0.38,
+    "hit_ratio_pct": 48.1,
+    "total_trades": 430,
+    "total_profit_krw": 14392124,
+    "total_fees_krw": 7705584,
+    "avg_hold_days": 111.3,
+    "profit_factor": 1.21
+  },
+  "unhedged_resmom": {
+    "net_return_pct": 27.8,
+    "cagr_pct": 3.27,
+    "max_drawdown_pct": -25.75,
+    "sharpe_ratio": 0.33,
+    "hit_ratio_pct": 49.3,
+    "total_trades": 426,
+    "total_profit_krw": 13898456,
+    "total_fees_krw": 6701545,
+    "avg_hold_days": 169.9,
+    "profit_factor": 1.22
+  },
+  "benchmark_summary": {
+    "net_return_pct": 76.39,
+    "cagr_pct": 7.74,
+    "max_drawdown_pct": -37.86,
+    "sharpe_ratio": 0.52,
+    "hit_ratio_pct": 0.0,
+    "total_trades": 0,
+    "total_profit_krw": 0,
+    "total_fees_krw": 0,
+    "avg_hold_days": 0.0,
+    "profit_factor": 0.0
+  },
+  "holdout_summary": null,
+  "ic_metrics": {
+    "mean_ic": -0.004573,
+    "ic_t_stat": -0.196,
+    "n_rebalances": 31,
+    "passed": false
+  },
+  "cost_2x_net_return_pct": 16.47,
+  "jitters": {
+    "k10_ma120": {
+      "net_return_pct": 22.07,
+      "sharpe": 0.29,
+      "max_drawdown_pct": -20.77,
+      "total_trades": 296
+    },
+    "k20_ma120": {
+      "net_return_pct": 11.32,
+      "sharpe": 0.2,
+      "max_drawdown_pct": -23.8,
+      "total_trades": 569
+    },
+    "k15_ma090": {
+      "net_return_pct": 22.25,
+      "sharpe": 0.31,
+      "max_drawdown_pct": -24.1,
+      "total_trades": 433
+    },
+    "k15_ma180": {
+      "net_return_pct": 21.57,
+      "sharpe": 0.31,
+      "max_drawdown_pct": -24.44,
+      "total_trades": 436
+    }
+  },
+  "placebo_results": [
+    {
+      "seed": 7,
+      "sharpe": 0.05,
+      "net_return_pct": 0.4,
+      "max_drawdown_pct": -29.58
+    },
+    {
+      "seed": 17,
+      "sharpe": 0.07,
+      "net_return_pct": 1.65,
+      "max_drawdown_pct": -34.81
+    },
+    {
+      "seed": 29,
+      "sharpe": 0.11,
+      "net_return_pct": 4.52,
+      "max_drawdown_pct": -26.69
+    },
+    {
+      "seed": 43,
+      "sharpe": 0.02,
+      "net_return_pct": -1.2,
+      "max_drawdown_pct": -25.02
+    },
+    {
+      "seed": 59,
+      "sharpe": 0.1,
+      "net_return_pct": 3.78,
+      "max_drawdown_pct": -32.94
+    }
+  ],
+  "placebo_metrics": {
+    "max_sharpe": 0.11,
+    "median_sharpe": 0.07,
+    "median_net_return_pct": 1.65
+  },
+  "residual_alpha": {
+    "alpha_annualized": 0.011556640326563679,
+    "alpha_t_stat": 0.3776580743322335,
+    "residual_edge_ratio": 0.13109116356273565,
+    "r_squared": 0.26414939247814806,
+    "beta_market": 0.30284608472441515,
+    "observation_count": 1877.0,
+    "verdict": "RESIDUAL_FRAGILE"
+  },
+  "block_wfo": {
+    "blocks_evaluated": 14,
+    "positive_blocks": 9,
+    "positive_ratio": 0.6428571428571429,
+    "mean_block_sharpe": 0.26096611066834663,
+    "worst_block_mdd_pct": -19.535436743840894,
+    "block_sharpes": [
+      -0.657949349128264,
+      1.8754042616767128,
+      0.6648513062132567,
+      0.835689284565549,
+      1.2352879018146128,
+      -0.7468610590863899,
+      0.6376569018269068,
+      0.4555064519624049,
+      1.549304351232595,
+      0.2862841471576078,
+      -1.4001067852150142,
+      -0.5064942294150251,
+      1.0890577617242416,
+      -1.6641053959723413
+    ]
+  },
+  "dsr": 0.15483974100230846,
+  "n_trials": 29,
+  "not_tested": [
+    "oos_not_evaluated"
+  ],
+  "gates": {
+    "stage1:ic": false,
+    "stage1:risk_adjusted": false,
+    "stage1:cost_2x": true,
+    "stage1:param_jitters": true,
+    "stage1:placebo": true,
+    "stage1:residual_alpha": false,
+    "stage1:block_wfo": true
+  },
+  "stage1_passed": false,
+  "stage2_passed": false,
+  "failed_gates": [
+    "stage1:ic",
+    "stage1:risk_adjusted",
+    "stage1:residual_alpha",
+    "stage2:oos_blocked"
+  ],
+  "config_fingerprint": "25cb20040461a604c4455032cedf8f1e1a54895df37815d54d929083f77fbba6",
+  "ledger_rows_after": 29,
+  "start": "2016-05-16",
+  "end": "2023-12-31"
+}

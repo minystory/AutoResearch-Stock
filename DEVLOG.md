@@ -1,6 +1,124 @@
 # Dev Log — AutoResearchStock
 
 ---
+## [2026-12-07] 작업자: AI Agent — H-010 (KRX 5-ETF 장기 추세 + Ledoit–Wolf 수축 공분산 ERC) SDD 구현·`pro` 리뷰 및 Stage 1 IS 1회 공식 평가 (기각)
+
+### 변경 파일
+- `docs/research/h010-etf-erc-shrinkage-prereg-20261207.md` — `H-010` 사전 등록 명세서(§0~§10 완결) 작성 및 Stage 1 기각(`closed`) 기록
+- `src/portfolio/h010_erc_shrinkage.py`, `tests/test_h010_erc_shrinkage.py` — `252d > 130730 & MA200` 장기 추세 필터·Ledoit–Wolf(2004) 해석적 수축 공분산·Spinu(2013) 볼록 최적화 박스 제약 ERC(`0.45`)·변동성 타게팅(`8%`)·`130730` 스윕 엔진 구현 (`cross_asset_voltarget.py` 읽기 전용 재사용)
+- `src/research/h010_validation.py`, `tests/test_h010_validation.py` — Dual G1(`trend_signal_spread > 0` & `mean_erc_vol < mean_ew_vol`)·Dual G5(Track A 추세 치환 5시드 + Track B Dirichlet ERC 비중 치환 5시드)·`ew_trend`/`static_ew` 비교·OOS Fail-Closed·원장 1행 추가 검증 하네스 구현
+- `scripts/run_h010.py`, `tests/test_run_h010.py` — 인과 피클 로더(`<= end`)·예열 바 무결성(`>= 253`)·OOS 차단·엄격 JSON(`allow_nan=False`) CLI 실행기 구현
+- `docs/research/h010-is-20261207.md`, `docs/research/h010-is-20261207.json` — 공식 Stage 1 IS 단 1회 평가 리포트 생성
+- `docs/research/experiment_ledger.jsonl` — `H-010` IS 평가 1행 append (`29 -> 30`)
+- `docs/research/hypothesis-registry.md`, `.agents/skills/krx-alpha-hypothesis/references/krx-empirical-lessons.md` — `H-010` 기각(`closed`) 및 Trial 30 실증 교훈 반영
+
+### 작업 내용 (What)
+1. **안 A 보완 재설계·SDD 구현·`pro` 최종 리뷰**:
+   - `pro` 리뷰의 안 A 검토 피드백($N=5$ HRP 퇴화 및 `G1`/`G5` 미정)을 반영해 HRP 대신 Ledoit–Wolf 수축 + Spinu 볼록 ERC + Dual G1/G5로 완전 재설계·구현했다.
+   - `pro` 최종 리뷰 **`APPROVED`** (결함 0건, Ledoit–Wolf 오차 `5.55e-17` 일치 검증), 회귀 `pytest` **30 passed in 95.56s**, `ruff format --check`/`ruff check`/`mypy` 0건, 보호 파일 diff 0건.
+2. **공식 Stage 1 IS 단 1회 평가 (`2016-04-01 ~ 2023-12-31`, `n_trials = 30`, `--allow-oos` 미사용)**:
+   - 성과: Net `+19.67%` (`CAGR +2.35%`), `Sharpe 0.42`, `MDD -13.42%`, `Trades 85`, `Fees 5,150,302 KRW`, `DSR 0.1809`.
+   - 통과(4/7): Dual G1(스프레드 `+0.2475%`, ERC 실현변동성 `7.3704%` < EW `7.9785%`), `cost_2x +9.63%`, 지터 4종 `+18.45%~+27.46%`, WFO `8/14 (57.14%)`.
+   - 탈락(3/7): `risk_adjusted` (`Sharpe 0.42`), Dual 플라시보 (`Track A max 0.54`, `Track B ERC치환 max 0.80 / med 0.43`), `residual_alpha` (`+1.74%, t=0.84, beta=0.0918`). 대조군 `ew_trend` `Sharpe 0.54 (+27.20%)`, `static_ew` `Sharpe 0.80 (+51.04%)`.
+   - 핵심 교훈: Dual G1/G5 설계가 의도한 대로 ERC의 변동성 감소(`-0.61%p`)와 동시에 수익 잠식(무작위 비중 Track B 중앙값 `0.43` 및 `ew_trend` `0.54` 하회)이 정확히 반증되어 사후 튜닝 없이 `closed` (`2024+` OOS 미열람).
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 보호 파일 8종·`trading_engine/`·레거시 `skills/`·`cross_asset_voltarget.py` 무수정
+- [x] Feature flag 적용 — `ExecutorMode.PAPER_ONLY` 고정, `--allow-oos` 미사용 (`not_tested = ["oos_not_evaluated"]`)
+- [x] 테스트 추가 — H-010 단위·무결성·E2E 테스트 3개 파일(18건) 추가 및 회귀 포함 30건 전수 통과
+
+### 미완료 / 다음 작업
+- `H-010` 기각(`closed`) 종결. 기존 5-ETF 기반 변형은 완전히 종료하고, 백로그 잔여 후보(`CAND-BUYBACK-INSIDER`: DART `rcept_dt` PIT 자사주 소각·최대주주 장내매수 이벤트 드리프트) 또는 2015년 PIT 유동성 기준 직교 자산 확장 Step 0 검토 대기.
+
+---
+## [2026-12-07] 작업자: AI Agent — H-009 (PIT_MCap Top-150 분기 잔차 모멘텀 + 레짐 조건부 114800 베타헤지) Step 0·SDD 구현·`pro` 리뷰·재검수 및 Stage 1 IS 1회 공식 평가 (기각)
+
+### 변경 파일
+- `docs/research/h009-residual-mom-hedged-prereg-20261207.md` — `H-009` 사전 등록 명세서(§0~§10 완결, 평가 전 §3-1 인과 PIT 이월 규칙 포함) 작성 및 Stage 1 기각(`closed`) 기록
+- `src/portfolio/h009_residual_mom.py`, `tests/test_h009_residual_mom.py` — `PIT_MCap Top-150` `ADTV20>=20억` 당일 활성 바 검증·252d CAPM 잔차 모멘텀(`skip=21`)·분기 버퍼 25/Top-15 역변동성(`60%` 슬리브)·20일 주기 SMA120 하락장 전용 `114800` 베타헤지(`0%` 세금) 및 `130730` 스윕 2계층 엔진 구현
+- `src/research/h009_validation.py`, `tests/test_h009_validation.py` — Stage 1 7종 게이트(`IC` 순수 pandas Spearman)·4종 지터·5시드 플라시보·`unhedged_resmom` 대조군·OOS Fail-Closed·원장 1행 추가 검증 하네스 구현
+- `scripts/run_h009.py`, `tests/test_run_h009.py` — 희소 PIT 날짜 `<= day` 인과 이월(`bisect_right`)·스냅샷/피클 커버리지 80% 및 리밸런싱일 공집합 중단 규칙·OOS 차단 CLI 실행기 구현
+- `docs/research/h009-is-20261207.md`, `docs/research/h009-is-20261207.json` — 공식 Stage 1 IS 단 1회 평가 리포트 생성
+- `docs/research/experiment_ledger.jsonl` — `H-009` IS 평가 1행 append (`28 -> 29`)
+- `docs/research/hypothesis-registry.md`, `docs/research/future-hypothesis-backlog.md`, `.agents/skills/krx-alpha-hypothesis/references/krx-empirical-lessons.md` — `H-009` 기각(`closed`) 및 Trial 29 실증 교훈 반영
+
+### 작업 내용 (What)
+1. **Step 0·SDD 구현·`pro` 리뷰 및 Fix Round 1 재검수**:
+   - Step 0에서 `ResMom(252, skip=21)`이 `LowVol60` (`-0.1323`) 및 `RawMom_12_1` (`+0.3576`)과 직교함을 확인(추가 외부 API 0건).
+   - `pro` 1차 리뷰(`27b78b4c`)가 실데이터 기반 3개 차단 결함(희소 PIT 날짜 불일치·Stage 2 홀드아웃 키 누락·당일 비활성 바)을 포착했고, Fix Round 1 반영 후 `pro` 재검수(`73c5d359`) **`APPROVED`** 및 `pytest` **37 passed**, `ruff check`/`ruff format --check` 0건, H-009 `mypy` 0건, 실데이터 32개 리밸런싱일 150종목 풀 무결성 통과.
+2. **공식 Stage 1 IS 단 1회 평가 (`2016-05-16 ~ 2023-12-31`, `n_trials = 29`, `--allow-oos` 미사용)**:
+   - 성과: Net `+28.78%` (`CAGR +3.38%`), `Sharpe 0.38`, `MDD -21.96%`, `Trades 430`, `Fees 7,705,584 KRW`, `DSR 0.1548`.
+   - `4/7` PASS (`cost_2x +16.47%`, `param_jitters +11.32%~+22.25%`, `placebo max Sharpe 0.11 < 0.38`, `block_wfo 9/14 = 64.29%`), `3/7` FAIL (`IC -0.004573 / t=-0.20`, `risk_adjusted Sharpe 0.38 / MDD -21.96%`, `residual_alpha +1.16% / t=0.38 / beta=0.3028`)로 즉시 `closed` (`2024+` OOS 미열람).
+   - 핵심 교훈: 하락장 조건부 `114800` 헤지는 `unhedged` (`+27.80%`, `Sharpe 0.33`, `MDD -25.75%`) 대비 수익률을 해치지 않고 MDD를 `3.79%p` 개선했으나, 기반 팩터인 KRX 대형주 분기 `ResMom(252, skip=21)` Rank IC가 `0` 수준(`-0.0046`)이어서 알파 허들을 넘지 못함.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 보호 파일 8종·`trading_engine/`·레거시 `skills/`·기존 엔진 무수정
+- [x] Feature flag 적용 — `ExecutorMode.PAPER_ONLY` 고정, `--allow-oos` 미사용 (`not_tested = ["oos_not_evaluated"]`)
+- [x] 테스트 추가 — H-009 단위·무결성·E2E 테스트 3개 파일(37건) 추가 및 전수 통과
+
+### 미완료 / 다음 작업
+- `H-009` 기각(`closed`) 종결. 백로그 잔여 후보 1종(`CAND-BUYBACK-INSIDER`: DART 자사주 소각·최대주주 장내매수 이벤트 드리프트) 또는 `H-001 defended_core` 계열의 순수 KRX ETF 저회전 리스크패리티 재설계 검토 대기.
+
+---
+## [2026-12-07] 작업자: AI Agent — H-008 (KRX 보통주-우선주 괴리 롱 + 114800 인버스 베타중립) Step 0·SDD 구현·`pro` 리뷰 및 Stage 1 IS 1회 공식 평가 (기각)
+
+### 변경 파일
+- `data/shared_cache/krx_etf_h008/114800.pkl`, `data/exports/h008_pair_step0_is_manifest.json` — Step 0 `114800`(KODEX 인버스) `2015-01-02~2023-12-28` 수집·교차검증(`max_diff=0.0`, `corr=-0.9939`) 및 대형 보통주-우선주 12쌍 무결성 매니페스트 생성
+- `docs/research/h008-krx-pair-beta-neutral-prereg-20261207.md` — `H-008` 사전 등록 명세서(§0~§10 완결) 작성 및 Stage 1 기각(`closed`) 기록
+- `src/portfolio/h008_pair_beta_neutral.py`, `tests/test_h008_pair_beta_neutral.py` — 고유 11쌍 보통주-우선주 120일 로그비율 Z-score 히스테리시스(`-1.0`/`0.0`)·60일 롤링 베타 `114800` 무레버리지 헤지·`130730` 스윕·KRX 주식/ETF 세금 분리 및 상한가/거래정지 가드 엔진 구현
+- `src/research/h008_validation.py`, `tests/test_h008_validation.py` — Stage 1 7종 게이트·4종 지터·5시드 플라시보·`unhedged_long_only` 대조군·OOS Fail-Closed·원장 1행 추가 검증 하네스 구현
+- `scripts/run_h008.py`, `tests/test_run_h008.py` — 인과 피클 로더(`<= end`)·예열 바 무결성(`>= 121`)·OOS 차단 CLI 실행기 구현
+- `docs/research/h008-is-20261207.md`, `docs/research/h008-is-20261207.json` — 공식 Stage 1 IS 단 1회 평가 리포트 생성
+- `docs/research/experiment_ledger.jsonl` — `H-008` IS 평가 1행 append (`27 -> 28`)
+- `docs/research/hypothesis-registry.md`, `docs/research/future-hypothesis-backlog.md`, `.agents/skills/krx-alpha-hypothesis/references/krx-empirical-lessons.md` — `H-008` 기각(`closed`) 및 Trial 28 실증 교훈 반영
+
+### 작업 내용 (What)
+1. **Step 0·SDD 구현·`pro` 통합 리뷰**:
+   - Task 1~3 순차 구현 + 매 태스크 독립 리뷰 + `pro` 최종 통합 리뷰 **`APPROVED`** (결함 0건). 회귀 `pytest` **31 passed**, `ruff check` 0건, H-008 `mypy` 0건, 보호 파일 diff 0건.
+2. **공식 Stage 1 IS 단 1회 평가 (`2016-04-01 ~ 2023-12-31`, `n_trials = 28`, `--allow-oos` 미사용)**:
+   - 괴리 평균회귀 신호 스프레드 `+0.8978%/20d`(`entry +0.2731%` vs `exit -0.6247%`) **PASS** 및 실현 시장 베타 **`-0.0413`**(진성 베타중립 달성).
+   - 그러나 Net `-12.25%`, `Sharpe -0.24`, `MDD -20.80%`, `cost_2x -22.93%`, `Fees 7,790,317 KRW`, 플라시보 `max -0.10 (med -0.85)`, 잔여 알파 `-1.15% (t=-0.48)`, WFO `5/14 (35.71%)`, `DSR 0.0037`로 `1/7` PASS / `6/7` FAIL (`closed`, `2024+` OOS 미열람).
+   - 핵심 교훈: 우선주-보통주 괴리 평균회귀(`+0.90%/20d`)는 실재하나, `114800` 지수 인버스는 개별 발행사 고유 하락 리스크를 상쇄하지 못하며 일간 인버스 변동성 복리 손실과 `7.79M` 매도세·슬리피지 비용이 순수익을 잠식함.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 보호 파일 8종·`trading_engine/`·레거시 `skills/`·기존 엔진 무수정
+- [x] Feature flag 적용 — `ExecutorMode.PAPER_ONLY` 고정, `--allow-oos` 미사용 (`not_tested = ["oos_not_evaluated"]`)
+- [x] 테스트 추가 — H-008 단위·무결성·E2E 테스트 3개 파일(16건) 추가 및 회귀 포함 31건 전수 통과
+
+### 미완료 / 다음 작업
+- `H-008` 기각(`closed`) 종결. 백로그 잔여 후보(`CAND-RESIDUAL-MOM-HEDGED` 트랙 C, `CAND-BUYBACK-INSIDER`) 또는 매도세 0% ETF 저회전 전략 검토 대기.
+
+---
+## [2026-12-07] 작업자: AI Agent — 워크스페이스 퀀트 스킬 2종 구축 · 3대 트랙 승격 · H-007 SDD 구현 및 Stage 1 IS 1회 공식 평가 (기각)
+
+### 변경 파일
+- `.agents/skills/krx-alpha-hypothesis/SKILL.md`, `references/krx-empirical-lessons.md`, `references/stage-gates-and-dsr.md` — KRX 알파 가설 설계·DSR 허들 역산·마찰 게이트 전용 워크스페이스 스킬 구축
+- `.agents/skills/krx-pit-backtest-guard/SKILL.md`, `references/krx-pit-engineering-pitfalls.md`, `references/backtest-audit-commands.md` — `.venv`(pandas 3.x)·인과 절단·PIT 무결성·OOS 봉인 감사 전용 워크스페이스 스킬 구축
+- `docs/research/future-hypothesis-backlog.md` — 차기 알파 트랙 3종(`CAND-ETF-CANARY-RISKPARITY`, `CAND-KRX-PAIR-BETA-NEUTRAL`, `CAND-RESIDUAL-MOM-HEDGED`) 승격 및 `CAND-BUYBACK-INSIDER` 보존
+- `docs/research/h007-etf-canary-riskparity-prereg-20261207.md` — `H-007` 사전 등록 명세서(§0~§10 완결, 동결 지문 `403ad1d5a543a3196f6852bb21f4e637a353ae0914464917d469f0e6d7fe7099`) 작성 및 Stage 1 기각(`closed`) 기록
+- `src/portfolio/h007_canary_riskparity.py`, `tests/test_h007_canary_riskparity.py` — `13612W` 가중 초과모멘텀·3종 카나리아 브레드스 리스크 예산 $B(D)$·활성 추세 집합 역변동성 재정규화 + 반복 워터필링(`0.50`) + 공분산 변동성 타게팅(`8%`) 엔진 구현 (`cross_asset_voltarget.py` 읽기 전용 재사용)
+- `src/research/h007_validation.py`, `tests/test_h007_validation.py` — Stage 1 7종 게이트·4종 지터·5시드 플라시보·`static_ew` 비교·OOS Fail-Closed·원장 1행 추가 검증 하네스 구현
+- `scripts/run_h007.py`, `tests/test_run_h007.py` — 인과 피클 로더(`<= end`)·예열 바 무결성(`>= 253`)·OOS 차단 CLI 실행기 구현
+- `docs/research/h007-is-20261207.md`, `docs/research/h007-is-20261207.json` — 공식 Stage 1 IS 단 1회 평가 리포트 생성
+- `docs/research/experiment_ledger.jsonl` — `H-007` IS 평가 1행 append (`26 -> 27`)
+- `docs/research/hypothesis-registry.md` — `H-007` 등재 및 `closed` 전환
+
+### 작업 내용 (What)
+1. **워크스페이스 퀀트 스킬 2종 구축 (`.agents/skills/`)**: 레거시 루트 `skills/`(32종 암호화폐 템플릿)는 건드리지 않고 Antigravity 네이티브 탐색 경로에 KRX 전용 스킬 2종을 구축·검증했다.
+2. **SDD 구현·독립 리뷰·회귀 검증**: Task 1~4 순차 구현 + 매 태스크 독립 리뷰 + `pro` 최종 통합 리뷰 완료(파이썬 코드 결함 0건, 사전등록 §6~§10 및 스킬 `mypy` 명령어 `--explicit-package-bases` 사전 보완). 회귀 `pytest` **35 passed**, `ruff check` 0건, H-007 `mypy` 0건, 보호 파일·레거시 `skills/`·`cross_asset_voltarget.py` diff 공백 확인.
+3. **공식 Stage 1 IS 단 1회 평가 (`2016-04-01 ~ 2023-12-31`, `n_trials = 27`, `--allow-oos` 미사용)**:
+   - Net `+14.60%` (`CAGR +1.78%`), `Sharpe 0.42`, `MDD -9.58%`, `Trades 169`, `Fees 7,729,508 KRW`, `cost_2x -0.52%`, `13612W` 신호 스프레드 `-0.0262%`, 플라시보 `max 0.49`, `102110` 대비 잔여 알파 `+0.97% (t=0.65)`, WFO `10/14 (71.43%)`, `DSR 0.1917`.
+   - `2/7` PASS(`param_jitters`, `block_wfo`) / `5/7` FAIL로 즉시 `closed` 종결 (`2024+` OOS 미열람). 핵심 원인: `13612W`가 21일(1개월) 수익률에 `63.2%` 가중치를 부여해 KRX 매크로 ETF의 단기 1개월 평균회귀/whipsaw에 노출되었고, 거래비용(`7.73M`)이 오히려 `H-003(5.22M)`보다 증가함.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 보호 파일 8종·`trading_engine/`·레거시 `skills/`·`cross_asset_voltarget.py`·`h003_validation.py`·`run_h003.py` 무수정
+- [x] Feature flag 적용 — `ExecutorMode.PAPER_ONLY` 고정, `--allow-oos` 미사용 (`not_tested = ["oos_not_evaluated"]`)
+- [x] 테스트 추가 — H-007 단위·무결성·E2E 테스트 3개 파일(16건) 추가 및 회귀 포함 35건 전수 통과
+
+### 미완료 / 다음 작업
+- `H-007` 기각(`closed`) 종결. 백로그 잔여 후보(`CAND-KRX-PAIR-BETA-NEUTRAL` 트랙 B, `CAND-RESIDUAL-MOM-HEDGED` 트랙 C, `CAND-BUYBACK-INSIDER`) 또는 초저회전 장기 모멘텀/리스크패리티 방향 검토 대기.
+
+---
 ## [2026-12-07] 작업자: AI Agent — H-006 SDD 구현·`pro` 통합 리뷰 및 Stage 1 IS 1회 공식 평가 (기각)
 
 ### 변경 파일

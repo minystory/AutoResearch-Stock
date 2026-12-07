@@ -1,0 +1,182 @@
+{
+  "hypothesis_id": "H-008",
+  "executor_mode": "paper_only",
+  "allow_oos": false,
+  "summary": {
+    "net_return_pct": -12.25,
+    "cagr_pct": -1.67,
+    "max_drawdown_pct": -20.8,
+    "sharpe_ratio": -0.24,
+    "hit_ratio_pct": 43.6,
+    "total_trades": 275,
+    "total_profit_krw": -6120997,
+    "total_fees_krw": 7790317,
+    "avg_hold_days": 350.6,
+    "profit_factor": 0.86
+  },
+  "unhedged_long_only": {
+    "net_return_pct": 11.43,
+    "cagr_pct": 1.41,
+    "max_drawdown_pct": -30.76,
+    "sharpe_ratio": 0.21,
+    "hit_ratio_pct": 61.6,
+    "total_trades": 203,
+    "total_profit_krw": 5712547,
+    "total_fees_krw": 6491080,
+    "avg_hold_days": 494.7,
+    "profit_factor": 1.17
+  },
+  "benchmark_summary": {
+    "net_return_pct": 75.39,
+    "cagr_pct": 7.53,
+    "max_drawdown_pct": -37.86,
+    "sharpe_ratio": 0.52,
+    "hit_ratio_pct": 0.0,
+    "total_trades": 0,
+    "total_profit_krw": 0,
+    "total_fees_krw": 0,
+    "avg_hold_days": 0.0,
+    "profit_factor": 0.0
+  },
+  "holdout_summary": null,
+  "signal_spread_metrics": {
+    "entry_count": 594,
+    "exit_count": 920,
+    "entry_mean_pct": 0.2731,
+    "exit_mean_pct": -0.6247,
+    "spread_pct": 0.8978,
+    "passed": true
+  },
+  "cost_2x_net_return_pct": -22.93,
+  "jitters": {
+    "ez075_z120": {
+      "net_return_pct": -19.56,
+      "sharpe": -0.41,
+      "max_drawdown_pct": -24.44,
+      "total_trades": 311
+    },
+    "ez125_z120": {
+      "net_return_pct": -15.56,
+      "sharpe": -0.34,
+      "max_drawdown_pct": -22.02,
+      "total_trades": 257
+    },
+    "ez100_z090": {
+      "net_return_pct": -11.11,
+      "sharpe": -0.21,
+      "max_drawdown_pct": -16.48,
+      "total_trades": 322
+    },
+    "ez100_z180": {
+      "net_return_pct": -13.38,
+      "sharpe": -0.26,
+      "max_drawdown_pct": -19.97,
+      "total_trades": 253
+    }
+  },
+  "placebo_results": [
+    {
+      "seed": 7,
+      "sharpe": -0.41,
+      "net_return_pct": -19.28,
+      "max_drawdown_pct": -23.49
+    },
+    {
+      "seed": 17,
+      "sharpe": -0.1,
+      "net_return_pct": -6.23,
+      "max_drawdown_pct": -17.94
+    },
+    {
+      "seed": 29,
+      "sharpe": -0.9,
+      "net_return_pct": -35.12,
+      "max_drawdown_pct": -35.74
+    },
+    {
+      "seed": 43,
+      "sharpe": -1.05,
+      "net_return_pct": -39.94,
+      "max_drawdown_pct": -40.94
+    },
+    {
+      "seed": 59,
+      "sharpe": -0.85,
+      "net_return_pct": -37.99,
+      "max_drawdown_pct": -37.99
+    }
+  ],
+  "placebo_metrics": {
+    "max_sharpe": -0.1,
+    "median_sharpe": -0.85,
+    "median_net_return_pct": -35.12
+  },
+  "residual_alpha": {
+    "alpha_annualized": -0.011500179025702505,
+    "alpha_t_stat": -0.4755200764034613,
+    "residual_edge_ratio": -0.1789713873523718,
+    "r_squared": 0.012306595692475941,
+    "beta_market": -0.04133556321212856,
+    "observation_count": 1905.0,
+    "verdict": "RESIDUAL_FRAGILE"
+  },
+  "block_wfo": {
+    "blocks_evaluated": 14,
+    "positive_blocks": 5,
+    "positive_ratio": 0.35714285714285715,
+    "mean_block_sharpe": -0.16901082848925839,
+    "worst_block_mdd_pct": -14.910455001976997,
+    "block_sharpes": [
+      -1.822338388036176,
+      -0.464244209028947,
+      3.8424698412324307,
+      -0.08964403613208059,
+      -0.7519002926113388,
+      0.6377505852077309,
+      -1.0879902174365785,
+      -2.806917017078288,
+      0.7460667748042926,
+      -0.7753798524407354,
+      -0.7219590760426614,
+      2.31199448894756,
+      -1.7943690337073894,
+      0.41030883347256364
+    ]
+  },
+  "dsr": 0.0037438214575571394,
+  "n_trials": 28,
+  "not_tested": [
+    "oos_not_evaluated"
+  ],
+  "gates": {
+    "stage1:signal_spread": true,
+    "stage1:risk_adjusted": false,
+    "stage1:cost_2x": false,
+    "stage1:param_jitters": false,
+    "stage1:placebo": false,
+    "stage1:residual_alpha": false,
+    "stage1:block_wfo": false
+  },
+  "stage1_passed": false,
+  "stage2_passed": false,
+  "failed_gates": [
+    "stage1:risk_adjusted",
+    "stage1:cost_2x",
+    "stage1:param_jitters",
+    "stage1:placebo",
+    "stage1:residual_alpha",
+    "stage1:block_wfo",
+    "stage2:oos_blocked"
+  ],
+  "config_fingerprint": "93d2fb1e5665ee414f5538ff38c0014a454418afbc8dec105ee34e8c45d70a22",
+  "ledger_rows_after": 28,
+  "diagnostics": {
+    "rebalance_count": 191,
+    "skipped_limit_up": 0,
+    "skipped_halted": 1,
+    "stock_trades": 284,
+    "etf_trades": 256
+  },
+  "start": "2016-04-01",
+  "end": "2023-12-31"
+}
