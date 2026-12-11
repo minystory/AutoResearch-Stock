@@ -1,0 +1,84 @@
+{
+  "hypothesis_id": "H-014",
+  "mode": "is_only",
+  "stage1_passed": false,
+  "stage2_passed": false,
+  "not_tested": [
+    "oos_not_evaluated"
+  ],
+  "n_trials": 36,
+  "ledger_rows": 36,
+  "git_commit": "31c291a",
+  "config_fingerprint": "9364c22adef365805cc6b7b77c0d2852c982559ed244485b94bf4c7cd7ce79ae",
+  "strategy_fingerprint": "2b09693e8ded7966e9919e235e9cfb994a75c8f601fb31300693db174df5cd1e",
+  "data_manifest": {
+    "pit_file": {
+      "name": "dart_pit_quarterly_h004_is.json",
+      "sha256": "2495cda14a615787a58434ea799eeb396796d956171198f502c0f6c825ec700b",
+      "bytes": 17620932
+    },
+    "bench_file": {
+      "name": "102110.pkl",
+      "sha256": "1a3252fee2e98d851660b2b09b5d83194862dffa9a9d287ce034c9f83d94dcbc",
+      "bytes": 105511
+    },
+    "stocks_dir": {
+      "name": "krx_stocks_v3",
+      "file_count": 2966,
+      "total_bytes": 229435114,
+      "manifest_sha256": "8e7bb97cb4fa0bb41ba96ad12e2343cac2d42d8a79c538589a2d9cbc5d038be0"
+    },
+    "corrupt_files": []
+  },
+  "summary": {
+    "net_return_pct": -91.46,
+    "cagr_pct": -27.61,
+    "max_drawdown_pct": -91.48,
+    "sharpe_ratio": -2.28,
+    "hit_ratio_pct": 32.0,
+    "total_trades": 3831,
+    "total_profit_krw": -45731188,
+    "total_fees_krw": 51782444,
+    "avg_hold_days": 3.1,
+    "profit_factor": 0.62
+  },
+  "holdout_summary": null,
+  "diagnostics": {
+    "halt": 88,
+    "liq": 20,
+    "full": 120,
+    "nolimit": 0,
+    "locked": 0,
+    "stale": 0,
+    "cash": 690,
+    "gap": 0,
+    "open_positions": 0,
+    "corrupt_files": 0
+  },
+  "signal_diagnostics": {
+    "events_total": 12998,
+    "base_events": 5621,
+    "signal_days": 1273,
+    "entry_signals_count": 3831,
+    "spread_observations": 3810
+  },
+  "events_total": 12998,
+  "g0": {
+    "prefix_invariance_ok": true,
+    "state_integrity_ok": true,
+    "cost_double_count_ok": true,
+    "reentry_gap_ok": true
+  },
+  "failures": [
+    "signal_spread<=0",
+    "sharpe<0.5",
+    "mdd>25%",
+    "cost_2x_fail",
+    "jitter_fail",
+    "placebo_fail",
+    "residual_alpha_t<2.0",
+    "block_wfo<0.5"
+  ],
+  "stage2_failures": [],
+  "dsr": 0.0
+}

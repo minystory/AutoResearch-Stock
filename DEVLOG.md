@@ -2,6 +2,15 @@
 
 ---
 
+## [2026-12-12] 작업자: AI Agent — H-014 Stage 1 IS 공식 평가 실행 (FAIL, closed)
+
+- 결과: Stage 1 전 게이트 FAIL (순수익 -91.46%, Sharpe -2.28, alpha_t -6.54, WFO 2/14). G0 4종 통과, OOS 미열람, 원장 36행.
+- 변경: `experiment_ledger.jsonl`(+1), `h014-is-20261212.{md,json}`, prereg §10, registry `closed`.
+- 후속: 동일 메커니즘 재시도 금지.
+
+---
+
+
 ## [2026-12-12] 작업자: AI Agent — H-014 레드팀 검수 R1~R5 반영 (공식 평가 미실행)
 
 ### 변경 파일

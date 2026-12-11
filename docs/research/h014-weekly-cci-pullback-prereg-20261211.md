@@ -106,7 +106,7 @@
 - 데이터 manifest SHA-256: `dart_pit_quarterly_h004_is.json` (`2495cda14a615787…`), `102110.pkl` (`1a3252fee2e98d85…`), `krx_stocks_v3` (Stage 1 실행 시 전체 manifest 확정 기록)
 
 ## 10. 결과 (평가 후 append)
-- 실행일:
-- 결과:
-- 판정:
-- 후속 조치:
+- 실행일: 2026-12-12 (git `31c291a`, config `9364c22adef3…`, strategy `2b09693e8ded…`)
+- 결과: 순수익 -91.46%, Sharpe -2.28, MDD -91.48%, 체결 3,831, 5일 실행 스프레드 -0.334%, cost_2x -97.75%, 플라시보 -2.28 vs max -1.42, alpha_t -6.54, WFO 2/14. G0 4종 통과, 원장 36행(`n_trials=36`).
+- 판정: `closed` (Stage 1 G1~G7 전건 FAIL, OOS 미열람)
+- 후속 조치: 동일 메커니즘 재시도·사후 튜닝 금지(§8). 리포트 `h014-is-20261212.md/json`.

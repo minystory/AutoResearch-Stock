@@ -18,7 +18,7 @@
 | H-012 | 미국 초유동성 ETF 듀얼모멘텀 + 달러 자연노출 (`H-012-us-dual-momentum`, C 트랙 승격) | **closed (Stage 2 FAIL)** | 미국 ETF 5종 (`SPY/QQQ/TLT/GLD/BIL`) + FX(`KRW=X`) + 벤치(`102110`) | 전 구간 2016-08-01 ~ 2026-12-02 (`--allow-oos` 1회) | Stage2 (`6/7` + DSR 미달): Net `+387.06%`·Sharpe `0.89`·**MDD `-22.64%`(한도 20% 초과 2.64pp)**·cost_2x `+325.53%`·지터 전건 양수·플라시보 `0.89>0.62`·잔여알파 `+17.49%/t=3.28`·WFO `17/19`; `DSR=0.7666<0.95`; `n_trials=34` (trial 32 측정무효 포함) |
 
 | H-013 | 단순화 안정모 CCI(9) 눌림목 스윙 (`H-013-cci9-pullback`, Track B 승격) | **closed** | KRX 보통주(`krx_stocks_v3`) + DART 분기 PIT + 벤치(`102110`) | IS 2016-05-16 ~ 2023-12-31 (OOS 미열람) | Stage1 FAIL (`0/7` + 총체결 0건): 진입 결합조건(`RSI≤10`∩CCI돌파∩정배열∩양봉)이 실측 공집합 — v2_4 스펙 결함 판명. `n_trials=35`, `DSR=0.0` |
-| H-014 | 주간 CCI(14) 레짐 + 일간 CCI(9) 눌림목 스윙 (`H-014-weekly-cci-pullback`) | **registered** | KRX 보통주(`krx_stocks_v3`) + DART 분기 PIT + 벤치(`102110`) | IS 2016-05-16 ~ 2023-12-31 (OOS 봉인) | Step0 GO (`raw_triggers=5,621`, `effective_flat_10d=174`, `zero_years=[]`, `h014-weekly-cci-pullback-prereg-20261211.md`). Stage 1 구현·검증 대기 (`n_trials=35` 유지) |
+| H-014 | 주간 CCI(14) 레짐 + 일간 CCI(9) 눌림목 스윙 (`H-014-weekly-cci-pullback`) | **closed** | KRX 보통주(`krx_stocks_v3`) + DART 분기 PIT + 벤치(`102110`) | IS 2016-05-16 ~ 2023-12-31 (OOS 봉인 유지) | Step0 GO (`raw_triggers=5,621`, `effective_flat_10d=174`, `zero_years=[]`, `h014-weekly-cci-pullback-prereg-20261211.md`). Stage 1 FAIL (2026-12-12, G1~G7 전건 미달, 순수익 -91.46%, Sharpe -2.28, `n_trials=36`, `h014-is-20261212.md`) |
 
 ## 차기 전략 가설 후보 백로그
 - `CAND-ETF-CANARY-RISKPARITY`(트랙 A) → `H-007` (`closed`), `CAND-KRX-PAIR-BETA-NEUTRAL`(트랙 B) → `H-008` (`closed`), `CAND-RESIDUAL-MOM-HEDGED`(트랙 C) → `H-009` (`closed`)로 각각 승격 후 기각되었다.
