@@ -1,0 +1,20 @@
+{
+  "hypothesis_id": "H-012",
+  "stage1_passed": true,
+  "n_trials": 33,
+  "ledger_rows": 33,
+  "summary": {
+    "net_return_pct": 138.76,
+    "cagr_pct": 12.46,
+    "max_drawdown_pct": -16.88,
+    "sharpe_ratio": 0.74,
+    "hit_ratio_pct": 54.1,
+    "total_trades": 37,
+    "total_profit_krw": 64160299,
+    "total_fees_krw": 9018532,
+    "avg_hold_days": 71.5,
+    "profit_factor": 2.82
+  },
+  "failures": [],
+  "dsr": 0.4655
+}

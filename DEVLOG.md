@@ -1,6 +1,82 @@
 # Dev Log — AutoResearchStock
 
 ---
+
+## [2026-12-12] 작업자: AI Agent — H-014 레드팀 검수 R1~R5 반영 (공식 평가 미실행)
+
+### 변경 파일
+- `scripts/run_h014.py` — 시간손절 나이 신호일 기준 교정, PIT 커버리지 가드, Stage 2 strategy_fingerprint 일치 검증
+- `tests/test_run_h014.py` — 회귀 3건 추가, Stage 2 픽스처 fingerprint 반영
+- `docs/research/h014-weekly-cci-pullback-prereg-20261211.md` — 사전 IS 열람 고지, G1/G5/시간손절 문구 정합화
+- `docs/decisions/ADR-034.md` — 공용 Step0/G0 기계 ADR
+
+### 비고
+- 원장 35행 유지, Stage 1/OOS 미실행. 이전 리뷰 G5 풀 지적 정정(풀은 signals 기반). 미커밋 상태 — Stage 1 직전 커밋·hash 동결 필요.
+
+---
+## [2026-12-12] 작업자: AI Agent — H-014 러너 레드팀 리뷰(F-01~F-10) 반영 및 검증 (공식 평가 미실행)
+
+### 변경 파일
+- `scripts/run_h014.py` — 레드팀 리뷰 `F-01`~`F-10` 반영 (동일 일자 다중 진입 Equity 마킹, `_RunCostTracker` 실측 비용 계측, `--stage2` 모드/홀드아웃/원장 거버넌스, SHA-256 `data_manifest`·`strategy_fingerprint`·`git_commit`, `G0` 즉시 중단·`_g0_cuts` off-by-one 교정, 주 단위 가드, 손상 피클 안전 스킵, 실행 정합 `G1`·미반올림 `G5`)
+- `docs/research/h014-weekly-cci-pullback-prereg-20261211.md` — 확정 결정 `1A`(현금 부족 전량 스킵 단일화)·`2A`(`G1` `D+1 시가 → +5 종가`, `G5` 기저 후보 풀·미반올림 Sharpe) 반영
+- `tests/test_run_h014.py` — 기존 `cut_wed`/`cut_fri` 교정 및 `F-01`~`F-10` 회귀·단위 테스트 12건 추가 (총 21건)
+
+### 작업 내용 (What)
+1. **사이징·체결·G0 실증성 (`F-02`, `F-03`, `F-04`)**:
+   - 동일 일자 다중 진입 시 직전 신규 슬롯의 `last_valid`를 체결 시가(`lot`)로 즉시 마킹하고 `equity_now` fallback 및 청산 시 `last_valid.pop` 정리를 적용해 동시 진입 사이징 편향을 제거했다.
+   - 비계측 `quote_buy`와 실체결 `buy_fill`/`sell_fill`을 분리한 `_RunCostTracker`를 도입해 `_verify_g0`가 완결·잔존 슬롯과 전역 비용 호출 수 일치를 실제 검증하도록 전환했다.
+   - 확정 결정 `1A`에 따라 현금 초과 시 전량 스킵을 유지하고 사전 등록 §4 51행 수식을 단일화했다.
+2. **Stage 2/OOS 거버넌스·재현성 지문 (`F-01`, `F-05`, `F-08`)**:
+   - `--stage2` 플래그·선행 Stage 1 통과 원장 검증·단독 홀드아웃(`holdout_summary`)·`not_tested`(`oos_not_evaluated`/`holdout_missing`/`long_history_missing`)·`stage2_passed` 판정을 구현했다.
+   - `pit_file`(형제 `.manifest.json` SHA-256 교차검증 포함)·`bench_file`·`stocks_dir` 집계 SHA-256 `data_manifest`, `git_commit`, 전체 동결 상수 포함 `config_fingerprint`·`strategy_fingerprint`를 기록하고, `diagnostics`·`signal_days`·동적 리포트 제목을 보강했다.
+3. **G0·주간 가드·손상 피클·G1/G5 (`F-06`, `F-07`, `F-09`, `F-10`)**:
+   - `_g0_checks` 실패 시 `_scan_events` 전에 즉시 중단하고 `_g0_cuts` 수·금 절단점을 `i + 1`로 교정했다.
+   - `_scan_events` 주간 가드를 `len(weekly) < MIN_WEEKLY_BARS`로 Step0와 일치시키고, `_safe_load_frame`으로 손상/비정형 피클을 `structlog` 경고 후 안전 스킵(`NotImplementedError` 제외)하도록 했다.
+   - 확정 결정 `2A`에 따라 `G1`을 `D+1 시가 → +5 종가`로 정렬하고 `G5` 플라시보를 전체 기저 후보 풀·미반올림 Sharpe(`_raw_sharpe`) 비교로 전환했다.
+
+### 작업 이유 (Why)
+- 레드팀 리뷰에서 발견된 Stage 1 실행 전 차단 결함(`F-01`~`F-10`)을 해소하고, 사전 등록 문서와 러너 구현 간의 모순을 제거하기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 보호 파일 8종·`trading_engine/` 무수정, `run_h014` 외부 호출자 없음
+- [x] Feature flag 적용 — `--allow-oos`/`--stage2` 이중 봉인 유지, OOS(`2024+`) 미열람
+- [x] 테스트 추가 — `pytest tests/test_run_h014.py tests/unit/test_g0_step0_machinery.py` **35 passed**
+- [x] 린트·타입 — `ruff check`/`ruff format --check` 0건, `mypy scripts/run_h014.py` 자체 오류 0건(기존 베이스라인 5파일 12건 별도)
+- [x] 원장 무접촉 — `experiment_ledger.jsonl` 35행 유지 (공식 Stage 1 미실행)
+- [x] 실캐시 스모크 — 10종목 `_g0_checks` `prefix_invariance_ok=True`, `_build_data_manifest` 통과
+
+### 미완료 / 다음 작업
+- 공식 Stage 1 IS 평가는 사용자 승인 후 `scripts/run_h014.py` 1회 실행으로 진행한다.
+
+---
+## [2026-12-11] 작업자: AI Agent — H-014 Stage 1 러너 구현·G0/단위 테스트 검증 (공식 평가 미실행)
+
+### 변경 파일
+- `scripts/run_h014.py` — `H-014-weekly-cci-pullback` 동결 명세 실행 러너 신설 (G0 Pre-Flight + 7게이트 + 지터 4종 + 플라시보 5시드 + DSR + OOS 봉인 + 원장 1행)
+- `tests/test_run_h014.py` — 합성 데이터 단위·E2E 테스트 9건 신설
+
+### 작업 내용 (What)
+1. **신호·유니버스**: `mtf_align.to_completed_weeks` + `map_prev_completed_week`로 직전 완료 주봉 `CCI(14)` 레짐을 매핑하고, 일간 `CCI(9)`의 `-100` 상향돌파·`ADTV20 >= 50억`·DART 분기 PIT(OP 흑자·부채 `<= 200%`·95일)를 결합했다. 레짐 임계값은 이벤트 스캔 후 그룹화 단계에서 적용해 지터 `-20/+20` 재스캔 비용을 제거했다.
+2. **체결·리스크**: `D` 종가 신호 → `D+1` 시가 체결, 최대 10종목·1% 리스크·종목당 15% 상한·참여율 1% 상한, 현금 초과 시 우선순위 스킵, `min_gap_bars = 1` 재진입 차단, 청산 3순위(2×ATR 트레일링 / MA20 이탈 / 15영업일+미실현 `< +2%`), 연도별 매도세를 적용했다.
+3. **G0 Pre-Flight**: `prefix_invariance_ok`(표본 24종목, 수요일·금요일·단축 주 절단점), `state_integrity_ok`, `cost_double_count_ok`, `reentry_gap_ok`를 원장 기록 전에 강제하고 실패 시 `SystemExit`로 중단하도록 했다.
+4. **H-013 대비 교정**: 트레일링 고점 갱신을 `D+1` 봉 고가가 아닌 `D` 봉 고가로 바꿔 시가 청산 시점의 룩어헤드를 제거했다. 최종일 강제청산 비용을 최종 자본에 반영하고, 고정호라이즌 진단·`exit_overfit_flag`를 리포트에 포함했다.
+
+### 작업 이유 (Why)
+- `H-014`는 `registered` 상태이며, 사전 등록 명세(`docs/research/h014-weekly-cci-pullback-prereg-20261211.md`)의 Stage 1 프로토콜을 실행할 러너가 필요하다.
+- `H-013`의 공집합 원인(일간 정배열·RSI·양봉·벤치 필터)을 제거한 신호 구조와, G0·OOS 봉인·원장 1행 규율을 코드로 고정하기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 보호 파일 8종·`trading_engine/`·레거시 `skills/` 무수정
+- [x] Feature flag 적용 — `PAPER_ONLY`·`--allow-oos` 미사용, OOS(`2024+`) 미열람
+- [x] 테스트 추가 — 신규 9건 + 기존 G0 기계 14건 = 23 passed, `ruff check`/`ruff format --check`/`mypy` 0건
+- [x] 원장 무접촉 — `experiment_ledger.jsonl` 35행 유지 (공식 Stage 1 미실행)
+- [x] 실캐시 스모크 — 8종목 prefix 불변성 전건 `True`, 10종목 신호 스캔 697건(수익률·원장 미산출)
+
+### 미완료 / 다음 작업
+- **Stage 1 IS 평가는 사용자 지시에 따라 미실행.** 승인 시 `scripts/run_h014.py`로 1회 실행(예상 스캔 ~30분) 후 원장 1행·리포트를 기록한다.
+- Stage 1 통과 전 OOS(`2024-01-01+`) 및 `--allow-oos` 사용 금지.
+
+---
 ## [2026-12-07] 작업자: AI Agent — H-010 (KRX 5-ETF 장기 추세 + Ledoit–Wolf 수축 공분산 ERC) SDD 구현·`pro` 리뷰 및 Stage 1 IS 1회 공식 평가 (기각)
 
 ### 변경 파일

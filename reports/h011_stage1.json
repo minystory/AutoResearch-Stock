@@ -1,0 +1,26 @@
+{
+  "hypothesis_id": "H-011",
+  "stage1_passed": false,
+  "n_trials": 31,
+  "ledger_rows": 31,
+  "summary": {
+    "net_return_pct": -12.94,
+    "cagr_pct": -1.85,
+    "max_drawdown_pct": -16.93,
+    "sharpe_ratio": -0.45,
+    "hit_ratio_pct": 54.9,
+    "total_trades": 82,
+    "total_profit_krw": -6472042,
+    "total_fees_krw": 9410845,
+    "avg_hold_days": 5.0,
+    "profit_factor": 0.54
+  },
+  "failures": [
+    "sharpe<0.5",
+    "cost_2x_fail",
+    "jitter_fail",
+    "residual_alpha_t<2.0",
+    "block_wfo<0.5"
+  ],
+  "dsr": 0.0004
+}

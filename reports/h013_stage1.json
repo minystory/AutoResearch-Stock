@@ -1,0 +1,29 @@
+{
+  "hypothesis_id": "H-013",
+  "stage1_passed": false,
+  "n_trials": 35,
+  "ledger_rows": 35,
+  "summary": {
+    "net_return_pct": 0.0,
+    "cagr_pct": 0.0,
+    "max_drawdown_pct": 0.0,
+    "sharpe_ratio": 0.0,
+    "hit_ratio_pct": 0.0,
+    "total_trades": 0,
+    "total_profit_krw": 0,
+    "total_fees_krw": 0,
+    "avg_hold_days": 0.0,
+    "profit_factor": 0.0
+  },
+  "failures": [
+    "signal_spread<=0",
+    "sharpe<0.5",
+    "trades<30",
+    "cost_2x_fail",
+    "jitter_fail",
+    "placebo_fail",
+    "residual_alpha_t<2.0",
+    "block_wfo<0.5"
+  ],
+  "dsr": 0.0
+}
