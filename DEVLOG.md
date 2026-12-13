@@ -2,6 +2,39 @@
 
 ---
 
+## [2026-12-14] 작업자: AI Agent — H-015 Step0 (ZLR 순추세 눌림목) 구현·GO 판정
+
+### 변경 파일
+- `src/research/zlr_signals.py` — 클래식 CCI + ZLR 진입 판정 순수 함수 신설
+- `scripts/step0_h015.py` — 읽기전용 Step0 러너 (IS 2016-04-01~2023-12-31)
+- `tests/test_zlr_step0.py` — 단위 17건 + E2E 1건
+- `docs/research/h015-step0-20261214.md` — Step0 리포트 (GO: union 81, 무신호 연도 0)
+- `docs/decisions/ADR-035.md` — CCI 정본 정의·Step0 OOS fail-closed 규격
+- `docs/research/step0-g0-standard.md` — OOS fail-closed·예열 무결성·ZLR 신호 모듈 등재
+- `docs/research/h014-is-20261212.md`, `h014-weekly-cci-pullback-prereg-20261211.md`, `hypothesis-registry.md` — CCI 변형 사용 감사 기록
+- `docs/superpowers/specs/2026-12-12-zlr-etf-design.md`, `docs/superpowers/plans/2026-12-12-zlr-etf-step0.md` — 설계·계획 문서
+
+### 작업 내용 (What)
+1. **신호**: `classic_cci(tp, 9)`(표준 MD, MAD==0 → 0.0)와 `zlr_entry_bars`(20봉 내 +100 터치, 최근 6봉 >0, `0 < cci[D-1] < 100`, 후크 상승·`<150`, 최소 위치 25)를 구현했다.
+2. **Step0**: 전체 결합 카운트만 GO 근거로 삼아 `069500` raw 118 / effective 44, `229200` raw 136 / effective 43, 종목별 합 87·union 81(중복 6)을 산출했다. 무신호 연도 0, 연 회전 11.23회, 비용 드래그 4.83%/yr(종목별 합 기준).
+3. **규격**: OOS 포함 피클은 fail-closed로 중단하고, IS 이전 예열이 30봉 미만이어도 중단하도록 했다. ADTV NaN 신호는 미달 진단에 포함한다.
+4. **감사**: 최종 리뷰에서 `classic_cci`의 MD 정의가 클래식 CCI와 다름을 발견해 표준 정의로 교정했다. 동일 변형이 H-013·H-014 러너에도 있었음을 ADR-035와 각 문서에 고지했다.
+
+### 작업 이유 (Why)
+- `cci9-alpha-ideas-20261209.md` 10안 중 1번(ZLR 순추세 눌림목)을 승격하기 전, H-013 교훈에 따라 동결 진입식 전체 결합 신호 수를 수익률 평가 없이 검증할 필요가 있었다.
+- 정본 CCI와 다른 정의를 "classic"으로 동결하면 Stage 1이 문헌 임계값과 다른 지표를 평가하게 되므로, prereg 전에 교정해야 했다.
+
+### 사이드 이펙트 검토
+- [x] 영향 확인 — 신규 모듈 2개·테스트 1개, 기존 심볼 수정 없음. 원장 36행 유지(Step0 미기록), OOS 미열람
+- [x] Feature flag 적용 — `--allow-oos` 옵션 부재, OOS 초과 데이터는 `SystemExit`
+- [x] 테스트 추가 — `pytest tests/test_zlr_step0.py` **18 passed**, ruff check/format 0건, mypy 신규 파일 0건
+- [x] 원장 무접촉 — `experiment_ledger.jsonl` 36행 유지
+
+### 미완료 / 다음 작업
+- H-015 prereg 작성 여부는 사용자 GO 판정 후 결정한다. prereg에는 CCI MD 수식, 거래 수 87/회전 11.23회/드래그 4.83%, 무거래 바 "해당 바 신호 제외", 고정호라이즌 raw·비용 미반영을 명기해야 한다.
+
+---
+
 ## [2026-12-12] 작업자: AI Agent — H-014 Stage 1 IS 공식 평가 실행 (FAIL, closed)
 
 - 결과: Stage 1 전 게이트 FAIL (순수익 -91.46%, Sharpe -2.28, alpha_t -6.54, WFO 2/14). G0 4종 통과, OOS 미열람, 원장 36행.

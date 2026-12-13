@@ -110,3 +110,4 @@
 - 결과: 순수익 -91.46%, Sharpe -2.28, MDD -91.48%, 체결 3,831, 5일 실행 스프레드 -0.334%, cost_2x -97.75%, 플라시보 -2.28 vs max -1.42, alpha_t -6.54, WFO 2/14. G0 4종 통과, 원장 36행(`n_trials=36`).
 - 판정: `closed` (Stage 1 G1~G7 전건 FAIL, OOS 미열람)
 - 후속 조치: 동일 메커니즘 재시도·사후 튜닝 금지(§8). 리포트 `h014-is-20261212.md/json`.
+- 감사 기록 (2026-12-14 append): 당시 `CCI(9)`·`CCI(14)`는 `run_h014.py:294-298`의 변형 MD 정의를 사용했다. 정본은 `src/indicators/technical.py:46-57`, 상세는 `docs/decisions/ADR-035.md`. `closed` 가설 재평가 금지 정책에 따라 판정·수치는 변경하지 않는다.

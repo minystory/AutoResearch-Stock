@@ -16,6 +16,11 @@
    `exit_overfit_flag`를 기록한다 (게이트 아님).
 4. **연간 회전율 추정**: `turnover_drag_estimate`로 연간 비용 드래그를
    사전 계산한다.
+5. **OOS fail-closed**: 적재 데이터의 마지막 봉이 `IS_END`(`2023-12-31`)를
+   넘으면 조용히 절단하지 않고 `SystemExit`로 중단한다. OOS 포함 피클을
+   넣으면 리포트도 생성되지 않아야 하며, 이를 테스트로 고정한다.
+6. **예열 무결성**: `IS_START` 이전 컨텍스트 봉이 `WARMUP_BARS` 미만이면
+   중단한다. 위치 기반 워밍업 게이트가 조용히 신호를 버리는 것을 막는다.
 
 ## G0 (Pre-Flight, Stage 1 본 실행 전, 실패 시 원장 미기록·즉시 중단)
 
@@ -33,3 +38,4 @@
 - MTF 얼라이너: `src/research/mtf_align.py` (완성 주만 매핑, W-FRI 가짜 날짜 금지)
 - 인과 피봇: `src/research/causal_pivots.py` (확인 지연 명시, 중앙 윈도우 금지)
 - 재진입 락아웃: `src/research/reentry_lockout.py` (손절 시 armed, 해제 조건 명시)
+- ZLR/CCI 신호: `src/research/zlr_signals.py` (CCI 정본 정의, ADR-035)
