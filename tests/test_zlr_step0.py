@@ -1,15 +1,24 @@
-"""H-015 Step0 ZLR 진입 판정 순수 함수 단위 테스트."""
+"""H-015 Step0 ZLR 진입 판정 순수 함수·러너 테스트."""
 
 from __future__ import annotations
 
 import math
+import re
+from pathlib import Path
 
 import pandas as pd
 
+from scripts.step0_h015 import main
 from src.research.zlr_signals import classic_cci, zlr_entry_bars
 
 EXPECTED_LEN = 40
 MIN_POSITION_CASE_LEN = 26
+FIXTURE_BARS = 120
+FIXTURE_START = "2016-04-04"
+FIXTURE_FIRST_SIGNAL_POS = 38
+FIXTURE_LOW_VOLUME_FIRST_POS = 19
+FIXTURE_LOW_VOLUME = 1_000.0
+FIXTURE_HIGH_VOLUME = 1_000_000.0
 
 
 def _series(values: list[float]) -> pd.Series:
@@ -184,3 +193,64 @@ def test_zlr_entry_hook_upper_bound() -> None:
 
     at_limit = [50.0] * 40 + [150.0]
     assert bool(zlr_entry_bars(_series(at_limit)).iloc[-1]) is False
+
+
+def _zlr_fixture_frame() -> pd.DataFrame:
+    """ZLR 신호 2회(위치 38·82)를 만들고 첫 신호만 ADTV 미달로 만드는 합성 일봉."""
+    typical = [
+        10_000.0 + 8.0 * i + 300.0 * math.sin(i / 7.0 + 1.0) + 90.0 * math.sin(i / 3.5)
+        for i in range(FIXTURE_BARS)
+    ]
+    volume = [
+        FIXTURE_LOW_VOLUME
+        if FIXTURE_LOW_VOLUME_FIRST_POS <= i <= FIXTURE_FIRST_SIGNAL_POS
+        else FIXTURE_HIGH_VOLUME
+        for i in range(FIXTURE_BARS)
+    ]
+    index = pd.bdate_range(FIXTURE_START, periods=FIXTURE_BARS)
+    return pd.DataFrame(
+        {
+            "open": typical,
+            "high": typical,
+            "low": typical,
+            "close": typical,
+            "volume": volume,
+        },
+        index=index,
+    )
+
+
+def _machine_row(report_text: str, label: str) -> list[int]:
+    """러너 리포트의 기계 판독 표에서 두 종목 정수 값을 읽는다."""
+    match = re.search(rf"^\| {label} \| (\d+) \| (\d+) \|$", report_text, re.MULTILINE)
+    assert match is not None, f"리포트에 {label} 행이 없습니다"
+    return [int(match.group(1)), int(match.group(2))]
+
+
+def test_step0_runner_counts_full_combined_only(tmp_path: Path) -> None:
+    etf_069500 = tmp_path / "069500.pkl"
+    etf_229200 = tmp_path / "229200.pkl"
+    _zlr_fixture_frame().to_pickle(etf_069500)
+    _zlr_fixture_frame().to_pickle(etf_229200)
+    out_path = tmp_path / "h015-step0.md"
+
+    exit_code = main(
+        [
+            "--etf-069500",
+            str(etf_069500),
+            "--etf-229200",
+            str(etf_229200),
+            "--out",
+            str(out_path),
+        ]
+    )
+
+    assert exit_code == 0
+    assert out_path.is_file()
+    report_text = out_path.read_text(encoding="utf-8")
+    # ADTV 미달 신호는 raw에서 제외되고 진단 카운트로만 남아야 한다.
+    assert _machine_row(report_text, "raw_trigger_count") == [1, 1]
+    assert _machine_row(report_text, "adtv_rejected_count") == [1, 1]
+    # 양 종목이 같은 날 신호여도 종목별 effective에는 각각 1건씩 집계된다.
+    assert _machine_row(report_text, "effective_entry_count") == [1, 1]
+    assert "진단용 — GO 판정에 사용 금지" in report_text
