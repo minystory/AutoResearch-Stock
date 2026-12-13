@@ -1,4 +1,4 @@
-"""H-015 ZLR(Zigzag Low Reversal) 진입 판정 순수 함수.
+"""H-015 ZLR(Zero Line Reject) 진입 판정 순수 함수.
 
 CCI 기반 ZLR 규칙을 부작용 없이 계산한다. 모든 계산은 현재 봉까지의
 과거 봉만 참조하므로 인과적이며, 동일 입력에는 항상 동일 출력을 돌려준다.
@@ -26,18 +26,31 @@ MIN_POSITION = 25
 def classic_cci(tp: pd.Series, period: int) -> pd.Series:
     """클래식 SMA 기반 CCI를 계산한다.
 
+    수식::
+
+        CCI_t = (TP_t - SMA_t) / (0.015 * MD_t)
+        MD_t  = (1 / period) * sum_{j in window_t} |TP_j - SMA_t|
+
+    ``MD_t``는 **현재 창의 SMA 하나**를 기준으로 창 안 모든 봉의 절대편차를
+    평균한 클래식 평균편차(mean deviation)다. 봉마다 자기 SMA 기준 편차를
+    따로 구해 다시 이동평균하는 변형이 아니다.
+
     Args:
         tp: 전형가격(typical price) Series.
         period: CCI 기간.
 
     Returns:
-        CCI Series. 워밍업 구간은 NaN이며, 0으로 나누는 지점은 별도
-        보정 없이 pandas 연산 결과(NaN 또는 inf)를 그대로 노출한다.
+        CCI Series. 워밍업 ``period - 1``봉은 NaN이고, 창이 상수라
+        ``MD == 0``인 봉은 0.0으로 채운다.
     """
     values = tp.astype(float)
-    sma = values.rolling(period).mean()
-    mean_deviation = (values - sma).abs().rolling(period).mean()
-    return (values - sma) / (CCI_SCALE * mean_deviation)
+    sma = values.rolling(period, min_periods=period).mean()
+    mean_deviation = values.rolling(period, min_periods=period).apply(
+        lambda window: float(np.mean(np.abs(window - window.mean()))), raw=True
+    )
+    denominator = CCI_SCALE * mean_deviation
+    raw = (values - sma) / denominator
+    return raw.mask(denominator == 0.0, 0.0)
 
 
 def _finite_window_all(finite: pd.Series, window: int) -> pd.Series:

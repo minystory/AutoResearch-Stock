@@ -56,6 +56,8 @@ DEFAULT_ETF_229200 = Path("data/shared_cache/krx_etf_stage0/229200.pkl")
 DEFAULT_OUT = Path("docs/research/h015-step0-20261214.md")
 
 PRICE_COLUMNS = ("open", "high", "low", "close", "volume")
+# Step0 대상 ETF 종목 수(동결).
+ETF_COUNT = 2
 YEARS_PER_DAY = 365.25
 DIAGNOSTIC_LABEL = "진단용 — GO 판정에 사용 금지"
 
@@ -101,9 +103,12 @@ class Step0Analysis:
     combined_yearly: dict[int, int]
     combined_zero_years: list[int]
     effective_total: int
+    per_code_total: int
     years: float
     roundtrips_per_year: float
     turnover_drag: float
+    per_code_roundtrips_per_year: float
+    per_code_turnover_drag: float
     go: bool
 
 
@@ -113,7 +118,11 @@ def _sha256_file(path: Path) -> str:
 
 
 def _load_etf_frame(code: str, path: Path) -> LoadedFrame:
-    """ETF 일봉 피클을 적재·정규화하고 IS_END에서 봉인한다."""
+    """ETF 일봉 피클을 적재·정규화하고 IS_END에서 봉인한다.
+
+    IS_END 이후(OOS) 행이 하나라도 있으면 조용히 절단하지 않고 fail-closed로
+    종료한다. IS 이전 예열 봉이 ``WARMUP_BARS`` 미만이어도 종료한다.
+    """
     if not path.is_file():
         raise SystemExit(f"[H-015 Step0] ETF 피클이 없습니다: {path}")
     try:
@@ -139,12 +148,21 @@ def _load_etf_frame(code: str, path: Path) -> LoadedFrame:
     normalized = normalize_datetime_frame_index(raw)
     if normalized.empty:
         raise SystemExit(f"[H-015 Step0] 유효한 날짜 인덱스가 없습니다: {path}")
-    sealed = normalized.loc[normalized.index <= pd.Timestamp(IS_END)]
-    if sealed.empty:
-        raise SystemExit(f"[H-015 Step0] IS_END 이전 데이터가 없습니다: {path}")
+    if normalized.index.max() > pd.Timestamp(IS_END):
+        raise SystemExit(
+            f"[H-015 Step0] IS_END({IS_END.isoformat()}) 이후 행이 포함된 피클은 "
+            f"사용할 수 없습니다: {path} (마지막 날짜 {normalized.index.max().date()})"
+        )
+    sealed = normalized
     is_frame = sealed.loc[sealed.index >= pd.Timestamp(IS_START)]
     if is_frame.empty:
         raise SystemExit(f"[H-015 Step0] IS 구간 데이터가 없습니다: {path}")
+    context_rows = len(sealed) - len(is_frame)
+    if context_rows < WARMUP_BARS:
+        raise SystemExit(
+            f"[H-015 Step0] IS 이전 예열 봉이 부족합니다: {path} "
+            f"(IS 이전 {context_rows}봉 < WARMUP_BARS {WARMUP_BARS})"
+        )
     return LoadedFrame(
         code=code,
         path=path,
@@ -192,7 +210,8 @@ def _evaluate_code(loaded: LoadedFrame) -> CodeStats:
     eligible = zlr & tradable & in_is & after_warmup
 
     combined = eligible & (adtv >= ADTV_FLOOR)
-    adtv_rejected = eligible & (adtv < ADTV_FLOOR)
+    # ADTV가 NaN인 신호(NaN 비교는 False)도 하한 미달로 간주해 진단에 포함한다.
+    adtv_rejected = eligible & ~(adtv >= ADTV_FLOOR)
     untradable_rejected = zlr & in_is & after_warmup & (adtv >= ADTV_FLOOR) & ~tradable
 
     raw_days = _masked_days(prices.index, combined)
@@ -219,22 +238,31 @@ def _evaluate_code(loaded: LoadedFrame) -> CodeStats:
 
 def analyze(loaded_frames: Sequence[LoadedFrame]) -> Step0Analysis:
     """종목별 카운트와 통합 effective·회전율·GO 판정을 계산한다."""
+    if len(loaded_frames) != ETF_COUNT:
+        raise SystemExit(
+            f"[H-015 Step0] 정확히 {ETF_COUNT}종목 필요: {len(loaded_frames)}종목이 전달되었습니다"
+        )
     stats = tuple(_evaluate_code(loaded) for loaded in loaded_frames)
     combined_days = tuple(sorted({day for stat in stats for day in stat.effective_days}))
     combined_yearly = yearly_distribution(list(combined_days))
     combined_zero_years = zero_trade_years(combined_yearly, IS_START.year, IS_END.year)
     years = (IS_END - IS_START).days / YEARS_PER_DAY
     effective_total = len(combined_days)
+    per_code_total = sum(len(stat.effective_days) for stat in stats)
     roundtrips_per_year = effective_total / years if years > 0.0 else float("nan")
+    per_code_roundtrips_per_year = per_code_total / years if years > 0.0 else float("nan")
     return Step0Analysis(
         stats=stats,
         combined_effective_days=combined_days,
         combined_yearly=combined_yearly,
         combined_zero_years=combined_zero_years,
         effective_total=effective_total,
+        per_code_total=per_code_total,
         years=years,
         roundtrips_per_year=roundtrips_per_year,
         turnover_drag=turnover_drag_estimate(roundtrips_per_year, ROUNDTRIP_COST),
+        per_code_roundtrips_per_year=per_code_roundtrips_per_year,
+        per_code_turnover_drag=turnover_drag_estimate(per_code_roundtrips_per_year, ROUNDTRIP_COST),
         go=effective_total >= GO_MIN_EFFECTIVE and not combined_zero_years,
     )
 
@@ -269,7 +297,7 @@ def _append_data_section(lines: list[str], analysis: Step0Analysis) -> None:
     lines.extend(
         [
             "",
-            "| 코드 | 원본 행수 | 원본 기간 | 봉인 행수(IS_END 이하) "
+            "| 코드 | 정규화 행수 | 정규화 기간 | 봉인 행수(IS_END 이하) "
             "| IS 이전 컨텍스트 행수 | IS 유효 행수 | IS 기간 |",
             "|---|---|---|---|---|---|---|",
         ]
@@ -321,10 +349,13 @@ def _append_rules_section(lines: list[str]) -> None:
             "AND 거래가능 AND 봉 위치 `>= WARMUP_BARS`, 신호일 ∈ IS.",
             "- 지표: `tp=(high+low+close)/3`, `cci9=classic_cci(tp, 9)`, "
             "`adtv20=(close*volume).rolling(20).mean()`.",
+            "- `classic_cci`의 MD는 현재 창의 SMA 하나를 기준으로 창 안 모든 봉의 "
+            "절대편차를 평균한 클래식 정의다. `MD == 0`(상수 창)이면 CCI는 0.0이다.",
             "- 거래가능 바(R4): `open > 0` AND OHLC 전부 유한 AND `volume > 0`. "
             "상한가 휴리스틱 없음.",
-            "- IS_END 초과 봉은 적재 직후 절단한다. IS 이전 봉은 지표 예열에만 쓰고 "
-            "신호로 세지 않는다.",
+            "- IS_END 초과(OOS) 행이 하나라도 있으면 조용히 절단하지 않고 "
+            "fail-closed로 종료한다. IS 이전 봉은 지표 예열에만 쓰고 신호로 세지 않으며, "
+            "IS 이전 예열 봉이 `WARMUP_BARS` 미만이면 종료한다.",
             "- `effective_entry_count`는 raw 신호일을 FLAT 가정 탐욕 진입"
             f"(`max_hold_days={MAX_HOLD_DAYS}`)으로 채택한 수다.",
             "- 고정호라이즌 진입가는 신호 다음 거래일 시가다.",
@@ -350,7 +381,12 @@ def _append_count_section(lines: list[str], analysis: Step0Analysis) -> None:
             f"| untradable_rejected_count | {len(first.untradable_rejected_days)} "
             f"| {len(second.untradable_rejected_days)} |",
             "",
+            f"- 종목별 effective 합(중복 포함): {analysis.per_code_total} "
+            f"({first.loaded.code} {len(first.effective_days)} + "
+            f"{second.loaded.code} {len(second.effective_days)})",
             f"- 통합 effective_total(두 종목 일자 합집합, 중복일 1회): {analysis.effective_total}",
+            f"- 중복(같은 날 양 종목 신호)으로 합집합에서 제거된 건수: "
+            f"{analysis.per_code_total - analysis.effective_total}",
         ]
     )
 
@@ -374,7 +410,8 @@ def _append_diagnostic_section(lines: list[str], analysis: Step0Analysis) -> Non
             f"| {len(second.untradable_rejected_days)} |",
             "",
             "- zlr+tradable AND adtv20 < floor: ZLR 신호가 났고 거래는 가능하지만 "
-            "20일 평균 거래대금이 하한 미달이라 raw에서 제외된 건수.",
+            "20일 평균 거래대금이 하한 미달이라 raw에서 제외된 건수. ADTV가 NaN인 "
+            "신호(비교 불가)도 하한 미달로 간주해 포함한다.",
             "- zlr+adtv 통과 AND 거래불가: ADTV는 통과했지만 `open <= 0`, 비유한 OHLC, "
             "`volume <= 0` 중 하나로 raw에서 제외된 건수.",
         ]
@@ -444,10 +481,17 @@ def _append_turnover_section(lines: list[str], analysis: Step0Analysis) -> None:
             "## 8. 회전율·비용 드래그",
             "",
             f"- years = (IS_END - IS_START).days / 365.25 = {analysis.years:.4f}",
-            f"- effective_total(통합) = {analysis.effective_total}",
-            f"- roundtrips_per_year = {analysis.roundtrips_per_year:.4f}",
+            f"- 종목별 effective 합(중복 포함) = {analysis.per_code_total}",
+            f"- 통합 effective_total(합집합) = {analysis.effective_total}",
+            f"- roundtrips_per_year(종목별 합, 대표값) = {analysis.per_code_total} / "
+            f"{analysis.years:.4f} = {analysis.per_code_roundtrips_per_year:.4f}",
+            f"- roundtrips_per_year(통합 union, 참고) = {analysis.effective_total} / "
+            f"{analysis.years:.4f} = {analysis.roundtrips_per_year:.4f}",
             f"- ROUNDTRIP_COST = {ROUNDTRIP_COST:.4f}",
-            f"- turnover_drag_estimate = {_format_pct(analysis.turnover_drag)} (연간 추정)",
+            f"- turnover_drag_estimate(종목별 합, 대표값) = "
+            f"{_format_pct(analysis.per_code_turnover_drag)} (연간 추정)",
+            f"- turnover_drag_estimate(통합 union, 참고) = "
+            f"{_format_pct(analysis.turnover_drag)} (연간 추정)",
         ]
     )
 
@@ -463,8 +507,10 @@ def _append_verdict_section(lines: list[str], analysis: Step0Analysis) -> None:
             "## 9. GO/NOGO 판정",
             "",
             f"- 기준: effective_total >= {GO_MIN_EFFECTIVE} AND 통합 무신호 연도 0개.",
-            f"- effective_total: {analysis.effective_total} / {GO_MIN_EFFECTIVE} "
+            f"- effective_total(통합 union): {analysis.effective_total} / {GO_MIN_EFFECTIVE} "
             f"→ {'충족' if count_ok else '미달'}.",
+            f"- 참고: 종목별 effective 합(중복 포함) {analysis.per_code_total}, "
+            f"중복 {analysis.per_code_total - analysis.effective_total}건.",
             f"- 통합 무신호 연도: {_format_years(analysis.combined_zero_years)} "
             f"→ {'충족' if zero_ok else '미달'}.",
             f"- 참고(자동 탈락 아님): t+5 평균 {first.loaded.code} "
@@ -483,6 +529,8 @@ def _render_report(analysis: Step0Analysis) -> str:
     verdict = "GO" if analysis.go else "NOGO"
     lines = [
         "# H-015 Step0 — ZLR 순추세 눌림목 전체 결합 카운트",
+        "",
+        "> CCI MD 정의 정정 반영(2026-12-14): MD는 현재 창 SMA 기준 창 안 절대편차 평균.",
         "",
         f"- 실행일: {datetime.now(tz=ZoneInfo('Asia/Seoul')).date().isoformat()}",
         f"- 판정: **{verdict}**",

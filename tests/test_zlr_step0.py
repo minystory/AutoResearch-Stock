@@ -7,14 +7,16 @@ import re
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
-from scripts.step0_h015 import main
+from scripts.step0_h015 import analyze, main
 from src.research.zlr_signals import classic_cci, zlr_entry_bars
 
 EXPECTED_LEN = 40
 MIN_POSITION_CASE_LEN = 26
 FIXTURE_BARS = 120
-FIXTURE_START = "2016-04-04"
+# IS 이전 예열 봉 34개를 확보해야 M5(fail-closed) 가드를 통과한다.
+FIXTURE_START = "2016-02-15"
 FIXTURE_FIRST_SIGNAL_POS = 38
 FIXTURE_LOW_VOLUME_FIRST_POS = 19
 FIXTURE_LOW_VOLUME = 1_000.0
@@ -40,24 +42,34 @@ def test_classic_cci_matches_manual_formula() -> None:
     sma = [manual_sma(i) for i in range(len(values))]
 
     def manual_md(i: int) -> float:
-        # md는 |tp - sma|의 period 이동평균이므로 sma가 모두 유효한 구간에서만 정의된다.
+        # 클래식 MD: 현재 창의 SMA 하나를 기준으로 창 안 모든 봉의 절대편차 평균.
         if i < period - 1:
             return math.nan
-        devs = [abs(values[j] - sma[j]) for j in range(i - period + 1, i + 1)]
-        if any(math.isnan(d) for d in devs):
-            return math.nan
+        window_sma = sma[i]
+        devs = [abs(values[j] - window_sma) for j in range(i - period + 1, i + 1)]
         return sum(devs) / period
 
     result = classic_cci(tp, period)
 
     assert isinstance(result, pd.Series)
     assert result.index.equals(tp.index)
-    # 워밍업 구간은 NaN이어야 한다(첫 md 값은 2*period-2 위치).
-    warmup_end = 2 * period - 2
+    # MD가 당봉 SMA만 쓰므로 첫 유효 위치는 period - 1이다.
+    warmup_end = period - 1
     assert result.iloc[:warmup_end].isna().all()
     for i in range(warmup_end, len(values)):
         expected = (values[i] - sma[i]) / (0.015 * manual_md(i))
         assert math.isclose(result.iloc[i], expected, rel_tol=1e-12, abs_tol=1e-12)
+
+
+def test_classic_cci_constant_window_mad_zero_is_zero() -> None:
+    # 창이 상수면 MD == 0이므로 CCI는 0.0이어야 한다(0 나누기 가드).
+    values = [10.0] * 6 + [11.0]
+    result = classic_cci(_series(values), 3)
+
+    assert (result.iloc[2:6] == 0.0).all()
+    # 상수 창을 벗어난 마지막 봉은 0이 아니어야 한다.
+    assert math.isfinite(float(result.iloc[6]))
+    assert float(result.iloc[6]) != 0.0
 
 
 def test_zlr_entry_fires_on_hook_after_pullback() -> None:
@@ -196,9 +208,9 @@ def test_zlr_entry_hook_upper_bound() -> None:
 
 
 def _zlr_fixture_frame() -> pd.DataFrame:
-    """ZLR 신호 2회(위치 38·82)를 만들고 첫 신호만 ADTV 미달로 만드는 합성 일봉."""
+    """ZLR 신호 2회(위치 38·75)를 만들고 첫 신호만 ADTV 미달로 만드는 합성 일봉."""
     typical = [
-        10_000.0 + 8.0 * i + 300.0 * math.sin(i / 7.0 + 1.0) + 90.0 * math.sin(i / 3.5)
+        10_000.0 + 6.0 * i + 300.0 * math.sin(i / 7.0 + 1.5) + 100.0 * math.sin(i / 2.0 + 4.5)
         for i in range(FIXTURE_BARS)
     ]
     volume = [
@@ -254,3 +266,109 @@ def test_step0_runner_counts_full_combined_only(tmp_path: Path) -> None:
     # 양 종목이 같은 날 신호여도 종목별 effective에는 각각 1건씩 집계된다.
     assert _machine_row(report_text, "effective_entry_count") == [1, 1]
     assert "진단용 — GO 판정에 사용 금지" in report_text
+
+
+def _union_effective_total(report_text: str) -> int:
+    """리포트의 통합 effective_total(합집합) 값을 읽는다."""
+    match = re.search(
+        r"통합 effective_total\(두 종목 일자 합집합, 중복일 1회\): (\d+)", report_text
+    )
+    assert match is not None, "리포트에 통합 effective_total 행이 없습니다"
+    return int(match.group(1))
+
+
+def test_step0_runner_union_counts_duplicate_day_once(tmp_path: Path) -> None:
+    base = _zlr_fixture_frame()
+    # 두 번째 종목 캘린더에만 휴장일 2일을 둔다(신호일 이후 구간이라 신호일은 동일).
+    other = base.drop(index=base.index[[100, 101]])
+    assert not other.index.equals(base.index)
+    etf_069500 = tmp_path / "069500.pkl"
+    etf_229200 = tmp_path / "229200.pkl"
+    base.to_pickle(etf_069500)
+    other.to_pickle(etf_229200)
+    out_path = tmp_path / "h015-step0.md"
+
+    exit_code = main(
+        [
+            "--etf-069500",
+            str(etf_069500),
+            "--etf-229200",
+            str(etf_229200),
+            "--out",
+            str(out_path),
+        ]
+    )
+
+    assert exit_code == 0
+    report_text = out_path.read_text(encoding="utf-8")
+    # 같은 날 신호는 종목별로 각각 1건이지만 통합 union으로는 1건이다.
+    assert _machine_row(report_text, "effective_entry_count") == [1, 1]
+    assert _union_effective_total(report_text) == 1
+    dup = re.search(r"합집합에서 제거된 건수: (\d+)", report_text)
+    assert dup is not None and int(dup.group(1)) == 1
+
+
+def test_step0_runner_rejects_oos_rows(tmp_path: Path) -> None:
+    frame = _zlr_fixture_frame()
+    oos_day = pd.DataFrame(
+        {
+            "open": [10_000.0],
+            "high": [10_000.0],
+            "low": [10_000.0],
+            "close": [10_000.0],
+            "volume": [FIXTURE_HIGH_VOLUME],
+        },
+        index=pd.DatetimeIndex([pd.Timestamp("2024-01-02")]),
+    )
+    etf_069500 = tmp_path / "069500.pkl"
+    etf_229200 = tmp_path / "229200.pkl"
+    pd.concat([frame, oos_day]).to_pickle(etf_069500)
+    frame.to_pickle(etf_229200)
+    out_path = tmp_path / "h015-step0.md"
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(
+            [
+                "--etf-069500",
+                str(etf_069500),
+                "--etf-229200",
+                str(etf_229200),
+                "--out",
+                str(out_path),
+            ]
+        )
+
+    message = str(excinfo.value)
+    assert "2024-01-02" in message
+    assert str(etf_069500) in message
+    # fail-closed: 리포트 파일이 생성되지 않아야 한다.
+    assert not out_path.exists()
+
+
+def test_step0_runner_rejects_insufficient_warmup(tmp_path: Path) -> None:
+    # IS 이전 예열 14봉만 남긴 프레임은 WARMUP_BARS(30) 미만이므로 거부된다.
+    short = _zlr_fixture_frame().iloc[20:]
+    etf_069500 = tmp_path / "069500.pkl"
+    etf_229200 = tmp_path / "229200.pkl"
+    short.to_pickle(etf_069500)
+    _zlr_fixture_frame().to_pickle(etf_229200)
+    out_path = tmp_path / "h015-step0.md"
+
+    with pytest.raises(SystemExit, match="예열 봉이 부족"):
+        main(
+            [
+                "--etf-069500",
+                str(etf_069500),
+                "--etf-229200",
+                str(etf_229200),
+                "--out",
+                str(out_path),
+            ]
+        )
+
+    assert not out_path.exists()
+
+
+def test_analyze_requires_exactly_two_codes() -> None:
+    with pytest.raises(SystemExit, match="정확히 2종목 필요"):
+        analyze(())
