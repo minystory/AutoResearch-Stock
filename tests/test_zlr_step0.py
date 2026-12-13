@@ -9,6 +9,7 @@ import pandas as pd
 from src.research.zlr_signals import classic_cci, zlr_entry_bars
 
 EXPECTED_LEN = 40
+MIN_POSITION_CASE_LEN = 26
 
 
 def _series(values: list[float]) -> pd.Series:
@@ -139,3 +140,47 @@ def test_zlr_entry_empty_series_is_bool() -> None:
 
     assert result.dtype == bool
     assert len(result) == 0
+
+
+def test_zlr_entry_min_position_boundary() -> None:
+    # 위치 24는 워밍업 직전, 위치 25는 첫 허용 봉이다. 두 봉 모두 T1~T4를 충족한다.
+    values = [0.0] * 5 + [120.0] * 16 + [50.0, 50.0, 40.0, 60.0, 70.0]
+    assert len(values) == MIN_POSITION_CASE_LEN
+    result = zlr_entry_bars(_series(values))
+
+    assert bool(result.iloc[24]) is False
+    assert bool(result.iloc[25]) is True
+
+
+def _sustain_boundary_series(zero_pos: int) -> list[float]:
+    """최근 6봉 창 경계에 0을 하나 심은 41봉 수열(i=40이 평가 대상)."""
+    values = [0.0] * 25 + [120.0] * 9 + [50.0] * 5 + [40.0, 60.0]
+    values[zero_pos] = 0.0
+    return values
+
+
+def test_zlr_entry_sustain_window_boundary() -> None:
+    # i-5(창 안)의 0은 T2 위반, i-6(창 밖)의 0은 T2에 영향 없음.
+    inside = _sustain_boundary_series(35)
+    assert bool(zlr_entry_bars(_series(inside)).iloc[-1]) is False
+
+    outside = _sustain_boundary_series(34)
+    assert bool(zlr_entry_bars(_series(outside)).iloc[-1]) is True
+
+
+def test_zlr_entry_pullback_upper_bound_exclusive() -> None:
+    # T3은 배타적이다: 직전 봉 CCI가 정확히 100이면 신호가 없어야 한다.
+    values = [50.0] * 39 + [100.0, 110.0]
+    result = zlr_entry_bars(_series(values))
+
+    assert bool(result.iloc[39]) is True
+    assert bool(result.iloc[-1]) is False
+
+
+def test_zlr_entry_hook_upper_bound() -> None:
+    # T4 상한: 후크 봉 100은 허용, 정확히 150은 배타적으로 거부.
+    at_level = [50.0] * 40 + [100.0]
+    assert bool(zlr_entry_bars(_series(at_level)).iloc[-1]) is True
+
+    at_limit = [50.0] * 40 + [150.0]
+    assert bool(zlr_entry_bars(_series(at_limit)).iloc[-1]) is False
