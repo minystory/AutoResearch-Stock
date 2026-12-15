@@ -19,6 +19,7 @@
 
 | H-013 | 단순화 안정모 CCI(9) 눌림목 스윙 (`H-013-cci9-pullback`, Track B 승격) | **closed** | KRX 보통주(`krx_stocks_v3`) + DART 분기 PIT + 벤치(`102110`) | IS 2016-05-16 ~ 2023-12-31 (OOS 미열람) | Stage1 FAIL (`0/7` + 총체결 0건): 진입 결합조건(`RSI≤10`∩CCI돌파∩정배열∩양봉)이 실측 공집합 — v2_4 스펙 결함 판명. `n_trials=35`, `DSR=0.0` |
 | H-014 | 주간 CCI(14) 레짐 + 일간 CCI(9) 눌림목 스윙 (`H-014-weekly-cci-pullback`) | **closed** | KRX 보통주(`krx_stocks_v3`) + DART 분기 PIT + 벤치(`102110`) | IS 2016-05-16 ~ 2023-12-31 (OOS 봉인 유지) | Step0 GO (`raw_triggers=5,621`, `effective_flat_10d=174`, `zero_years=[]`, `h014-weekly-cci-pullback-prereg-20261211.md`). Stage 1 FAIL (2026-12-12, G1~G7 전건 미달, 순수익 -91.46%, Sharpe -2.28, `n_trials=36`, `h014-is-20261212.md`). ※ 2026-12-14 감사: 당시 CCI는 변형 MD 정의(`run_h014.py:294-298`) — closed 유지·재평가 없음(ADR-035) |
+| H-015 | KODEX 200/KODEX 코스닥150 독립 2슬롯 ZLR 순추세 눌림목 (`H-015-zlr-trend-pullback`) | **registered** | KRX ETF 2종(`069500`·`229200`) + 벤치(`102110`) | IS 2016-04-01 ~ 2023-12-31 (OOS 미열람) | Step0 GO (`raw 118/136`, `effective 합 87·union 81`, `zero_years=[]`, `h015-step0-20261214.md`). 사전 등록 `h015-zlr-trend-pullback-prereg-20261215.md` (미보유 슬롯 현금, `n_trials=37`) |
 
 ## 차기 전략 가설 후보 백로그
 - `CAND-ETF-CANARY-RISKPARITY`(트랙 A) → `H-007` (`closed`), `CAND-KRX-PAIR-BETA-NEUTRAL`(트랙 B) → `H-008` (`closed`), `CAND-RESIDUAL-MOM-HEDGED`(트랙 C) → `H-009` (`closed`)로 각각 승격 후 기각되었다.
