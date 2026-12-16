@@ -2,6 +2,32 @@
 
 ---
 
+## [2026-12-16] 작업자: AI Agent — H-015 Stage 1 러너 구현 및 공식 IS 평가 (`closed`)
+
+### 변경 파일
+- `src/research/zlr_signals.py`, `tests/test_zlr_step0.py` — `zlr_entry_bars` 지터용 키워드 파라미터화(기본값 동결 유지, 테스트 18→21건)
+- `src/research/h015_core.py`, `tests/test_h015_core.py` — `H015Config`, `JITTER_CONFIGS`, `H015Cost`, 지표·신호, `run_slot`, `combine_slots`, `g1_trend_spread`, `raw_sharpe`, `placebo_masks`, `prefix_cuts`
+- `scripts/run_h015.py`, `tests/test_run_h015.py` — Stage 1/2 검증 러너(G0 4종, G1~G7, 지터 4종, 5시드 순열 플라시보, DSR, Block WFO, 잔여알파, OOS fail-closed)
+- `docs/superpowers/plans/2026-12-16-h015-stage1-runner.md` — 구현 계획 및 리뷰 보완 반영
+- `docs/research/experiment_ledger.jsonl` — 37번째 행 추가 (`H-015`, `is_only`, `stage1_passed=false`, `n_trials=37`)
+- `docs/research/h015-is-20261216.{md,json}` — 공식 Stage 1 IS 검증 리포트
+- `docs/research/h015-zlr-trend-pullback-prereg-20261215.md`, `docs/research/hypothesis-registry.md` — `closed` 상태 및 §9·§10 확정 기록
+
+### 작업 내용 (What)
+- Subagent-driven(Task 1~5)으로 H-015 검증 러너를 구현하고, 전체 브랜치 리뷰 통과 후 `main`에 로컬 병합(`d4f0b29`)했다.
+- 사용자 승인 후 §9 지문 동결(`f6fa37e`) 및 공식 Stage 1 IS(`2016-04-01 ~ 2023-12-31`)를 1회 실행했다.
+- 결과: G0 4종 PASS, G1 추세 스프레드 `+0.6408%` PASS, G2~G7 FAIL (순수익 `-17.59%`, Sharpe `-0.81`, MDD `-19.71%`, 체결 `122`건, 평균보유 `2.7`일, 비용 `11,660,903`원, `cost_2x -36.57%`, 지터 `-24.06%~-11.42%`, 플라시보 `-0.8141 < max -0.6669`, 잔여알파 `-2.82%/t=-2.34`, WFO `6/14`). `closed` 확정.
+
+### 작업 이유 (Why)
+- 사전 등록된 ZLR 순추세 눌림목 가설의 Stage 1 반증 실험(`n_trials=37`)을 수행했다. G1 진입 5일 스프레드(`+0.6408%`)는 양수였으나, 하향 후크 청산이 평균 2.7일 만에 121건을 빈번히 청산하면서 왕복 비용(11.66M원)이 엣지를 초과 잠식해 기각되었다.
+
+### 사이드 이펙트 검토
+- [x] 원장 정확히 1행 추가 (`36 → 37`행, `n_trials=37`)
+- [x] OOS(`2024+`) 미열람 (`not_tested=["oos_not_evaluated"]`), 보호 파일 무변경
+- [x] 단위·E2E 테스트: `pytest tests/test_h015_core.py tests/test_run_h015.py tests/test_zlr_step0.py` **48 passed**
+
+---
+
 ## [2026-12-15] 작업자: AI Agent — H-015 사전 등록 리뷰(F1~F7) 반영
 
 ### 변경 파일

@@ -1,4 +1,4 @@
-# H-015 사전 등록: KODEX 200/KODEX 코스닥150 독립 2슬롯 ZLR 순추세 눌림목 (일간 CCI(9)) (registered)
+# H-015 사전 등록: KODEX 200/KODEX 코스닥150 독립 2슬롯 ZLR 순추세 눌림목 (일간 CCI(9)) (closed)
 
 > `docs/research/cci9-alpha-ideas-20261209.md` 1번 승격. Step0 전체 결합 진단 GO(`docs/research/h015-step0-20261214.md`, 2026-12-14). 설계: `docs/superpowers/specs/2026-12-12-zlr-etf-design.md`.
 
@@ -7,7 +7,7 @@
 - 제목: KODEX 200/KODEX 코스닥150 독립 2슬롯 ZLR 순추세 눌림목 (일간 CCI(9))
 - 등록일: 2026-12-15
 - 작성자: AI Agent
-- 상태: `registered`
+- 상태: `closed` (2026-12-16 Stage 1 FAIL)
 
 ## 1. 가설 (반증 가능)
 - 한 문장: 유동성(`ADTV20 >= 20억 원`)을 충족하는 KRX ETF `069500`(KODEX 200)과 `229200`(KODEX 코스닥150)을 각각 50% 독립 슬롯으로 두고, 일간 클래식 `CCI(9)`가 20봉 내 `+100`을 터치한 뒤 0선 위 유지(최근 6봉 > 0) 중 `(0, 100)` 눌림에서 후크 상승(`150` 미만)할 때 익일 시가 진입하고, 하향 후크 또는 체결일 포함 20영업일 경과 시 익일 시가 청산하며, 미보유 슬롯은 현금으로 두면, KRX 거래비용 차감 후 `102110` 대비 통계적으로 유의한 양의 잔여 알파(`alpha_t >= 2.0`)가 발생한다.
@@ -109,12 +109,15 @@
 - 가설 기각 시: `closed` 기록 후 동일 메커니즘 재시도·사후 튜닝 금지.
 
 ## 9. 코드·설정 fingerprint
-- git commit: `d4f0b29` (Stage 1 러너 동결 커밋; 실행 시점 커밋과 `config_fingerprint`는 §10에 확정 기록)
-- config hash: `strategy_fingerprint = 0228f8a38f9be2bc9ef0a822bcb6d4a4c4b24d9a9fa3a3a29654362425035985` (`config_fingerprint`는 실행 시 확정)
+- git commit: `f6fa37e` (Stage 1 실행 시점 커밋; 러너 코드 동결 커밋 `d4f0b29`)
+- config hash: `config_fingerprint = 2dbfcec166d60cd3db89bc510f8863fa1257b4ca65a58af0ed77895b4e32d964` / `strategy_fingerprint = 0228f8a38f9be2bc9ef0a822bcb6d4a4c4b24d9a9fa3a3a29654362425035985`
 - 데이터 manifest SHA-256:
   - `069500.pkl`: `20378a92b0a316a5ed18bff9652bc5918cf4b161b59ba92df3842d0d597c226e`
   - `229200.pkl`: `e7d5b10668d75b8d7fc4c9a71b8d86850d063360ce29f654d84cc1876de32e29`
   - `102110.pkl`(벤치): `1a3252fee2e98d851660b2b09b5d83194862dffa9a9d287ce034c9f83d94dcbc`
 
 ## 10. 결과 (평가 후 append)
-- (평가 후 기록)
+- 실행일: 2026-12-16 (git `f6fa37e`, config `2dbfcec166d6…`, strategy `0228f8a38f9b…`)
+- 결과: G0 4종 통과, 순수익 `-17.59%`, CAGR `-2.47%`, Sharpe `-0.81` (raw `-0.8141`), MDD `-19.71%`, 체결 `122`건(하향 후크 `121`·시간손절 `0`·말일 강제 `1`, 평균 보유 `2.7`일), 수수료·슬리피지 `11,660,903`원, 추세 스프레드 `+0.6408%` (`n=253`, G1 PASS), `cost_2x` `-36.57%`, 지터 4종 `-24.06%~-11.42%` (Sharpe `-1.06~-0.48`), 플라시보 `-0.8141 vs max -0.6669`, 잔여알파 `-2.82%/yr` (`t=-2.34`), 블록 WFO `6/14 (0.4286)`. 원장 `37`행 (`n_trials=37`, `DSR=0.0000`).
+- 판정: **`closed`** (`G1`만 통과, `G2~G7` FAIL, OOS 미열람, `not_tested=['oos_not_evaluated']`).
+- 후속 조치: 동일 메커니즘 재시도·사후 튜닝 금지(§8). 리포트 `docs/research/h015-is-20261216.{md,json}`.

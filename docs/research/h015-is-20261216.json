@@ -1,0 +1,81 @@
+{
+  "hypothesis_id": "H-015",
+  "arm": "h015_zlr_trend_pullback",
+  "mode": "is_only",
+  "stage1_passed": false,
+  "stage2_passed": false,
+  "not_tested": [
+    "oos_not_evaluated"
+  ],
+  "n_trials": 37,
+  "ledger_rows": 37,
+  "git_commit": "f6fa37e",
+  "config_fingerprint": "2dbfcec166d60cd3db89bc510f8863fa1257b4ca65a58af0ed77895b4e32d964",
+  "strategy_fingerprint": "0228f8a38f9be2bc9ef0a822bcb6d4a4c4b24d9a9fa3a3a29654362425035985",
+  "data_manifest": {
+    "069500": {
+      "path": "data\\shared_cache\\krx_etf\\069500.pkl",
+      "sha256": "20378a92b0a316a5ed18bff9652bc5918cf4b161b59ba92df3842d0d597c226e",
+      "bytes": 105511
+    },
+    "229200": {
+      "path": "data\\shared_cache\\krx_etf_stage0\\229200.pkl",
+      "sha256": "e7d5b10668d75b8d7fc4c9a71b8d86850d063360ce29f654d84cc1876de32e29",
+      "bytes": 98434
+    },
+    "102110": {
+      "path": "data\\shared_cache\\krx_etf\\102110.pkl",
+      "sha256": "1a3252fee2e98d851660b2b09b5d83194862dffa9a9d287ce034c9f83d94dcbc",
+      "bytes": 105511
+    }
+  },
+  "summary": {
+    "net_return_pct": -17.59,
+    "cagr_pct": -2.47,
+    "max_drawdown_pct": -19.71,
+    "sharpe_ratio": -0.81,
+    "hit_ratio_pct": 38.5,
+    "total_trades": 122,
+    "total_profit_krw": -8796637,
+    "total_fees_krw": 11660903,
+    "avg_hold_days": 2.7,
+    "profit_factor": 0.56
+  },
+  "holdout_summary": null,
+  "diagnostics": {
+    "lockout_rejected": 88,
+    "no_next_bar": 0,
+    "untradable_entry_skipped": 0,
+    "halt": 0,
+    "stale": 0,
+    "entries": 122,
+    "hook_exits": 121,
+    "time_stop_exits": 0,
+    "forced_exits": 1,
+    "locked_cap_entries": 0
+  },
+  "signal_diagnostics": {
+    "raw_signals_069500": 118,
+    "raw_signals_229200": 136,
+    "raw_signals_total": 254,
+    "entries_total": 122,
+    "spread_observations": 253,
+    "spread_inactive_observations": 2300
+  },
+  "g0": {
+    "prefix_invariance_ok": true,
+    "state_integrity_ok": true,
+    "cost_double_count_ok": true,
+    "reentry_gap_ok": true
+  },
+  "failures": [
+    "sharpe<0.5",
+    "cost_2x_fail",
+    "jitter_fail",
+    "placebo_fail",
+    "residual_alpha_t<2.0",
+    "block_wfo<0.5"
+  ],
+  "stage2_failures": [],
+  "dsr": 0.0
+}
