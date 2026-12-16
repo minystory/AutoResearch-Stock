@@ -59,20 +59,33 @@ def _finite_window_all(finite: pd.Series, window: int) -> pd.Series:
     return flags.rolling(window, min_periods=window).min() >= 1.0
 
 
-def zlr_entry_bars(cci: pd.Series) -> pd.Series:
+def zlr_entry_bars(  # noqa: PLR0913 — 지터 평가용 키워드 파라미터 계약
+    cci: pd.Series,
+    *,
+    trend_level: float = TREND_LEVEL,
+    hook_max: float = HOOK_MAX,
+    trend_window: int = TREND_WINDOW,
+    sustain_window: int = SUSTAIN_WINDOW,
+    min_position: int = MIN_POSITION,
+) -> pd.Series:
     """ZLR 진입 신호가 성립하는 봉을 bool Series로 표시한다.
 
     인덱스 위치 ``i``마다 아래 조건을 모두 만족해야 True이다.
 
-    * ``i >= 25`` (D-5 구간과 20봉 탐색창이 모두 존재)
+    * ``i >= min_position`` (기본 25: D-5 구간과 20봉 탐색창이 모두 존재)
     * ``cci[i]``, ``cci[i-1]``이 유한값
-    * T1 추세: ``j in [i-19, i]`` 중 ``cci[j] >= 100.0``인 봉이 1개 이상
-    * T2 유지: ``j in [i-5, i]`` 6봉 모두 ``cci[j] > 0.0``이고 유한
-    * T3 눌림: ``0.0 < cci[i-1] < 100.0``
-    * T4 후크: ``cci[i] > cci[i-1]`` 이고 ``cci[i] < 150.0``
+    * T1 추세: ``j in [i - trend_window + 1, i]`` 중 ``cci[j] >= trend_level``인 봉이 1개 이상
+    * T2 유지: ``j in [i - sustain_window + 1, i]`` 모든 봉이 ``cci[j] > 0.0``이고 유한
+    * T3 눌림: ``0.0 < cci[i-1] < trend_level``
+    * T4 후크: ``cci[i] > cci[i-1]`` 이고 ``cci[i] < hook_max``
 
     Args:
         cci: CCI Series(보통 :func:`classic_cci` 결과).
+        trend_level: T1 추세 터치 기준선 및 T3 눌림 상한. 기본값 ``TREND_LEVEL``.
+        hook_max: T4 후크 봉 CCI 상한(배타적). 기본값 ``HOOK_MAX``.
+        trend_window: T1 추세 터치 탐색창 길이. 기본값 ``TREND_WINDOW``.
+        sustain_window: T2 양수 유지창 길이. 기본값 ``SUSTAIN_WINDOW``.
+        min_position: 신호 허용 최소 봉 위치(0-indexed). 기본값 ``MIN_POSITION``.
 
     Returns:
         입력과 같은 인덱스를 갖는 bool Series. 조건 미충족 또는 NaN 입력
@@ -83,23 +96,23 @@ def zlr_entry_bars(cci: pd.Series) -> pd.Series:
     finite = pd.Series(np.isfinite(raw), index=values.index)
 
     # 위치 기반 워밍업 조건(라벨이 아닌 봉 순서 기준).
-    warmup = pd.Series(np.arange(len(values)) >= MIN_POSITION, index=values.index)
+    warmup = pd.Series(np.arange(len(values)) >= min_position, index=values.index)
 
-    # T1: 현재 봉 포함 과거 20봉 최대값이 +100 이상(터치 이력).
-    trend_touch = values.rolling(TREND_WINDOW, min_periods=1).max() >= TREND_LEVEL
+    # T1: 현재 봉 포함 과거 trend_window봉 최대값이 trend_level 이상(터치 이력).
+    trend_touch = values.rolling(trend_window, min_periods=1).max() >= trend_level
 
-    # T2: 현재 봉 포함 최근 6봉 모두 양수이고 유한.
-    sustain_positive = values.rolling(SUSTAIN_WINDOW, min_periods=SUSTAIN_WINDOW).min() > 0.0
-    sustain_finite = _finite_window_all(finite, SUSTAIN_WINDOW)
+    # T2: 현재 봉 포함 최근 sustain_window봉 모두 양수이고 유한.
+    sustain_positive = values.rolling(sustain_window, min_periods=sustain_window).min() > 0.0
+    sustain_finite = _finite_window_all(finite, sustain_window)
 
     # 직전 봉만 참조한다(미래 봉 참조 금지).
     prev = values.shift(1)
     prev_finite = pd.Series(np.isfinite(prev.to_numpy(dtype=float)), index=values.index)
 
     # T3: 눌림 구간.
-    pullback = (prev > 0.0) & (prev < TREND_LEVEL)
+    pullback = (prev > 0.0) & (prev < trend_level)
     # T4: 후크 상승.
-    hook = (values > prev) & (values < HOOK_MAX)
+    hook = (values > prev) & (values < hook_max)
 
     signal = (
         warmup

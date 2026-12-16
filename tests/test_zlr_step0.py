@@ -10,7 +10,15 @@ import pandas as pd
 import pytest
 
 from scripts.step0_h015 import analyze, main
-from src.research.zlr_signals import classic_cci, zlr_entry_bars
+from src.research.zlr_signals import (
+    HOOK_MAX,
+    MIN_POSITION,
+    SUSTAIN_WINDOW,
+    TREND_LEVEL,
+    TREND_WINDOW,
+    classic_cci,
+    zlr_entry_bars,
+)
 
 EXPECTED_LEN = 40
 MIN_POSITION_CASE_LEN = 26
@@ -205,6 +213,41 @@ def test_zlr_entry_hook_upper_bound() -> None:
 
     at_limit = [50.0] * 40 + [150.0]
     assert bool(zlr_entry_bars(_series(at_limit)).iloc[-1]) is False
+
+
+def test_zlr_entry_bar_trend_level_override() -> None:
+    # 최고 터치가 105.0이므로 기본값(100.0)에서는 True, 110.0 오버라이드에서는 False.
+    values = [0.0] * 25 + [105.0] * 9 + [50.0, 50.0, 50.0, 50.0, 40.0, 60.0]
+    cci = _series(values)
+
+    assert bool(zlr_entry_bars(cci).iloc[-1]) is True
+    assert bool(zlr_entry_bars(cci, trend_level=110.0).iloc[-1]) is False
+
+
+def test_zlr_entry_bar_sustain_window_override() -> None:
+    # i-5 위치(35)에만 0이 있으므로 기본 유지창(6)에서는 False, sustain_window=5에서는 True.
+    cci = _series(_sustain_boundary_series(35))
+
+    assert bool(zlr_entry_bars(cci).iloc[-1]) is False
+    assert bool(zlr_entry_bars(cci, sustain_window=5).iloc[-1]) is True
+
+
+def test_zlr_entry_bar_defaults_match_previous_behavior() -> None:
+    # 인자 생략 결과와 모듈 기본 상수를 명시 전달한 결과가 완전히 동일해야 한다.
+    values = [0.0] * 25 + [120.0] * 9 + [50.0, 50.0, 50.0, 50.0, 40.0, 60.0]
+    cci = _series(values)
+
+    implicit = zlr_entry_bars(cci)
+    explicit = zlr_entry_bars(
+        cci,
+        trend_level=TREND_LEVEL,
+        hook_max=HOOK_MAX,
+        trend_window=TREND_WINDOW,
+        sustain_window=SUSTAIN_WINDOW,
+        min_position=MIN_POSITION,
+    )
+
+    pd.testing.assert_series_equal(implicit, explicit)
 
 
 def _zlr_fixture_frame() -> pd.DataFrame:
