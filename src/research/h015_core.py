@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import math
+import random
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
@@ -560,3 +561,134 @@ def combine_slots(
         total_fees=total_fees,
         diagnostics=diagnostics,
     )
+
+
+_G1_HORIZON = 6
+_MIN_SHARPE_SAMPLES = 2
+_TRADING_DAYS_PER_YEAR = 252.0
+
+
+def g1_trend_spread(
+    inds: Mapping[str, pd.DataFrame],
+    masks: Mapping[str, pd.Series],
+    *,
+    start: pd.Timestamp,
+    end: pd.Timestamp,
+) -> tuple[float, int, int]:
+    """IS 구간 내 활성 ZLR 신호와 비겹침 비신호일의 6일 선도 수익률 스프레드를 계산한다.
+
+    종목별로 ``start <= D <= end`` 범위에서 ``D+6 <= end``인 완결 창 ``[D+1, D+6]``의
+    수익률 ``close[D+6] / open[D+1] - 1``을 계산한다(``open[D+1] > 0``·``close[D+6] > 0``
+    유한값만 허용). 비신호일 후보는 창 ``[pos+1, pos+6]``이 IS 내 임의의 활성 신호일
+    ``Da``의 창 ``[pa+1, pa+6]``과 한 봉도 겹치지 않는 경우만 포함한다.
+
+    Returns:
+        ``(mean(active) - mean(inactive), n_active, n_inactive)`` 튜플.
+        한쪽 표본이라도 비어 있으면 스프레드는 ``float("nan")``을 반환한다.
+    """
+    active_rets: list[float] = []
+    inactive_rets: list[float] = []
+
+    for code, ind in inds.items():
+        if ind.empty or code not in masks:
+            continue
+        idx = ind.index
+        n = len(idx)
+        in_is = np.asarray((idx >= start) & (idx <= end), dtype=bool)
+        sig = masks[code].reindex(idx, fill_value=False).fillna(False).to_numpy(dtype=bool)
+        open_arr = pd.to_numeric(ind["open"], errors="coerce").to_numpy(dtype=float)
+        close_arr = pd.to_numeric(ind["close"], errors="coerce").to_numpy(dtype=float)
+
+        # IS 구간 내 모든 활성 신호 Da의 [pa+1, pa+6] 구간을 점유 표시한다.
+        # Da+6 > end여도 부분 겹침을 배제하기 위해 ind.index 끝까지 마킹한다.
+        occupied: np.ndarray = np.zeros(n, dtype=bool)
+        for pos in range(n):
+            if in_is[pos] and sig[pos]:
+                occupied[pos + 1 : min(pos + _G1_HORIZON + 1, n)] = True
+
+        for pos in range(n):
+            if not in_is[pos] or pos + _G1_HORIZON >= n:
+                continue
+            if idx[pos + _G1_HORIZON] > end:
+                continue
+            o1 = float(open_arr[pos + 1])
+            c6 = float(close_arr[pos + _G1_HORIZON])
+            if not (math.isfinite(o1) and o1 > 0.0 and math.isfinite(c6) and c6 > 0.0):
+                continue
+            ret = c6 / o1 - 1.0
+            if sig[pos]:
+                active_rets.append(ret)
+            elif not bool(occupied[pos + 1 : pos + _G1_HORIZON + 1].any()):
+                inactive_rets.append(ret)
+
+    n_active = len(active_rets)
+    n_inactive = len(inactive_rets)
+    if n_active == 0 or n_inactive == 0:
+        return (float("nan"), n_active, n_inactive)
+    spread = float(np.mean(active_rets) - np.mean(inactive_rets))
+    return (spread, n_active, n_inactive)
+
+
+def raw_sharpe(equity_curve: pd.DataFrame) -> float:
+    """자산곡선 DataFrame에서 반올림 없는 연율화 일간 Sharpe 비율을 계산한다.
+
+    ``equity`` 컬럼의 일간 수익률(``pct_change().dropna()``)에 대해
+    ``mean / std * sqrt(252)``를 반환하며, 표본 수가 2 미만이거나 표준편차가 0이면
+    ``0.0``을 반환한다.
+    """
+    if equity_curve.empty or "equity" not in equity_curve.columns:
+        return 0.0
+    rets = pd.to_numeric(equity_curve["equity"], errors="coerce").pct_change().dropna()
+    rets = rets[np.isfinite(rets)]
+    if len(rets) < _MIN_SHARPE_SAMPLES:
+        return 0.0
+    std = float(rets.std())
+    if not math.isfinite(std) or std <= 0.0:
+        return 0.0
+    mean = float(rets.mean())
+    if not math.isfinite(mean):
+        return 0.0
+    return float(mean / std * math.sqrt(_TRADING_DAYS_PER_YEAR))
+
+
+def placebo_masks(
+    inds: Mapping[str, pd.DataFrame],
+    masks: Mapping[str, pd.Series],
+    seed: int,
+    *,
+    start: pd.Timestamp,
+    end: pd.Timestamp,
+) -> dict[str, pd.Series]:
+    """종목별 IS 달력에서 원 신호 건수만큼 비복원 추출한 플라시보 신호 마스크를 생성한다.
+
+    재현성을 위해 종목 코드는 정렬된 순서로 순회하며 단일 ``random.Random(seed)``
+    인스턴스를 공유한다.
+    """
+    rng = random.Random(seed)
+    out: dict[str, pd.Series] = {}
+    for code in sorted(inds):
+        ind = inds[code]
+        orig_mask = masks[code]
+        is_mask = pd.Series(
+            (ind.index >= start) & (ind.index <= end),
+            index=ind.index,
+            dtype=bool,
+        )
+        aligned_orig = orig_mask.reindex(ind.index, fill_value=False).fillna(False).astype(bool)
+        k = int((aligned_orig & is_mask).sum())
+        is_dates = list(ind.index[is_mask])
+        sampled = rng.sample(is_dates, k) if k > 0 else []
+        out[code] = pd.Series(
+            orig_mask.index.isin(sampled),
+            index=orig_mask.index,
+            dtype=bool,
+        )
+    return out
+
+
+def prefix_cuts(n: int) -> tuple[int, ...]:
+    """길이 ``n``의 IS 달력에서 사용할 prefix 절단 길이 ``(n//2, 2n//3, 4n//5)``를 반환한다.
+
+    ``0``과 ``n``은 제외하며, 중복된 절단 길이는 순서를 유지한 채 제거한다.
+    """
+    return tuple(dict.fromkeys(c for c in (n // 2, (2 * n) // 3, (4 * n) // 5) if 0 < c < n))

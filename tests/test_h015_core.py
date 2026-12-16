@@ -17,6 +17,10 @@ from src.research.h015_core import (
     combine_slots,
     compute_indicators,
     compute_signal_series,
+    g1_trend_spread,
+    placebo_masks,
+    prefix_cuts,
+    raw_sharpe,
     run_slot,
 )
 from src.rule_engine.exit import ExitReason
@@ -494,3 +498,100 @@ def test_halt_defers_exit_without_double_count() -> None:
     assert len(res.trades) == 1
     assert res.trades[0].exit_reason == ExitReason.TREND_EXHAUST
     assert res.trades[0].exit_price == cost.sell_price(10_200)
+
+
+def test_g1_spread_active_minus_non_overlapping_inactive() -> None:
+    bars = 25
+    ind, sig = _make_slot_inputs(bars=bars, start_date="2020-01-02", base_price=100.0)
+    ind["close"] = 102.0  # 비신호일 6일 수익률 = 102 / 100 - 1 = +0.02
+
+    # IS 구간: 인덱스 [2, 21] (인덱스 0..1은 pre-IS, 22..24는 post-IS)
+    start = pd.Timestamp(ind.index[2])
+    end = pd.Timestamp(ind.index[21])
+
+    # pre-IS 신호(pos=0)는 active 집계 및 겹침 제외에서 모두 무시되어야 한다.
+    sig.iloc[0] = True
+    # 유효 active 신호(pos=3): 창 [4, 9], open[4]=100, close[9]=110 -> 수익률 +0.10
+    sig.iloc[3] = True
+    ind.iloc[9, ind.columns.get_loc("close")] = 110.0
+    # IS 끝자락 active 신호(pos=18): D+6=24 > end 이므로 n_active에서는 제외되나,
+    # [19, 24] 겹침 마스킹으로 inactive 후보 pos=13, 14, 15를 배제해야 한다.
+    sig.iloc[18] = True
+
+    spread, n_active, n_inactive = g1_trend_spread(
+        {"069500": ind}, {"069500": sig}, start=start, end=end
+    )
+
+    assert n_active == 1
+    assert n_inactive == 4  # pos 9, 10, 11, 12만 비겹침 + IS 완결 창
+    assert math.isclose(spread, 0.08, abs_tol=1e-9)
+
+    # active 신호가 없으면 NaN과 (0, n_inactive) 반환
+    empty_sig = pd.Series(False, index=ind.index, dtype=bool)
+    nan_spread, empty_active, full_inactive = g1_trend_spread(
+        {"069500": ind}, {"069500": empty_sig}, start=start, end=end
+    )
+    assert math.isnan(nan_spread)
+    assert empty_active == 0
+    assert full_inactive == 14
+
+
+def test_raw_sharpe_annualized() -> None:
+    dates = pd.bdate_range("2020-01-02", periods=20)
+    rising = pd.DataFrame(
+        {"equity": [100.0 + 2.0 * i + (0.5 if i % 2 else 0.0) for i in range(20)]},
+        index=dates,
+    )
+    rets = rising["equity"].pct_change().dropna()
+    expected = float(rets.mean() / rets.std() * math.sqrt(252.0))
+    assert math.isclose(raw_sharpe(rising), expected, rel_tol=1e-9)
+
+    flat = pd.DataFrame({"equity": [100.0] * 10}, index=dates[:10])
+    assert raw_sharpe(flat) == 0.0
+
+    short = pd.DataFrame({"equity": [100.0, 105.0]}, index=dates[:2])
+    assert raw_sharpe(short) == 0.0
+
+
+def test_placebo_masks_preserve_count_and_deterministic() -> None:
+    ind1, sig1 = _make_slot_inputs(bars=30, start_date="2020-01-02")
+    ind2, sig2 = _make_slot_inputs(bars=30, start_date="2020-01-02")
+    start = pd.Timestamp(ind1.index[5])
+    end = pd.Timestamp(ind1.index[24])
+
+    # IS 안팎 모두 신호를 배치해 IS 밖 신호는 제외되고 IS 내부 건수만 보존됨을 검증
+    sig1.iloc[[1, 7, 12, 18, 28]] = True  # IS 내부 3건
+    sig2.iloc[[0, 6, 15, 26]] = True  # IS 내부 2건
+
+    inds = {"229200": ind2, "069500": ind1}
+    masks = {"229200": sig2, "069500": sig1}
+
+    p_a = placebo_masks(inds, masks, seed=7, start=start, end=end)
+    p_b = placebo_masks(inds, masks, seed=7, start=start, end=end)
+    p_c = placebo_masks(inds, masks, seed=17, start=start, end=end)
+
+    assert set(p_a.keys()) == {"069500", "229200"}
+    for code, expected_count in (("069500", 3), ("229200", 2)):
+        orig = masks[code]
+        is_win = (orig.index >= start) & (orig.index <= end)
+        assert p_a[code].dtype == bool
+        assert p_a[code].index.equals(orig.index)
+        assert int(p_a[code].sum()) == expected_count
+        assert not bool(p_a[code][~is_win].any())
+        assert p_a[code].equals(p_b[code])
+
+    assert any(not p_a[code].equals(p_c[code]) for code in p_a)
+
+
+def test_prefix_cuts_bounds() -> None:
+    assert prefix_cuts(0) == ()
+    assert prefix_cuts(1) == ()
+    assert prefix_cuts(2) == (1,)
+    assert prefix_cuts(3) == (1, 2)
+    assert prefix_cuts(10) == (5, 6, 8)
+    assert prefix_cuts(100) == (50, 66, 80)
+    for n in range(0, 50):
+        cuts = prefix_cuts(n)
+        assert len(cuts) == len(set(cuts))
+        assert all(0 < c < n for c in cuts)
+        assert list(cuts) == sorted(cuts)
