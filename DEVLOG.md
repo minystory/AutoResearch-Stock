@@ -2,6 +2,29 @@
 
 ---
 
+## [2026-12-16] 작업자: AI Agent — H-016+ 분할매수·하이브리드 청산 스펙 확정 및 Step0 NOGO 마감
+
+### 변경 파일
+- `docs/superpowers/specs/2026-12-16-h016-split-entry-exit-design.md` — 자본금 무관 비율 배분(`w_max`·`S_min`·예약 현금), `40/30/30` ATR 하락 분할 매수, 시장가(`open[t+1]`) 체결, `PARTICIPATION_CAP = 0.005`, 지수 폭락 Kill-Switch, 2단 ATR 하이브리드 청산, FIFO `G0` 규격 확정
+- `docs/superpowers/specs/2026-12-16-h016-split-entry-exit-visual.html` — 4개 시나리오 인터랙티브 캔들 차트 시각화 가이드
+- `src/research/flow_tier_signals.py`, `scripts/step0_h016_flow_tiers.py`, `tests/test_step0_h016.py` — Track E/S Step0 진단 모듈·단위 테스트(7 passed)
+- `docs/research/h016-step0-20261216.md` — IS Step0 실측 리포트 및 요인 분해 기반 최종 **NOGO** 마감
+
+### 작업 내용 (What)
+- 사용자 투자 방식에 맞춰 `40/30/30` ATR 분할 매수 + 예약 현금 + 2단 ATR 하이브리드 청산 + 지수 폭락 Kill-Switch 표준 스펙을 확정(`98c0684` 이후 후속 확정 및 HTML 시각화 작성)했다.
+- 보류 중이던 Step0(`scripts/step0_h016_flow_tiers.py`)을 IS(`2016-04-01 ~ 2023-12-31`) 대상으로 실행한 결과, Track E(`effective=51`, `t+20 -1.200%`)와 Track S(`effective=369`, `t+20 -0.350%`, 연 회전 `47.62회`·드래그 `32.38%/yr`) 모두 고정호라이즌 기대수익률이 음수여서 **Step0 NOGO**로 조기 종결했다.
+- 요인 분해 결과, `20일 외인+기관 순매수 > 0` 조건이 `H-006`과 동일하게 수급 고점 역선택(Track E `+0.505% → -1.200%`, Track S `Flow POS -0.183%`)을 일으켰고 `MA60+눌림반등` 단독도 개별주에서 무의미(`-0.051%`)했다.
+
+### 작업 이유 (Why)
+- `hybrid-atr-exit-standard.md` §1 및 `step0-g0-standard.md` 규율에 따라 비용 미만 진입식 위에서 `n_trials` 소모나 청산 과적합(`exit_overfit_flag`)을 차단하고, 확정된 분할매수·청산 프레임은 새 진입 메커니즘 탐색에 재사용하기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] `experiment_ledger.jsonl` 무접촉 (`37`행 유지, trial 소모 `0`)
+- [x] `2024+` OOS 미열람 (OOS 초과 시 fail-closed)
+- [x] 단위 테스트: `pytest tests/test_step0_h016.py` `7 passed` (실행 스크립트/로직 무변경)
+
+---
+
 ## [2026-12-16] 작업자: AI Agent — H-015 Stage 1 러너 구현 및 공식 IS 평가 (`closed`)
 
 ### 변경 파일

@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>H-016+ 40/30/30 분할 매수 · 2단 ATR 하이브리드 청산 시각화</title>
+<style>
+  :root {
+    --bg: #0f141c;
+    --panel: #161d28;
+    --panel-2: #1d2635;
+    --border: #2a364a;
+    --text: #e6edf6;
+    --muted: #93a4bd;
+    --up: #ef5350;
+    --down: #3b82f6;
+    --buy: #22d3ee;
+    --sell: #f59e0b;
+    --stop: #f43f5e;
+    --floor: #10b981;
+    --tp: #a855f7;
+    --avg: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 20px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", "Apple SD Gothic Neo", "Segoe UI", sans-serif;
+    line-height: 1.5;
+  }
+  .wrap { max-width: 1320px; margin: 0 auto; }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 12px;
+    margin-bottom: 16px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  h1 { margin: 0; font-size: 21px; font-weight: 700; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .badge {
+    background: rgba(34, 211, 238, 0.12);
+    color: var(--buy);
+    border: 1px solid rgba(34, 211, 238, 0.35);
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .tab {
+    background: var(--panel);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    padding: 9px 14px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    transition: all 0.15s ease;
+  }
+  .tab:hover { border-color: #4b6184; color: var(--text); }
+  .tab.active {
+    background: var(--panel-2);
+    color: #ffffff;
+    border-color: var(--buy);
+    box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.3);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 340px;
+    gap: 16px;
+  }
+  @media (max-width: 1024px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+  }
+  .chart-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .chart-title { font-size: 16px; font-weight: 700; }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .leg-item { display: inline-flex; align-items: center; gap: 5px; }
+  .swatch { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+  .swatch-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  svg { width: 100%; height: auto; display: block; user-select: none; }
+  .side-title { font-size: 14px; font-weight: 700; margin: 0 0 10px 0; color: #fff; }
+  .kv {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px 10px;
+    font-size: 13px;
+    padding: 10px 12px;
+    background: var(--panel-2);
+    border-radius: 8px;
+    margin-bottom: 12px;
+  }
+  .kv .k { color: var(--muted); }
+  .kv .v { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+  .event-box {
+    background: var(--panel-2);
+    border-left: 3px solid var(--buy);
+    padding: 10px 12px;
+    border-radius: 6px;
+    font-size: 13px;
+    margin-bottom: 12px;
+  }
+  .timeline {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 295px;
+    overflow-y: auto;
+  }
+  .step-row {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: border-color 0.15s;
+  }
+  .step-row:hover, .step-row.active { border-color: var(--buy); }
+  .step-row .day-tag { font-weight: 700; color: var(--buy); margin-right: 6px; }
+  .rules-row {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    margin-top: 16px;
+  }
+  @media (max-width: 960px) { .rules-row { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 560px) { .rules-row { grid-template-columns: 1fr; } }
+  .rule-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    font-size: 12.5px;
+  }
+  .rule-card h3 { margin: 0 0 6px 0; font-size: 13.5px; color: #fff; }
+  .rule-card p { margin: 4px 0; color: var(--muted); }
+  .rule-card strong { color: var(--text); }
+  .pill {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .p0 { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
+  .p1 { background: rgba(16, 185, 129, 0.2); color: #34d399; }
+  .p2 { background: rgba(168, 85, 247, 0.22); color: #d8b4fe; }
+  .px { background: rgba(244, 63, 94, 0.22); color: #fda4af; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>H-016+ `40 / 30 / 30` ATR 분할 매수 · 2단 ATR 하이브리드 분할 매도 시뮬레이션 차트</h1>
+      <div class="sub">
+        모든 주문은 <strong>t일 종가 판정 → t+1일 시초가 시장가(open[t+1])</strong> 체결 · 예시 상수:
+        p1=100,000원, ATR14=3,500원, k_buy1=1.0, k_buy2=2.0, tail_cap=12%, k_sl=1.5, k_arm=1.5, k_tp1=2.5, k_trail=2.0
+      </div>
+    </div>
+    <div class="badge">예시 파라미터 (실제 수치는 Step0 이후 prereg 동결)</div>
+  </header>
+
+  <div class="tabs" id="tabs"></div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="chart-head">
+        <div class="chart-title" id="chartTitle"></div>
+        <div class="legend">
+          <span class="leg-item"><span class="swatch" style="background:var(--avg)"></span>평단가(avg)</span>
+          <span class="leg-item"><span class="swatch" style="background:var(--buy);border-top:2px dashed var(--buy);height:0"></span>2·3차 매수선</span>
+          <span class="leg-item"><span class="swatch" style="background:var(--stop)"></span>유효 손절/트레일링(stop_px)</span>
+          <span class="leg-item"><span class="swatch" style="background:var(--floor)"></span>비용보존 바닥선(floor_px)</span>
+          <span class="leg-item"><span class="swatch" style="background:var(--tp)"></span>부분익절선(tp1_px)</span>
+          <span class="leg-item"><span class="swatch-dot" style="background:var(--buy)"></span>매수(시가)</span>
+          <span class="leg-item"><span class="swatch-dot" style="background:var(--sell)"></span>매도(시가)</span>
+        </div>
+      </div>
+      <svg id="chartSvg" viewBox="0 0 920 500"></svg>
+    </div>
+
+    <div class="card">
+      <h2 class="side-title">봉별 상태 머신 인스펙터 (차트 위 마우스 이동)</h2>
+      <div class="kv" id="inspectorKv"></div>
+      <div class="event-box" id="eventBox"></div>
+      <h2 class="side-title" style="margin-top:6px;">시나리오 핵심 이벤트 타임라인</h2>
+      <div class="timeline" id="timeline"></div>
+    </div>
+  </div>
+
+  <div class="rules-row">
+    <div class="rule-card">
+      <h3>1. 분할 매수 (40 / 30 / 30)</h3>
+      <p><strong>1차 40%</strong>: D 종가 신호 → D+1 시가(p1)</p>
+      <p><strong>2차 30%</strong>: p1 - k_buy1×ATR 이하 종가 → 익일 시가</p>
+      <p><strong>3차 30%</strong>: p1 - k_buy2×ATR 이하 종가 → 익일 시가</p>
+      <p>남은 60%는 <strong>예약 현금</strong>으로 잠금</p>
+    </div>
+    <div class="rule-card">
+      <h3>2. 손절 &amp; 예약 해지</h3>
+      <p><strong>1~2차 중</strong>: 일반 ATR 손절 보류, 비상꼬리(tail_cap)만 감시</p>
+      <p><strong>3차 완료 후</strong>: avg - k_sl×ATR 손절 활성화</p>
+      <p><strong>예약 해지</strong>: 3차 완료, <strong>Phase 1(arm_px) 돌파</strong>, 기한(10일) 만료, 비상/지수폭락 시 즉시 해지</p>
+    </div>
+    <div class="rule-card">
+      <h3>3. 2단 ATR 하이브리드 익절</h3>
+      <p><strong>Phase 1 (arm_px)</strong>: 비용보존선(floor_px)으로 스탑 잠금</p>
+      <p><strong>Phase 2 (tp1_px)</strong>: <strong>보유 50% 익절</strong> + 잔량 <strong>H_max - k_trail×ATR14</strong> 단조 상향 트레일링</p>
+    </div>
+    <div class="rule-card">
+      <h3>4. 갭하락 &amp; 지수 폭락 방어</h3>
+      <p><strong>시초가 갭하락</strong>: open[t+1] ≤ 비상손절선이면 추가 매수 취소·보유분 전량 매도</p>
+      <p><strong>지수 Kill-Switch</strong>: 지수 폭락 시 모든 예약 해지·보유 전량 시장가 청산</p>
+    </div>
+  </div>
+</div>
+
+<script>
+// 스펙 수식 그대로 시뮬레이트하여 봉별 상태/기준선을 정확히 계산한다.
+const PARAMS = {
+  atrEntry: 3500,
+  kBuy1: 1.0,
+  kBuy2: 2.0,
+  tailCap: 0.12,
+  kSl: 1.5,
+  kArm: 1.5,
+  kTp1: 2.5,
+  kTrail: 2.0,
+  baseCost: 0.0068,
+  safetyMargin: 0.002,
+  maxScaleInDays: 10,
+  maxHold: 20,
+};
+
+function calcLevels(p1, avg, atrEntry) {
+  const emergency = Math.round(p1 * (1 - PARAMS.tailCap));
+  const atrStop = Math.round(Math.max(avg - PARAMS.kSl * atrEntry, avg * (1 - PARAMS.tailCap)));
+  const armPx = Math.round(avg + Math.max(2 * PARAMS.baseCost * avg, PARAMS.kArm * atrEntry));
+  const tp1Px = Math.round(avg + Math.max(3 * PARAMS.baseCost * avg, PARAMS.kTp1 * atrEntry));
+  const floorPx = Math.ceil(avg * (1 + PARAMS.baseCost + PARAMS.safetyMargin));
+  const buy2Px = Math.round(p1 - PARAMS.kBuy1 * atrEntry);
+  const buy3Px = Math.round(p1 - PARAMS.kBuy2 * atrEntry);
+  return { emergency, atrStop, armPx, tp1Px, floorPx, buy2Px, buy3Px };
+}
+
+function simulateScenario(spec) {
+  const bars = spec.bars;
+  const rows = [];
+  let posPct = 0;
+  let reservedPct = 0;
+  let filledTranches = 0;
+  let scaleInComplete = false;
+  let p1 = null;
+  let avg = null;
+  let totalCostPx = 0;
+  let totalSharesWeight = 0;
+  let entryIdx = null;
+  let armed = false;
+  let tp1Taken = false;
+  let tp1Executed = false;
+  let hMaxClose = 0;
+  let stopPx = null;
+  let buy2Triggered = false;
+  let buy3Triggered = false;
+  let pendingOrder = null; // { type: 'BUY1'|'BUY2'|'BUY3'|'BUY23'|'SELL_TP1'|'SELL_ALL', pct, reason }
+  let finished = false;
+
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i];
+    const events = [];
+    let tradeMarker = null;
+
+    // 1. 시초가 시장가 체결 단계 (open[t])
+    if (pendingOrder && !finished) {
+      if ((pendingOrder.type === 'BUY2' || pendingOrder.type === 'BUY3' || pendingOrder.type === 'BUY23')
+          && p1 !== null && b.open <= Math.round(p1 * (1 - PARAMS.tailCap))) {
+        events.push(`시초가 갭하락(open ${b.open.toLocaleString()} ≤ 비상선): 추가매수 취소 → 보유 ${posPct}% 전량 시가 매도`);
+        tradeMarker = { side: 'SELL', label: '긴급청산(전량)', sub: `${b.open.toLocaleString()}`, color: '#f43f5e' };
+        posPct = 0;
+        reservedPct = 0;
+        finished = true;
+        pendingOrder = null;
+      } else if (pendingOrder.type === 'BUY1') {
+        p1 = b.open;
+        totalCostPx += b.open * 40;
+        totalSharesWeight += 40;
+        avg = Math.round(totalCostPx / totalSharesWeight);
+        posPct = 40;
+        reservedPct = 60;
+        filledTranches = 1;
+        entryIdx = i;
+        hMaxClose = b.close;
+        const lv = calcLevels(p1, avg, PARAMS.atrEntry);
+        stopPx = lv.emergency;
+        events.push(`1차 매수 체결(비중 40% @ 시가 ${b.open.toLocaleString()}원) · 남은 60% 현금 예약`);
+        tradeMarker = { side: 'BUY', label: '1차매수(40%)', sub: `${b.open.toLocaleString()}`, color: '#22d3ee' };
+        pendingOrder = null;
+      } else if (pendingOrder.type === 'BUY2') {
+        totalCostPx += b.open * 30;
+        totalSharesWeight += 30;
+        avg = Math.round(totalCostPx / totalSharesWeight);
+        posPct += 30;
+        reservedPct = 30;
+        filledTranches = 2;
+        events.push(`2차 매수 체결(비중 +30% @ 시가 ${b.open.toLocaleString()}원) → 평단 ${avg.toLocaleString()}원`);
+        tradeMarker = { side: 'BUY', label: '2차매수(30%)', sub: `${b.open.toLocaleString()}`, color: '#22d3ee' };
+        pendingOrder = null;
+      } else if (pendingOrder.type === 'BUY3') {
+        totalCostPx += b.open * 30;
+        totalSharesWeight += 30;
+        avg = Math.round(totalCostPx / totalSharesWeight);
+        posPct += 30;
+        reservedPct = 0;
+        filledTranches = 3;
+        scaleInComplete = true;
+        events.push(`3차 매수 체결(비중 +30% @ 시가 ${b.open.toLocaleString()}원) → 평단 ${avg.toLocaleString()}원 · 100% 완결(ATR 손절 활성)`);
+        tradeMarker = { side: 'BUY', label: '3차매수(30%)', sub: `${b.open.toLocaleString()}`, color: '#22d3ee' };
+        pendingOrder = null;
+      } else if (pendingOrder.type === 'SELL_TP1') {
+        const sold = Math.round(posPct / 2);
+        posPct -= sold;
+        tp1Executed = true;
+        events.push(`Phase 2 부분익절 체결(보유수량 절반 매도 @ 시가 ${b.open.toLocaleString()}원) · 잔여 비중 ${posPct}% 트레일링 유지`);
+        tradeMarker = { side: 'SELL', label: '1차익절(절반)', sub: `${b.open.toLocaleString()}`, color: '#a855f7' };
+        pendingOrder = null;
+      } else if (pendingOrder.type === 'SELL_ALL') {
+        events.push(`${pendingOrder.reason} 체결(잔여 비중 ${posPct}% 전량 @ 시가 ${b.open.toLocaleString()}원) → FLAT`);
+        tradeMarker = { side: 'SELL', label: `${pendingOrder.label}`, sub: `${b.open.toLocaleString()}`, color: pendingOrder.color };
+        posPct = 0;
+        reservedPct = 0;
+        finished = true;
+        pendingOrder = null;
+      }
+    }
+
+    // 2. 종가 상태 판정 (close[t])
+    let lv = p1 !== null && avg !== null ? calcLevels(p1, avg, PARAMS.atrEntry) : null;
+    if (!finished && i === spec.signalIdx && posPct === 0) {
+      pendingOrder = { type: 'BUY1' };
+      events.push(`D일 종가 매수 신호 발생(Close>MA60, 눌림 후 MA5 반등) → 익일 시가 1차 40% 예약`);
+    } else if (!finished && posPct > 0 && lv) {
+      hMaxClose = Math.max(hMaxClose, b.close);
+      const holdDays = i - entryIdx + 1;
+
+      if (b.indexCrash) {
+        if (reservedPct > 0) reservedPct = 0;
+        scaleInComplete = true;
+        pendingOrder = { type: 'SELL_ALL', reason: '지수 폭락 Kill-Switch', label: '지수폭락(전량)', color: '#f43f5e' };
+        events.push(`지수 폭락 Kill-Switch 발동 → 예약 즉시 해지 · 익일 시가 보유분 전량 매도`);
+      } else {
+        if (!armed && b.close >= lv.armPx) {
+          armed = true;
+          if (reservedPct > 0) {
+            reservedPct = 0;
+            scaleInComplete = true;
+            events.push(`Phase 1 돌파(Close ${b.close.toLocaleString()} ≥ ${lv.armPx.toLocaleString()}): floor_px 잠금 & 미체결 예약 해지`);
+          } else {
+            events.push(`Phase 1 돌파(Close ${b.close.toLocaleString()} ≥ ${lv.armPx.toLocaleString()}): 비용보존 floor_px(${lv.floorPx.toLocaleString()}원) 잠금`);
+          }
+        }
+        if (!tp1Taken && b.close >= lv.tp1Px) {
+          armed = true;
+          tp1Taken = true;
+          if (reservedPct > 0) {
+            reservedPct = 0;
+            scaleInComplete = true;
+          }
+          events.push(`Phase 2 돌파(Close ${b.close.toLocaleString()} ≥ ${lv.tp1Px.toLocaleString()}): 50% 익절 & 롤링 ATR 트레일링 활성화`);
+        }
+
+        if (!scaleInComplete && holdDays > PARAMS.maxScaleInDays && reservedPct > 0) {
+          reservedPct = 0;
+          scaleInComplete = true;
+          events.push(`추가 매수 창(${PARAMS.maxScaleInDays}일) 만료 → 잔여 예약 해지 · ATR 손절 전환`);
+        }
+
+        let cand = lv.emergency;
+        if (scaleInComplete) cand = Math.max(cand, lv.atrStop);
+        if (armed) cand = Math.max(cand, lv.floorPx);
+        if (tp1Taken) cand = Math.max(cand, Math.round(hMaxClose - PARAMS.kTrail * (b.atr || PARAMS.atrEntry)));
+        stopPx = Math.max(stopPx, cand);
+
+        if (b.close <= stopPx) {
+          reservedPct = 0;
+          const isProfitTrail = armed || tp1Taken;
+          pendingOrder = {
+            type: 'SELL_ALL',
+            reason: isProfitTrail ? '트레일링/바닥선 이탈 청산' : (scaleInComplete ? 'ATR 손절선 이탈' : '비상 꼬리 상한 이탈'),
+            label: isProfitTrail ? '트레일청산(잔여)' : '손절매도(전량)',
+            color: isProfitTrail ? '#f59e0b' : '#f43f5e',
+          };
+          events.push(`종가 ${b.close.toLocaleString()} ≤ 유효 스탑 ${stopPx.toLocaleString()}원 → 예약 해지 · 익일 시가 전량 매도`);
+        } else if (!tp1Taken && holdDays >= PARAMS.maxHold) {
+          reservedPct = 0;
+          pendingOrder = { type: 'SELL_ALL', reason: '정체 시간손절(max_hold)', label: '시간손절(전량)', color: '#f43f5e' };
+          events.push(`Phase 0/1 정체 ${holdDays}일 도달 → 예약 해지 · 익일 시가 전량 매도`);
+        } else {
+          if (tp1Taken && !tp1Executed) {
+            pendingOrder = { type: 'SELL_TP1' };
+            events.push(`익일 시가 보유수량 50% 부분 익절 주문 예약`);
+          }
+          if (!scaleInComplete && holdDays <= PARAMS.maxScaleInDays) {
+            if (!buy2Triggered && filledTranches === 1 && b.close <= lv.buy2Px) {
+              buy2Triggered = true;
+              pendingOrder = { type: 'BUY2' };
+              events.push(`종가 ${b.close.toLocaleString()} ≤ 2차선(${lv.buy2Px.toLocaleString()}원) → 익일 시가 30% 추가 매수 예약`);
+            } else if (!buy3Triggered && filledTranches === 2 && b.close <= lv.buy3Px) {
+              buy3Triggered = true;
+              pendingOrder = { type: 'BUY3' };
+              events.push(`종가 ${b.close.toLocaleString()} ≤ 3차선(${lv.buy3Px.toLocaleString()}원) → 익일 시가 마지막 30% 매수 예약`);
+            }
+          }
+        }
+      }
+    }
+
+    const phase = finished ? 'FLAT' : (tp1Taken ? 'Phase 2' : (armed ? 'Phase 1' : (posPct > 0 ? 'Phase 0' : '대기')));
+    rows.push({
+      i,
+      day: b.day,
+      open: b.open,
+      high: b.high,
+      low: b.low,
+      close: b.close,
+      indexCrash: !!b.indexCrash,
+      posPct,
+      reservedPct,
+      hMaxClose: p1 !== null && !finished ? hMaxClose : null,
+      avg,
+      stopPx: finished ? null : stopPx,
+      buy2Px: lv && !finished && !scaleInComplete && !buy2Triggered ? lv.buy2Px : null,
+      buy3Px: lv && !finished && !scaleInComplete && !buy3Triggered ? lv.buy3Px : null,
+      armPx: lv && !finished && !armed ? lv.armPx : null,
+      floorPx: lv && !finished && armed ? lv.floorPx : null,
+      tp1Px: lv && !finished && !tp1Taken ? lv.tp1Px : null,
+      phase,
+      tradeMarker,
+      events,
+    });
+  }
+  return rows;
+}
+
+const SCENARIOS = [
+  {
+    id: 's1',
+    tab: '① 표준 성공 (40→30→30 평단 인하 후 익절·트레일링)',
+    title: '시나리오 1: 40/30/30 하락 매집으로 평단 인하 → Phase 1 잠금 → Phase 2 50% 익절 + 트레일링 청산',
+    signalIdx: 2,
+    bars: [
+      { day: 'D-2', open: 99800, high: 100500, low: 98500, close: 99000 },
+      { day: 'D-1', open: 99000, high: 99400, low: 97600, close: 98100 },
+      { day: 'D(신호)', open: 98400, high: 100200, low: 98000, close: 99800 },
+      { day: 'D+1', open: 100000, high: 100800, low: 98800, close: 99100 },
+      { day: 'D+2', open: 99000, high: 99200, low: 96000, close: 96300 },
+      { day: 'D+3', open: 96200, high: 97200, low: 95000, close: 95300 },
+      { day: 'D+4', open: 95100, high: 95500, low: 92400, close: 92800 },
+      { day: 'D+5', open: 92600, high: 94800, low: 92100, close: 94400 },
+      { day: 'D+6', open: 94600, high: 97400, low: 94300, close: 97100 },
+      { day: 'D+7', open: 97300, high: 100200, low: 97000, close: 99800 },
+      { day: 'D+8', open: 100100, high: 102800, low: 99700, close: 102300 },
+      { day: 'D+9', open: 102500, high: 104400, low: 101800, close: 103700 },
+      { day: 'D+10', open: 104000, high: 106800, low: 103600, close: 106100 },
+      { day: 'D+11', open: 106300, high: 109400, low: 105800, close: 108900 },
+      { day: 'D+12', open: 109000, high: 112600, low: 108400, close: 112000 },
+      { day: 'D+13', open: 111800, high: 112400, low: 108600, close: 109200 },
+      { day: 'D+14', open: 109000, high: 109600, low: 104100, close: 104600 },
+      { day: 'D+15', open: 104400, high: 105200, low: 103000, close: 103600 },
+    ],
+  },
+  {
+    id: 's2',
+    tab: '② 직행 상승 (1차 40% 후 돌파 → 60% 예약 즉시 해지)',
+    title: '시나리오 2: 1차(40%) 후 하락 없이 상승 → Phase 1 돌파 시 남은 60% 예약 해지 & 보유분 50% 익절·트레일링',
+    signalIdx: 1,
+    bars: [
+      { day: 'D-1', open: 99200, high: 99500, low: 97900, close: 98300 },
+      { day: 'D(신호)', open: 98500, high: 100100, low: 98200, close: 99700 },
+      { day: 'D+1', open: 100000, high: 102200, low: 99600, close: 101800 },
+      { day: 'D+2', open: 102000, high: 105800, low: 101700, close: 105500 },
+      { day: 'D+3', open: 105700, high: 109600, low: 105100, close: 109100 },
+      { day: 'D+4', open: 109300, high: 111400, low: 108200, close: 110600 },
+      { day: 'D+5', open: 110400, high: 113800, low: 109800, close: 113200 },
+      { day: 'D+6', open: 113000, high: 113400, low: 109400, close: 109900 },
+      { day: 'D+7', open: 109500, high: 110200, low: 105500, close: 105900 },
+      { day: 'D+8', open: 105700, high: 106800, low: 104400, close: 105000 },
+    ],
+  },
+  {
+    id: 's3',
+    tab: '③ 3차 완료 후 ATR 손절',
+    title: '시나리오 3: 1·2차 중엔 일반 ATR 손절을 보류하다 3차(100%) 완결 후 ATR 손절선 이탈 시 전량 손절',
+    signalIdx: 1,
+    bars: [
+      { day: 'D-1', open: 99400, high: 99700, low: 98000, close: 98400 },
+      { day: 'D(신호)', open: 98600, high: 100100, low: 98200, close: 99600 },
+      { day: 'D+1', open: 100000, high: 100600, low: 98500, close: 98900 },
+      { day: 'D+2', open: 98700, high: 99000, low: 95900, close: 96100 },
+      { day: 'D+3', open: 96000, high: 96700, low: 94200, close: 94600 },
+      { day: 'D+4', open: 94400, high: 94800, low: 92300, close: 92600 },
+      { day: 'D+5', open: 92500, high: 93800, low: 91800, close: 92900 },
+      { day: 'D+6', open: 92800, high: 93200, low: 90400, close: 90800 },
+      { day: 'D+7', open: 90600, high: 91500, low: 89700, close: 90300 },
+    ],
+  },
+  {
+    id: 's4',
+    tab: '④ 비상 꼬리 손절 & 지수 폭락 Kill-Switch',
+    title: '시나리오 4: 1~2차 미완료 상태에서도 비상 꼬리 상한(-12%) 또는 지수 폭락 발생 시 추가매수 중단 & 전량 매도',
+    signalIdx: 1,
+    bars: [
+      { day: 'D-1', open: 99100, high: 99500, low: 97900, close: 98200 },
+      { day: 'D(신호)', open: 98400, high: 100000, low: 98000, close: 99700 },
+      { day: 'D+1', open: 100000, high: 100600, low: 98900, close: 99200 },
+      { day: 'D+2', open: 99100, high: 99400, low: 96100, close: 96400 },
+      { day: 'D+3', open: 96200, high: 96800, low: 94400, close: 94900 },
+      { day: 'D+4(지수폭락)', open: 94500, high: 94700, low: 89000, close: 89600, indexCrash: true },
+      { day: 'D+5', open: 89200, high: 90400, low: 87900, close: 88600 },
+    ],
+  },
+];
+
+let activeScenario = 0;
+let hoveredIdx = null;
+
+function renderTabs() {
+  const el = document.getElementById('tabs');
+  el.innerHTML = '';
+  SCENARIOS.forEach((sc, idx) => {
+    const btn = document.createElement('button');
+    btn.className = 'tab' + (idx === activeScenario ? ' active' : '');
+    btn.textContent = sc.tab;
+    btn.onclick = () => {
+      activeScenario = idx;
+      hoveredIdx = null;
+      renderAll();
+    };
+    el.appendChild(btn);
+  });
+}
+
+function renderChart(sc, rows) {
+  document.getElementById('chartTitle').textContent = sc.title;
+  const svg = document.getElementById('chartSvg');
+  const W = 920, H = 500;
+  const pad = { l: 64, r: 28, t: 30, b: 44 };
+  const plotW = W - pad.l - pad.r;
+  const plotH = H - pad.t - pad.b;
+
+  const vals = [];
+  rows.forEach((r) => {
+    vals.push(r.high, r.low);
+    [r.avg, r.stopPx, r.buy2Px, r.buy3Px, r.armPx, r.floorPx, r.tp1Px].forEach((v) => {
+      if (v !== null && v !== undefined) vals.push(v);
+    });
+  });
+  const minV = Math.min(...vals) * 0.992;
+  const maxV = Math.max(...vals) * 1.008;
+  const yOf = (v) => pad.t + ((maxV - v) / (maxV - minV)) * plotH;
+  const stepX = plotW / rows.length;
+  const xOf = (i) => pad.l + (i + 0.5) * stepX;
+
+  let html = '';
+
+  // Phase background bands
+  rows.forEach((r, i) => {
+    let fill = 'transparent';
+    if (r.phase === 'Phase 0') fill = 'rgba(148,163,184,0.06)';
+    if (r.phase === 'Phase 1') fill = 'rgba(16,185,129,0.08)';
+    if (r.phase === 'Phase 2') fill = 'rgba(168,85,247,0.10)';
+    if (r.indexCrash) fill = 'rgba(244,63,94,0.12)';
+    if (fill !== 'transparent') {
+      html += `<rect x="${pad.l + i * stepX}" y="${pad.t}" width="${stepX}" height="${plotH}" fill="${fill}" />`;
+    }
+  });
+
+  // Grid lines
+  for (let k = 0; k <= 5; k++) {
+    const v = minV + ((maxV - minV) * k) / 5;
+    const y = yOf(v);
+    html += `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="#222d3d" stroke-width="1" />`;
+    html += `<text x="${pad.l - 8}" y="${y + 4}" fill="#8192ab" font-size="11" text-anchor="end">${Math.round(v).toLocaleString()}</text>`;
+  }
+
+  // Helper to draw stepped horizontal series
+  function drawSeries(key, color, dash = '', width = 2) {
+    let d = '';
+    for (let i = 0; i < rows.length; i++) {
+      const v = rows[i][key];
+      if (v === null || v === undefined) continue;
+      const x1 = pad.l + i * stepX + 3;
+      const x2 = pad.l + (i + 1) * stepX - 3;
+      const y = yOf(v);
+      d += `M ${x1} ${y} L ${x2} ${y} `;
+    }
+    if (d) {
+      html += `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" ${dash ? `stroke-dasharray="${dash}"` : ''} />`;
+    }
+  }
+
+  drawSeries('buy2Px', '#22d3ee', '4 3', 1.4);
+  drawSeries('buy3Px', '#06b6d4', '4 3', 1.4);
+  drawSeries('armPx', '#34d399', '2 3', 1.3);
+  drawSeries('floorPx', '#10b981', '', 2);
+  drawSeries('tp1Px', '#a855f7', '5 3', 1.8);
+  drawSeries('avg', '#fbbf24', '', 2);
+  drawSeries('stopPx', '#f43f5e', '', 2.4);
+
+  // Candlesticks
+  const candleW = Math.min(18, stepX * 0.48);
+  rows.forEach((r, i) => {
+    const cx = xOf(i);
+    const up = r.close >= r.open;
+    const col = up ? '#ef5350' : '#3b82f6';
+    const yH = yOf(r.high), yL = yOf(r.low), yO = yOf(r.open), yC = yOf(r.close);
+    const bodyTop = Math.min(yO, yC);
+    const bodyH = Math.max(2, Math.abs(yO - yC));
+    html += `<line x1="${cx}" y1="${yH}" x2="${cx}" y2="${yL}" stroke="${col}" stroke-width="1.6" />`;
+    html += `<rect x="${cx - candleW / 2}" y="${bodyTop}" width="${candleW}" height="${bodyH}" fill="${col}" rx="1.5" />`;
+
+    // Signal arrow
+    if (i === sc.signalIdx) {
+      html += `<text x="${cx}" y="${yL + 16}" fill="#38bdf8" font-size="11" font-weight="700" text-anchor="middle">신호(D)</text>`;
+    }
+    // Trade markers at open
+    if (r.tradeMarker) {
+      const m = r.tradeMarker;
+      const isBuy = m.side === 'BUY';
+      const my = isBuy ? yL + 22 : yH - 18;
+      html += `<circle cx="${cx}" cy="${yO}" r="4.5" fill="${m.color}" stroke="#0f141c" stroke-width="1.5" />`;
+      html += `<rect x="${cx - 42}" y="${my - 11}" width="84" height="22" rx="5" fill="#101722" stroke="${m.color}" stroke-width="1.2" />`;
+      html += `<text x="${cx}" y="${my + 3}" fill="${m.color}" font-size="10.5" font-weight="700" text-anchor="middle">${m.label}</text>`;
+    }
+
+    // X labels
+    html += `<text x="${cx}" y="${H - 16}" fill="${hoveredIdx === i ? '#fff' : '#8192ab'}" font-size="11" font-weight="${hoveredIdx === i ? '700' : '400'}" text-anchor="middle">${r.day}</text>`;
+  });
+
+  // Hover highlight
+  if (hoveredIdx !== null && rows[hoveredIdx]) {
+    const cx = xOf(hoveredIdx);
+    html += `<line x1="${cx}" y1="${pad.t}" x2="${cx}" y2="${pad.t + plotH}" stroke="rgba(255,255,255,0.35)" stroke-dasharray="3 3" />`;
+  }
+
+  // Transparent hover hitboxes
+  rows.forEach((r, i) => {
+    html += `<rect x="${pad.l + i * stepX}" y="${pad.t}" width="${stepX}" height="${plotH + 30}" fill="transparent" style="cursor:crosshair" data-idx="${i}" />`;
+  });
+
+  svg.innerHTML = html;
+  svg.querySelectorAll('rect[data-idx]').forEach((rect) => {
+    rect.onmouseenter = () => {
+      hoveredIdx = Number(rect.getAttribute('data-idx'));
+      renderAll();
+    };
+  });
+}
+
+function renderSide(rows) {
+  const idx = hoveredIdx !== null ? hoveredIdx : rows.length - 1;
+  const r = rows[idx];
+  const phaseBadge =
+    r.phase === 'Phase 2' ? 'p2' : r.phase === 'Phase 1' ? 'p1' : r.phase === 'FLAT' ? 'px' : 'p0';
+
+  const stopGapStr = (r.stopPx && r.hMaxClose)
+    ? ` (고점 대비 ${(((r.stopPx / r.hMaxClose) - 1) * 100).toFixed(2)}%)`
+    : '';
+
+  document.getElementById('inspectorKv').innerHTML = `
+    <span class="k">선택 봉 / 상태</span><span class="v">${r.day} &nbsp;<span class="pill ${phaseBadge}">${r.phase}</span></span>
+    <span class="k">시가 / 종가</span><span class="v">${r.open.toLocaleString()} / ${r.close.toLocaleString()}원</span>
+    <span class="k">보유 비중 / 예약 현금</span><span class="v">${r.posPct}% / ${r.reservedPct}%</span>
+    <span class="k">평균 매수단가(avg)</span><span class="v" style="color:var(--avg)">${r.avg ? r.avg.toLocaleString() + '원' : '-'}</span>
+    <span class="k">유효 스탑선(stop_px)</span><span class="v" style="color:var(--stop)">${r.stopPx ? r.stopPx.toLocaleString() + '원' + stopGapStr : '-'}</span>
+    <span class="k">Phase 1 바닥선(floor_px)</span><span class="v" style="color:var(--floor)">${r.floorPx ? r.floorPx.toLocaleString() + '원' : '-'}</span>
+    <span class="k">Phase 2 익절선(tp1_px)</span><span class="v" style="color:var(--tp)">${r.tp1Px ? r.tp1Px.toLocaleString() + '원' : '-'}</span>
+  `;
+
+  document.getElementById('eventBox').innerHTML = r.events.length
+    ? `<strong>${r.day} 판정·체결:</strong><br/>` + r.events.join('<br/>')
+    : `<strong>${r.day}:</strong> 기존 포지션 유지 (조건 감시 중)`;
+
+  const tl = document.getElementById('timeline');
+  tl.innerHTML = '';
+  rows.filter((row) => row.events.length > 0).forEach((row) => {
+    const div = document.createElement('div');
+    div.className = 'step-row' + (row.i === idx ? ' active' : '');
+    div.innerHTML = `<span class="day-tag">${row.day}</span>${row.events.join(' / ')}`;
+    div.onclick = () => {
+      hoveredIdx = row.i;
+      renderAll();
+    };
+    tl.appendChild(div);
+  });
+}
+
+function renderAll() {
+  const sc = SCENARIOS[activeScenario];
+  const rows = simulateScenario(sc);
+  renderTabs();
+  renderChart(sc, rows);
+  renderSide(rows);
+}
+
+renderAll();
+</script>
+</body>
+</html>
