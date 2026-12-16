@@ -109,8 +109,8 @@
 - 가설 기각 시: `closed` 기록 후 동일 메커니즘 재시도·사후 튜닝 금지.
 
 ## 9. 코드·설정 fingerprint
-- git commit: (Stage 1 러너 동결·실행 직전 기록)
-- config hash: (동일)
+- git commit: `d4f0b29` (Stage 1 러너 동결 커밋; 실행 시점 커밋과 `config_fingerprint`는 §10에 확정 기록)
+- config hash: `strategy_fingerprint = 0228f8a38f9be2bc9ef0a822bcb6d4a4c4b24d9a9fa3a3a29654362425035985` (`config_fingerprint`는 실행 시 확정)
 - 데이터 manifest SHA-256:
   - `069500.pkl`: `20378a92b0a316a5ed18bff9652bc5918cf4b161b59ba92df3842d0d597c226e`
   - `229200.pkl`: `e7d5b10668d75b8d7fc4c9a71b8d86850d063360ce29f654d84cc1876de32e29`
