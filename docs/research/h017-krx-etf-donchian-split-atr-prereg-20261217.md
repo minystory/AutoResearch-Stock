@@ -138,8 +138,8 @@
 - 가설 기각 시: `closed` 기록 후 동일 메커니즘 재시도·사후 튜닝 금지.
 
 ## 9. 코드·설정 fingerprint
-- git commit: `(Stage 1 동결 시 기록)`
-- config hash: `(Stage 1 동결 시 기록)`
+- git commit: `69347cd` (러너 코드 동결 커밋; §9 사전 지문 동결 후 Stage 1 IS 실행)
+- config hash: `config_fingerprint = a1cac63693d39f14789fc308f28ba1e2deade9114b9c0daa253f64f7cd8e54e3` / `strategy_fingerprint = 6655af1896b887e48a490686b94446f310095b7354a08639dc6d7c0744f6b994` / `core_strategy_fingerprint = 6290f73e91976d35cdd580d5c2f80f213d035a1b37286c99b8ad2d1dc499cdce`
 - 데이터 manifest SHA-256:
   - `data/shared_cache/krx_etf/069500.pkl`: `20378a92b0a316a5ed18bff9652bc5918cf4b161b59ba92df3842d0d597c226e` (`105,511` bytes)
   - `data/shared_cache/krx_etf_stage0/229200.pkl`: `e7d5b10668d75b8d7fc4c9a71b8d86850d063360ce29f654d84cc1876de32e29` (`98,434` bytes)
