@@ -2,6 +2,31 @@
 
 ---
 
+## [2026-12-17] 작업자: AI Agent — H-017 KRX ETF Donchian 20일 돌파 + 40/30/30 분할매수·2단 ATR Stage 1 IS 평가 (`closed`)
+
+### 변경 파일
+- `docs/research/h017-krx-etf-donchian-split-atr-prereg-20261217.md` — `H-017` 사전 등록 명세, `§9` 지문 동결(`9aa9ea8`) 및 `§10` 결과 기록(`closed`)
+- `src/research/h017_core.py`, `scripts/run_h017.py` — `40/30/30` ATR 분할매수 + `reserved_cash` + 2단 ATR 하이브리드 청산 + `102110` Kill-Switch + FIFO 정산 + `G0`/Stage 1·2 검증 러너(`69347cd`)
+- `tests/test_h017_core.py`, `tests/test_run_h017.py` — 단위·E2E 테스트 (`9 passed`)
+- `docs/research/experiment_ledger.jsonl` — 38번째 행 추가 (`H-017`, `is_only`, `stage1_passed=false`, `n_trials=38`)
+- `docs/research/h017-is-20261217.{md,json}` — 공식 Stage 1 IS 검증 리포트
+- `docs/research/hypothesis-registry.md` — `H-016`(`Step0 NOGO`) 및 `H-017`(`closed`) 상태 반영
+
+### 작업 내용 (What)
+- `H-017` (`069500`·`229200` Donchian 20일 종가 돌파 + `close > MA60`, `40/30/30` ATR 하락 분할 매수, 2단 ATR 하이브리드 청산, `-5.0%` 지수 Kill-Switch)을 사전 등록하고 러너 구현·단위/E2E 검증(`9 passed`, `ruff`/`mypy` 0 errors) 후 `§9` 지문 동결(`9aa9ea8`) 및 Stage 1 IS(`2016-04-01 ~ 2023-12-31`)를 1회 실행했다.
+- 결과: G0 4종 PASS, G1 20일 추세 스프레드 `+2.9880%` PASS, G2~G7 FAIL (순수익 `-23.24%`, Sharpe `-0.59`, MDD `-29.76%`, 체결 `77`건[평균 보유 `28.5`일, 승률 `45.5%`], 수수료 `4,981,260`원, `cost_2x -31.39%`, 지터 `-25.88%~-17.86%`, 플라시보 `-0.5851 < max 0.1433`, 잔여알파 `-4.62%/t=-2.28`, WFO `6/14`, `DSR=0.0001`). `closed` 확정.
+
+### 작업 이유 (Why)
+- `H-015`의 2.7일 초단기 잦은 청산 문제를 2단 ATR 청산(`28.5`일 보유)과 `40/30/30` 분할 매수로 해결할 수 있는지 IS에서 반증 검증(`n_trials=38`)했다.
+- 비용 드래그(`11.66M → 4.98M`원)는 줄었으나, 20일 돌파 직후 급반등 성공 건(`31`건)에는 `40%` 비중만 실린 채 `arm_px`에서 잔여 매수가 취소된 반면, 돌파 실패 하락 건(`36`건 2차·`30`건 3차)에는 `100%` 풀비중으로 물타기(`25`건 손절)되는 역비대칭 포지션 사이징 구조로 손실이 확대되어 기각되었다.
+
+### 사이드 이펙트 검토
+- [x] 원장 정확히 1행 추가 (`37 → 38`행, `n_trials=38`)
+- [x] OOS(`2024+`) 미열람 (`not_tested=["oos_not_evaluated"]`), 보호 파일 무변경
+- [x] 단위·E2E 테스트: `.venv\Scripts\python.exe -m pytest tests/test_h017_core.py tests/test_run_h017.py -v --no-cov` `9 passed`
+
+---
+
 ## [2026-12-16] 작업자: AI Agent — H-016+ 분할매수·하이브리드 청산 스펙 확정 및 Step0 NOGO 마감
 
 ### 변경 파일

@@ -1,0 +1,91 @@
+{
+  "hypothesis_id": "H-017",
+  "arm": "h017_krx_etf_donchian_split_atr",
+  "mode": "is_only",
+  "stage1_passed": false,
+  "stage2_passed": false,
+  "not_tested": [
+    "oos_not_evaluated"
+  ],
+  "n_trials": 38,
+  "ledger_rows": 38,
+  "git_commit": "9aa9ea8",
+  "config_fingerprint": "a1cac63693d39f14789fc308f28ba1e2deade9114b9c0daa253f64f7cd8e54e3",
+  "strategy_fingerprint": "6655af1896b887e48a490686b94446f310095b7354a08639dc6d7c0744f6b994",
+  "data_manifest": {
+    "069500": {
+      "path": "data\\shared_cache\\krx_etf\\069500.pkl",
+      "sha256": "20378a92b0a316a5ed18bff9652bc5918cf4b161b59ba92df3842d0d597c226e",
+      "bytes": 105511
+    },
+    "229200": {
+      "path": "data\\shared_cache\\krx_etf_stage0\\229200.pkl",
+      "sha256": "e7d5b10668d75b8d7fc4c9a71b8d86850d063360ce29f654d84cc1876de32e29",
+      "bytes": 98434
+    },
+    "102110": {
+      "path": "data\\shared_cache\\krx_etf\\102110.pkl",
+      "sha256": "1a3252fee2e98d851660b2b09b5d83194862dffa9a9d287ce034c9f83d94dcbc",
+      "bytes": 105511
+    }
+  },
+  "summary": {
+    "net_return_pct": -23.24,
+    "cagr_pct": -3.36,
+    "max_drawdown_pct": -29.76,
+    "sharpe_ratio": -0.59,
+    "hit_ratio_pct": 45.5,
+    "total_trades": 77,
+    "total_profit_krw": -11618783,
+    "total_fees_krw": 4981260,
+    "avg_hold_days": 28.5,
+    "profit_factor": 0.61
+  },
+  "holdout_summary": null,
+  "diagnostics": {
+    "lockout_rejected": 2,
+    "geometry_skipped": 0,
+    "no_next_bar": 0,
+    "untradable_entry_skipped": 0,
+    "halt": 0,
+    "stale": 0,
+    "entries": 77,
+    "scale_in_2_fills": 36,
+    "scale_in_3_fills": 30,
+    "tp1_partial_exits": 31,
+    "stop_loss_exits": 25,
+    "time_stop_exits": 2,
+    "trailing_exits": 28,
+    "floor_exits": 20,
+    "kill_switch_triggers": 3,
+    "kill_switch_exits": 0,
+    "forced_exits": 2,
+    "locked_cap_entries": 0,
+    "gap_emergency_exits": 1
+  },
+  "signal_diagnostics": {
+    "raw_signals_069500": 121,
+    "raw_signals_229200": 116,
+    "raw_signals_total": 237,
+    "entries_total": 77,
+    "spread_observations": 230,
+    "spread_inactive_observations": 706
+  },
+  "g0": {
+    "prefix_invariance_ok": true,
+    "state_integrity_ok": true,
+    "cost_double_count_ok": true,
+    "reentry_gap_ok": true
+  },
+  "failures": [
+    "sharpe<0.5",
+    "mdd>20%",
+    "cost_2x_fail",
+    "jitter_fail",
+    "placebo_fail",
+    "residual_alpha_t<2.0",
+    "block_wfo<0.5"
+  ],
+  "stage2_failures": [],
+  "dsr": 0.0001
+}
