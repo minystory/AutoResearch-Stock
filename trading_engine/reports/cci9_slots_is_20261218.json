@@ -1,0 +1,116 @@
+[
+  {
+    "strategy": "baseline",
+    "slot_count": 1,
+    "symbols": [
+      "000270",
+      "000660",
+      "005380",
+      "005930",
+      "035420"
+    ],
+    "final_equity": 14705951.703735,
+    "total_return_pct": 47.06,
+    "max_drawdown_pct": 10.51,
+    "sharpe_ratio": 0.88,
+    "buys": 487,
+    "sells": 33,
+    "open_positions": 0,
+    "invariants_ok": true
+  },
+  {
+    "strategy": "baseline",
+    "slot_count": 5,
+    "symbols": [
+      "000270",
+      "000660",
+      "005380",
+      "005930",
+      "035420"
+    ],
+    "final_equity": 10467242.451774906,
+    "total_return_pct": 4.67,
+    "max_drawdown_pct": 5.41,
+    "sharpe_ratio": 0.5,
+    "buys": 411,
+    "sells": 64,
+    "open_positions": 0,
+    "invariants_ok": true
+  },
+  {
+    "strategy": "baseline",
+    "slot_count": 10,
+    "symbols": [
+      "000270",
+      "000660",
+      "005380",
+      "005930",
+      "035420"
+    ],
+    "final_equity": 10255535.841085855,
+    "total_return_pct": 2.56,
+    "max_drawdown_pct": 2.37,
+    "sharpe_ratio": 0.57,
+    "buys": 411,
+    "sells": 64,
+    "open_positions": 0,
+    "invariants_ok": true
+  },
+  {
+    "strategy": "cci9",
+    "slot_count": 1,
+    "symbols": [
+      "000270",
+      "000660",
+      "005380",
+      "005930",
+      "035420"
+    ],
+    "final_equity": 8708207.0024775,
+    "total_return_pct": -12.92,
+    "max_drawdown_pct": 17.07,
+    "sharpe_ratio": -0.67,
+    "buys": 61,
+    "sells": 47,
+    "open_positions": 0,
+    "invariants_ok": true
+  },
+  {
+    "strategy": "cci9",
+    "slot_count": 5,
+    "symbols": [
+      "000270",
+      "000660",
+      "005380",
+      "005930",
+      "035420"
+    ],
+    "final_equity": 9731082.002203068,
+    "total_return_pct": -2.69,
+    "max_drawdown_pct": 3.58,
+    "sharpe_ratio": -0.68,
+    "buys": 61,
+    "sells": 59,
+    "open_positions": 0,
+    "invariants_ok": true
+  },
+  {
+    "strategy": "cci9",
+    "slot_count": 10,
+    "symbols": [
+      "000270",
+      "000660",
+      "005380",
+      "005930",
+      "035420"
+    ],
+    "final_equity": 9868195.510143718,
+    "total_return_pct": -1.32,
+    "max_drawdown_pct": 1.76,
+    "sharpe_ratio": -0.69,
+    "buys": 61,
+    "sells": 59,
+    "open_positions": 0,
+    "invariants_ok": true
+  }
+]

@@ -41,9 +41,10 @@ class FeatureSnapshot:
     close_ma60: float | None = None
     ma20_slope_5d: float | None = None
 
-    # Momentum (2)
+    # Momentum (2 + CCI9 additive)
     rsi_14: float | None = None
     cci_20: float | None = None
+    cci_9: float | None = None
 
     # Volatility (3)
     atr_14: float | None = None
@@ -91,6 +92,7 @@ class FeatureEngine:
         # Momentum
         result["rsi_14"] = _rsi(close, 14)
         result["cci_20"] = _cci(df, 20)
+        result["cci_9"] = _cci(df, 9)
 
         # Volatility
         atr = _atr(df, 14)
@@ -109,12 +111,16 @@ class FeatureEngine:
     def compute_latest(self, df: pd.DataFrame, symbol: str = "") -> FeatureSnapshot:
         """최신 시점 Feature 단일 반환 (실시간 용)."""
         if len(df) == 0:
-            return FeatureSnapshot(timestamp=datetime.now(), symbol=symbol)
+            return FeatureSnapshot(timestamp=datetime.now(), symbol=symbol)  # noqa: DTZ005
         computed = self.compute(df)
         last = computed.iloc[-1]
-        ts = last.get("timestamp", datetime.now())
+        ts = last.get("timestamp", datetime.now())  # noqa: DTZ005
         sym = last.get("symbol", symbol)
-        fields = {f.name: last.get(f.name) for f in FeatureSnapshot.__dataclass_fields__.values() if f.name not in ("timestamp", "symbol")}
+        fields = {
+            f.name: last.get(f.name)
+            for f in FeatureSnapshot.__dataclass_fields__.values()
+            if f.name not in ("timestamp", "symbol")
+        }
         return FeatureSnapshot(timestamp=ts, symbol=str(sym), **fields)
 
 
@@ -142,11 +148,11 @@ def _slope(arr: np.ndarray, period: int) -> np.ndarray:
 
 
 def _close_position(df: pd.DataFrame) -> np.ndarray:
-    h, l, c = df["high"].values, df["low"].values, df["close"].values
-    denom = h - l
+    h, low, c = df["high"].values, df["low"].values, df["close"].values
+    denom = h - low
     mask = denom > 0
     result = np.full(len(c), 0.5)
-    result[mask] = (c[mask] - l[mask]) / denom[mask]
+    result[mask] = (c[mask] - low[mask]) / denom[mask]
     return result
 
 
@@ -177,9 +183,9 @@ def _cci(df: pd.DataFrame, period: int) -> np.ndarray:
 
 
 def _atr(df: pd.DataFrame, period: int) -> np.ndarray:
-    h, l, c = df["high"].values, df["low"].values, df["close"].values
-    tr = np.maximum(h - l, np.maximum(np.abs(h - np.roll(c, 1)), np.abs(l - np.roll(c, 1))))
-    tr[0] = h[0] - l[0]
+    h, low, c = df["high"].values, df["low"].values, df["close"].values
+    tr = np.maximum(h - low, np.maximum(np.abs(h - np.roll(c, 1)), np.abs(low - np.roll(c, 1))))
+    tr[0] = h[0] - low[0]
     return _sma(tr, period)
 
 

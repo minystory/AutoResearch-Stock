@@ -47,6 +47,8 @@ class BacktestConfig:
     start_date: datetime
     end_date: datetime
     symbols: list[str] = field(default_factory=list)
+    # None이면 기존 Baseline 동작(10주 고정 x 레짐 스케일) 유지, 정수면 slot 예산 배분
+    slot_count: int | None = None
 
 
 @dataclass
@@ -99,7 +101,7 @@ class BacktestEngine:
         self._trades: list[Trade] = []
         self._equity_curve: list[EquityPoint] = []
 
-    def run(
+    def run(  # noqa: PLR0912
         self,
         timeline: list[datetime],
         get_bar: Callable[[str, datetime], ExecutionBar],
@@ -107,11 +109,14 @@ class BacktestEngine:
         get_regime: Callable[[datetime], RegimeGate | None] | None = None,
     ) -> BacktestResult:
         pending_orders: list[OrderIntent] = []
+        pending_buy_symbols: set[str] = set()
+        slot_mode = self._config.slot_count is not None
 
         for ts in timeline:
             # 1. 이전 주문 체결 (§10 step 1-2)
             self._fill_pending_orders(pending_orders, get_bar, ts)
             pending_orders.clear()
+            pending_buy_symbols.clear()
 
             # 2. MTM (§10 step 4)
             self._record_equity(ts)
@@ -132,7 +137,22 @@ class BacktestEngine:
                     action = signal.action.value
 
                     if action == "BUY":
-                        base_qty = _resolve_buy_qty(regime)
+                        if slot_mode:
+                            max_positions = getattr(self._risk, "max_positions", None)
+                            occupied = (
+                                {p.symbol for p in self._portfolio.get_positions()}
+                                | pending_buy_symbols
+                            )
+                            if max_positions is not None and len(occupied) >= max_positions:
+                                continue
+                            base_qty = _resolve_slot_qty(
+                                self._portfolio.snapshot(ts),
+                                bar.open,
+                                int(self._config.slot_count or 1),
+                                regime,
+                            )
+                        else:
+                            base_qty = _resolve_buy_qty(regime)
                         if base_qty <= 0:
                             continue
                         order = OrderIntent(
@@ -159,6 +179,17 @@ class BacktestEngine:
                             )
                         )
                         if decision.approved:
+                            if slot_mode:
+                                approved_qty = decision.approved_quantity
+                                if approved_qty <= 0:
+                                    continue
+                                order = OrderIntent(
+                                    order_id=order.order_id,
+                                    symbol=symbol,
+                                    side=Side.BUY,
+                                    quantity=approved_qty,
+                                )
+                                pending_buy_symbols.add(symbol)
                             pending_orders.append(order)
 
                     elif action == "SELL":
@@ -240,6 +271,30 @@ def _resolve_buy_qty(regime: RegimeGate | None) -> Decimal:
         return Decimal("0")
     scale = Decimal(str(min(1.0, max(0.0, regime.max_gross_exposure))))
     return (Decimal("10") * scale).to_integral_value()
+
+
+def _resolve_slot_qty(
+    snapshot: PortfolioSnapshot,
+    price: Money,
+    slot_count: int,
+    regime: RegimeGate | None,
+) -> Decimal:
+    """슬롯 수(1/5/10 등) 기준 예산을 주문 가능 주식 수(정수)로 환산한다."""
+    if price <= 0 or slot_count < 1:
+        return Decimal("0")
+    if regime is not None and (
+        not regime.allow_new_entry or regime.max_gross_exposure <= 0.0
+    ):
+        return Decimal("0")
+    scale = (
+        Decimal(str(min(1.0, max(0.0, regime.max_gross_exposure))))
+        if regime is not None
+        else Decimal("1")
+    )
+    budget = min(snapshot.equity / Decimal(slot_count), snapshot.cash) * scale
+    # 체결 슬리피지·수수료 여유(약 0.2%)를 남겨 현금 부족으로 주문이 누락되지 않게 한다.
+    qty = int(budget / (price * Decimal("1.002")))
+    return Decimal(max(0, qty))
 
 
 def _to_risk_snapshot(ps: PortfolioSnapshot) -> RiskPortfolioSnapshot:

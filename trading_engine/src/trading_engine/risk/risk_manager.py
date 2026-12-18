@@ -48,6 +48,11 @@ class RiskManager:
         self._config = config or RiskConfig()
         self._start_of_day_equity = start_of_day_equity
 
+    @property
+    def max_positions(self) -> int:
+        """설정된 최대 동시 보유 포지션 수를 반환한다."""
+        return self._config.max_positions
+
     def evaluate(self, request: RiskCheckRequest) -> RiskDecision:
         reasons: list[RiskReason] = []
 
@@ -60,7 +65,7 @@ class RiskManager:
             return self._reject(request, reasons)
 
         # Stage 6: Daily Loss Limit (§15) — 신규 매수만 차단, 매도는 허용
-        if request.order.side == Side.BUY:
+        if request.order.side == Side.BUY:  # noqa: SIM102
             if not self._check_daily_loss(request, reasons):
                 return self._reject(request, reasons)
 
@@ -112,7 +117,7 @@ class RiskManager:
                 current_exposure_pct=exposure_pct,
                 position_count=request.portfolio.position_count,
             ),
-            timestamp=datetime.now(),
+            timestamp=datetime.now(),  # noqa: DTZ005
         )
 
     # ------------------------------------------------------------------
