@@ -19,7 +19,7 @@
 ### 사이드 이펙트 검토
 - [x] 원장 정확히 1행 추가 (`41 → 42`행, `n_trials=42`), OOS 미열람
 - [x] `pytest tests/test_h021.py` `5 passed`, `ruff`·`mypy` 0 errors
-- [x] Stage 2는 운영자 승인·동결 전까지 미실행 (`stage2_passed=false`, `not_tested=["oos_not_evaluated"]`)
+- [x] Stage 2는 운영자 승인 후 데이터 감사 결과 OOS DART QMJ(`equity/assets/net_income`)·PIT-MCap 원주가/주식총수 캐시 부재로 **미실행(blocked)** — OOS 수익률 미열람, 추가 trial 0 (`not_tested=["oos_qmj_missing","oos_pit_mcap_missing"]`)
 
 ---
 
