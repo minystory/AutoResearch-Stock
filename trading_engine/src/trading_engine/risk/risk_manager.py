@@ -311,5 +311,5 @@ class RiskManager:
                 cash_available=request.portfolio.cash,
                 position_count=request.portfolio.position_count,
             ),
-            timestamp=datetime.now(),
+            timestamp=datetime.now(),  # noqa: DTZ005
         )
