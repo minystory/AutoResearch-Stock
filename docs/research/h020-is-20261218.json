@@ -1,0 +1,119 @@
+{
+  "hypothesis_id": "H-020",
+  "arm_name": "h020_krx_top100_dual_flow_squeeze_don20_single100",
+  "mode": "is_only",
+  "start": "2016-04-01",
+  "end": "2023-12-31",
+  "stage1_passed": false,
+  "stage2_passed": false,
+  "not_tested": [
+    "oos_not_evaluated"
+  ],
+  "n_trials": 41,
+  "dsr": 0.0714,
+  "git_commit": "d507546",
+  "config_fingerprint": "e94004991006f9392edc7b6703884f8e8f1600a3f1383aaf4df2ecff53c71462",
+  "strategy_fingerprint": "b4e695d115e81d3478cb761915d8fac470a03541cdff35858c330f68416d2082",
+  "g0": {
+    "prefix_invariance_ok": true,
+    "state_integrity_ok": true,
+    "cost_double_count_ok": true,
+    "reentry_gap_ok": true
+  },
+  "summary": {
+    "net_return_pct": 24.75,
+    "cagr_pct": 2.9,
+    "sharpe_ratio": 0.27,
+    "raw_sharpe": 0.268,
+    "sortino_ratio": 0.21,
+    "profit_factor": 1.12,
+    "max_drawdown_pct": -38.25,
+    "total_trades": 500,
+    "hit_ratio_pct": 43.0,
+    "avg_hold_days": 21.256,
+    "total_fees_krw": 23652029
+  },
+  "gates": {
+    "g1_spread": true,
+    "g2_risk": false,
+    "g3_cost2x": false,
+    "g4_jitter": true,
+    "g5_placebo": false,
+    "g6_alpha": false,
+    "g7_wfo": false
+  },
+  "failures": [
+    "sharpe<0.5",
+    "mdd>20%",
+    "cost_2x_fail",
+    "placebo_fail",
+    "residual_alpha_t<2.0",
+    "block_wfo<0.5"
+  ],
+  "spread_20d_pct": 1.4697,
+  "n_sig": 1589,
+  "n_inactive": 293923,
+  "cost_2x_net_pct": -27.46,
+  "cost_2x_sharpe": -0.2,
+  "jitter_rets": [
+    37.41,
+    17.33,
+    20.06,
+    37.25
+  ],
+  "placebo_max_raw_sharpe": 0.2761,
+  "attribution": {
+    "alpha_annualized": 0.016687608049288347,
+    "alpha_t_stat": 0.2955911749828616,
+    "residual_edge_ratio": 0.11509153124983684,
+    "r_squared": 0.09475238357635796,
+    "beta_market": 0.27033798515749063,
+    "observation_count": 1905.0,
+    "verdict": "RESIDUAL_FRAGILE"
+  },
+  "wfo_pos": 4,
+  "wfo_n": 14,
+  "wfo_ratio": 0.2857,
+  "regime_breakdown": {
+    "NORMAL_TREND": {
+      "trades": 86,
+      "win_rate_pct": 44.2,
+      "avg_return_pct": 0.65,
+      "regime_sharpe": 2.02
+    },
+    "NORMAL_RANGE": {
+      "trades": 414,
+      "win_rate_pct": 42.8,
+      "avg_return_pct": 0.49,
+      "regime_sharpe": 0.11
+    }
+  },
+  "exit_reason_counts": {
+    "stop_loss": 173,
+    "take_profit": 133,
+    "trend_exhaust": 183,
+    "early_fail": 11
+  },
+  "dropped_shares": 35,
+  "diagnostics": {
+    "lockout_rejected": 2,
+    "geometry_skipped": 0,
+    "no_next_bar": 0,
+    "untradable_entry_skipped": 0,
+    "halt": 11,
+    "stale": 0,
+    "entries": 500,
+    "scale_in_2_fills": 0,
+    "scale_in_3_fills": 0,
+    "tp1_partial_exits": 167,
+    "stop_loss_exits": 173,
+    "time_stop_exits": 0,
+    "trailing_exits": 183,
+    "floor_exits": 133,
+    "kill_switch_triggers": 3,
+    "kill_switch_exits": 0,
+    "forced_exits": 11,
+    "locked_cap_entries": 5,
+    "gap_emergency_exits": 2
+  }
+}
