@@ -1,0 +1,98 @@
+{
+  "hypothesis_id": "H-018",
+  "arm_name": "h018_krx_top100_don60_regime_split_atr",
+  "mode": "is_only",
+  "start": "2016-04-01",
+  "end": "2023-12-31",
+  "stage1_passed": false,
+  "stage2_passed": false,
+  "not_tested": [
+    "oos_not_evaluated"
+  ],
+  "n_trials": 39,
+  "dsr": 0.0043,
+  "git_commit": "ea07c47",
+  "config_fingerprint": "24688b0dece6d34a032e70e23a72336c9e9f579c06c39fb6d5f2fcfd380f3f64",
+  "strategy_fingerprint": "90461de2ed781e044b63c6b9261d0751a178cd033bf669c67616396478885c23",
+  "g0": {
+    "prefix_invariance_ok": true,
+    "state_integrity_ok": true,
+    "cost_double_count_ok": true,
+    "reentry_gap_ok": true
+  },
+  "summary": {
+    "net_return_pct": -16.44,
+    "cagr_pct": -2.29,
+    "sharpe_ratio": -0.16,
+    "raw_sharpe": -0.1622,
+    "max_drawdown_pct": -27.51,
+    "total_trades": 711,
+    "hit_ratio_pct": 43.5,
+    "avg_hold_days": 26.344585091420534,
+    "total_fees_krw": 15099165
+  },
+  "gates": {
+    "g1_spread": true,
+    "g2_risk": false,
+    "g3_cost2x": false,
+    "g4_jitter": false,
+    "g5_placebo": false,
+    "g6_alpha": false,
+    "g7_wfo": false
+  },
+  "failures": [
+    "sharpe<0.5",
+    "mdd>20%",
+    "cost_2x_fail",
+    "jitter_fail",
+    "placebo_fail",
+    "residual_alpha_t<2.0",
+    "block_wfo<0.5"
+  ],
+  "spread_20d_pct": 0.8701,
+  "n_sig": 2416,
+  "n_inactive": 283458,
+  "cost_2x_net_pct": -32.6,
+  "jitter_rets": [
+    -27.41,
+    -2.51,
+    1.62,
+    -7.19
+  ],
+  "placebo_max_raw_sharpe": 0.1679,
+  "attribution": {
+    "alpha_annualized": -0.039255436796171356,
+    "alpha_t_stat": -1.0364423106510101,
+    "residual_edge_ratio": -0.3878128518461172,
+    "r_squared": 0.14534222950400588,
+    "beta_market": 0.24055942461919935,
+    "observation_count": 1905.0,
+    "verdict": "RESIDUAL_FRAGILE"
+  },
+  "wfo_pos": 3,
+  "wfo_n": 14,
+  "wfo_ratio": 0.2143,
+  "core_on_days": 1047,
+  "dropped_shares": 35,
+  "diagnostics": {
+    "lockout_rejected": 31,
+    "geometry_skipped": 0,
+    "no_next_bar": 0,
+    "untradable_entry_skipped": 0,
+    "halt": 60,
+    "stale": 0,
+    "entries": 711,
+    "scale_in_2_fills": 289,
+    "scale_in_3_fills": 221,
+    "tp1_partial_exits": 210,
+    "stop_loss_exits": 214,
+    "time_stop_exits": 15,
+    "trailing_exits": 250,
+    "floor_exits": 219,
+    "kill_switch_triggers": 3,
+    "kill_switch_exits": 0,
+    "forced_exits": 13,
+    "locked_cap_entries": 0,
+    "gap_emergency_exits": 27
+  }
+}

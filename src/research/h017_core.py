@@ -108,18 +108,24 @@ JITTER_CONFIGS: tuple[H017Config, ...] = (
 
 @dataclass(frozen=True, slots=True)
 class H017Cost:
-    """ETF 왕복 거래비용 모델(매도세 0, 수수료+슬리피지 반영 정수 체결가)."""
+    """왕복 거래비용 모델(기본 ETF 매도세 0, 개별주 시 ``sell_tax`` 지정 가능)."""
 
     commission: float = COMMISSION
     slippage: float = SLIPPAGE
+    sell_tax: float = 0.0
+
+    @property
+    def roundtrip_cost(self) -> float:
+        """왕복 총비용률(수수료*2 + 슬리피지*2 + 매도세)을 반환한다."""
+        return 2.0 * (self.commission + self.slippage) + self.sell_tax
 
     def buy_price(self, price: int) -> int:
         """매수 호가 기준 수수료·슬리피지를 가산한 정수 체결가를 반환한다."""
         return int(price * (1.0 + self.commission + self.slippage))
 
     def sell_price(self, price: int) -> int:
-        """매도 호가 기준 수수료·슬리피지를 차감한 정수 체결가를 반환한다(ETF 매도세 0)."""
-        return int(price * (1.0 - self.commission - self.slippage))
+        """매도 호가 기준 수수료·슬리피지·매도세를 차감한 정수 체결가를 반환한다."""
+        return int(price * (1.0 - self.commission - self.slippage - self.sell_tax))
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,6 +292,11 @@ class _RunCostTracker:
         self.total_buy_qty: int = 0
         self.total_sell_qty: int = 0
 
+    @property
+    def roundtrip_cost(self) -> float:
+        """왕복 총비용률을 반환한다."""
+        return self._cost.roundtrip_cost
+
     def quote_buy(self, price: int) -> int:
         """카운터를 증가시키지 않고 매수 예상 체결가를 계산한다."""
         return self._cost.buy_price(price)
@@ -411,7 +422,11 @@ class _PortfolioState:
     total_fees: int = 0
 
 
-def _recompute_thresholds(pos: _ActivePosition, cfg: H017Config) -> None:
+def _recompute_thresholds(
+    pos: _ActivePosition,
+    cfg: H017Config,
+    roundtrip_cost: float = BASE_ROUNDTRIP_COST,
+) -> None:
     """현재 가중평균 원가(``avg_raw_entry``)와 고정 ``atr_entry``로 기준선을 재계산한다."""
     avg_px = pos.avg_raw_entry
     pos.atr_stop = max(
@@ -419,14 +434,14 @@ def _recompute_thresholds(pos: _ActivePosition, cfg: H017Config) -> None:
         avg_px * (1.0 - cfg.tail_cap_pct),
     )
     pos.arm_px = avg_px + max(
-        2.0 * BASE_ROUNDTRIP_COST * avg_px,
+        2.0 * roundtrip_cost * avg_px,
         cfg.k_arm * pos.atr_entry,
     )
     pos.tp1_px = avg_px + max(
-        3.0 * BASE_ROUNDTRIP_COST * avg_px,
+        3.0 * roundtrip_cost * avg_px,
         cfg.k_tp1 * pos.atr_entry,
     )
-    pos.floor_px = float(math.ceil(avg_px * (1.0 + BASE_ROUNDTRIP_COST + cfg.safety_margin)))
+    pos.floor_px = float(math.ceil(avg_px * (1.0 + roundtrip_cost + cfg.safety_margin)))
 
 
 def _release_reserve(state: _PortfolioState, pos: _ActivePosition) -> None:
@@ -701,7 +716,7 @@ def _apply_scale_in_fill(
     pos.total_buy_cost_krw += cost_add
     pos.total_entry_fees += entry_fee
     pos.avg_raw_entry = pos.total_raw_cost / pos.qty
-    _recompute_thresholds(pos, state.cfg)
+    _recompute_thresholds(pos, state.cfg, state.tracker.roundtrip_cost)
     state.diagnostics[diag_key] += 1
 
 
@@ -857,7 +872,7 @@ def _open_single_entry(
         h_max_close=h_init,
         last_valid_close=p1,
     )
-    _recompute_thresholds(pos, state.cfg)
+    _recompute_thresholds(pos, state.cfg, state.tracker.roundtrip_cost)
     if pos.scale_in_complete:
         pos.stop_px = max(pos.stop_px, pos.atr_stop)
     state.positions[td.code] = pos
