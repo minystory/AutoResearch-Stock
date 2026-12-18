@@ -2,6 +2,31 @@
 
 ---
 
+## [2026-12-18] 작업자: AI Agent — `CoreRegimeEngine v2` 엔진 연동 · 통합 명세서 · `H-018`~`H-020` Stage 1 IS 평가 (`closed`)
+
+### 변경 파일
+- `src/regime/core_regime.py`, `scripts/step0_core_regime.py`, `scripts/audit_core_regime_alignment.py`, `tests/test_core_regime.py` — `CoreRegimeEngine` (`v2`, 1+2축 `stress_min_hv20=0.18`), `build_regime_exposure_map`, IS 정합성 감사(`aec25e2`)
+- `src/backtest/engine.py`, `trading_engine/src/trading_engine/strategy/market_state.py`, `trading_engine/src/trading_engine/backtest/engine.py`, `trading_engine/tests/test_backtest.py` — `run_backtest(..., core_regime_market=...)` 및 독립 `RegimeGate` `BacktestEngine.run(..., get_regime=...)` opt-in 연동(`ea07c47`)
+- `docs/research/core-engine-architecture-spec-20261218.md` — 레짐 · 매수(`40/30/30` · `single_100`) · 매도(2단 ATR · Kill-Switch · FIFO) 상세 통합 명세서(`d507546`)
+- `src/research/h017_core.py` — `H017Cost.sell_tax` (`0.0025`), `entry_mode="single_100"`, `entry_scores` 인과적 횡단면 랭킹 확장(`6c92289`, `d507546`)
+- `src/research/h018_signals.py`, `scripts/run_h018.py`, `tests/test_h018.py`, `docs/research/h018-*-20261218.*` — `H-018` Stage 1 IS(`n_trials=39`, `closed`, `6c92289`)
+- `src/research/h019_cci_signals.py`, `scripts/run_h019.py`, `tests/test_h019.py`, `docs/research/h019-*-20261218.*` — `H-019` Stage 1 IS(`n_trials=40`, `closed`, `d507546`)
+- `src/research/h020_signals.py`, `scripts/run_h020.py`, `tests/test_h020.py`, `docs/research/h020-*-20261218.*` — `H-020` Stage 1 IS(`n_trials=41`, `closed`, `4242688`)
+- `docs/research/experiment_ledger.jsonl`, `docs/research/hypothesis-registry.md` — 원장 `39~41`행 기록 및 레지스트리 갱신
+
+### 작업 내용 (What)
+- **공용 레짐 엔진(`CoreRegimeEngine v2`) 검증 및 백테스트·실전 엔진 연동**: `102110` 기준 `1+2축` IS 정합성 감사에서 `Accuracy 77.1%`, `False Alarm 17.1%`, `Recall 71.5%`, `SR spread +1.31` 확인(`MDD -37.9% → -13.6%`). 미국장(`SPY`/`QQQ`)·코인(`BTC-USD` 365일+체급 치환 `SR 1.19 → 1.43`) 구조 유효성 검증 후 `src/backtest/engine.py` 및 `trading_engine`에 연동.
+- **`H-018` (`PIT Top-100 Don60 + CoreRegime v2 + 40/30/30`)**: `Step0`(`t+40 +2.732%`) 통과 후 Stage 1 IS 실행 결과 `1/7` PASS(`Net -16.44%`, `Sharpe -0.16`, `MDD -27.51%`, `711`건, 비용 `15.10M`, `DSR 0.0043`, `n_trials=39`). 돌파 직후 하락 물타기+회전 비용으로 `closed`.
+- **`H-019` (`PIT Top-100 Flow5 + CoreRegime 장세 분기 CCI9 + single_100`)**: `entry_mode="single_100"` 및 `entry_scores` 랭킹 확장 후 Stage 1 IS 실행 결과 `4/7` PASS(`G1 +0.7592%`, `G4` 지터 `+19.6%~+36.6%`, `G5` 플라시보 `0.4111 > 0.2836`, `G7 WFO 7/14`, `Net +27.94%`, `MDD -16.67%`, `PF 1.27`), 다만 `Sharpe 0.41 < 0.50` · `cost_2x -2.01%` · `alpha_t 0.75 < 2.0`으로 `Stage 1 FAIL` (`DSR 0.1427`, `n_trials=40`, `closed`). 동일 신호 `split_40_30_30` 참고 비교에서도 `Net +12.10%`·`SR 0.28`로 하락 분할 열위 재확인.
+- **`H-020` (`PIT Top-100 DualFlow >= 3/5d + HV20 < HV60 + Don20 + single_100`)**: Stage 1 IS 실행 결과 `2/7` PASS(`G1 +1.4697%`, `G4` 지터), `5/7` FAIL(`Net +24.75%`, `Sharpe 0.27`, `MDD -38.25%`, `500`건, 비용 `23.65M`, `cost_2x -27.46%`, `DSR 0.0714`, `n_trials=41`, `closed`). `NORMAL_TREND` 구간 `SR 2.02` vs `NORMAL_RANGE` 구간 `SR 0.11` 괴리 재확인.
+- **0-Trial 신규 알파 탐색 메모**: 저회전 `Cross-Sectional Top-10 / 20d`(`Mom6-1 + Flow20`)에 `CoreRegimeEngine v2` 결합 시 `Net +12.51% → +68.60%` (`CAGR +7.10%`), `MDD -61.41% → -30.86%`, `cost_2x +50.14%` (`Fees 4.96M`) 관찰 (`0 trial`).
+
+### 사이드 이펙트 검토
+- [x] `experiment_ledger.jsonl` `41`행, OOS(`2024+`) 전 구간 미열람 유지
+- [x] 회귀 테스트(`tests/test_core_regime.py` 등 8개 스위트 `54 passed`, `trading_engine/tests` `231 passed`), `ruff` (`0` errors on modified/new files), `mypy` (`0` errors on 9 source files) 통과
+
+---
+
 ## [2026-12-17] 작업자: AI Agent — H-017 KRX ETF Donchian 20일 돌파 + 40/30/30 분할매수·2단 ATR Stage 1 IS 평가 (`closed`)
 
 ### 변경 파일
