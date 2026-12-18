@@ -14,6 +14,7 @@ import random
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
+from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -93,6 +94,7 @@ class H017Config:
     participation_cap: float = PARTICIPATION_CAP
     stop_lockout_bars: int = STOP_LOCKOUT_BARS
     profit_lockout_bars: int = PROFIT_LOCKOUT_BARS
+    entry_mode: Literal["split_40_30_30", "single_100"] = "split_40_30_30"
 
 
 DEFAULT_CONFIG = H017Config()
@@ -141,7 +143,7 @@ class RunSpec:
 
 def strategy_fingerprint(cfg: H017Config) -> str:
     """전략 동결 설정의 결정적 SHA-256 지문을 반환한다."""
-    payload = {
+    payload: dict[str, object] = {
         "donchian_window": cfg.donchian_window,
         "ma_long": cfg.ma_long,
         "atr_period": cfg.atr_period,
@@ -164,6 +166,8 @@ def strategy_fingerprint(cfg: H017Config) -> str:
         "stop_lockout_bars": cfg.stop_lockout_bars,
         "profit_lockout_bars": cfg.profit_lockout_bars,
     }
+    if cfg.entry_mode != "split_40_30_30":
+        payload["entry_mode"] = cfg.entry_mode
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -413,6 +417,8 @@ class _PortfolioState:
     entry_signal_positions: dict[str, list[int]] = field(default_factory=dict)
     exit_fill_positions: dict[str, list[int]] = field(default_factory=dict)
     stop_exit_fill_positions: dict[str, list[int]] = field(default_factory=dict)
+    bar_dates: tuple[date, ...] = ()
+    entry_scores: Mapping[tuple[date, str], float] | None = None
     equity_vals: list[float] = field(default_factory=list)
     avail_cash_vals: list[float] = field(default_factory=list)
     res_cash_vals: list[float] = field(default_factory=list)
@@ -777,6 +783,11 @@ def _compute_initial_tranche_qty(
     quote_buy = state.tracker.quote_buy(open_px)
     if target_krw <= 0.0 or quote_buy <= 0:
         return 0, True, 0.0, 0.0
+    if state.cfg.entry_mode == "single_100":
+        qty_all = math.floor(min(target_krw, cap_krw, state.available_cash) / quote_buy)
+        if cap_krw < target_krw:
+            state.diagnostics["locked_cap_entries"] += 1
+        return qty_all, True, 0.0, 0.0
     alloc_1 = target_krw * _TRANCHE_1_WEIGHT
     qty_1 = math.floor(min(alloc_1, cap_krw, state.available_cash) / quote_buy)
     if cap_krw < alloc_1:
@@ -799,7 +810,10 @@ def _open_single_entry(
     open_val = float(td.open_arr[bar.idx])
     open_px = round(open_val)
     p1 = float(open_px)
-    if state.cfg.k_buy2 * atr_entry >= state.cfg.tail_cap_pct * p1:
+    if (
+        state.cfg.entry_mode != "single_100"
+        and state.cfg.k_buy2 * atr_entry >= state.cfg.tail_cap_pct * p1
+    ):
         state.diagnostics["geometry_skipped"] += 1
         return
 
@@ -880,13 +894,34 @@ def _open_single_entry(
     state.diagnostics["entries"] += 1
 
 
+def _ordered_pending_entry_codes(state: _PortfolioState) -> list[str]:
+    """신규 진입 예약 종목을 ``entry_scores`` 내림차순(미지정 시 코드 오름차순)으로 정렬한다."""
+    candidates = [code for code in state.codes if state.pending_entries[code] is not None]
+    if state.entry_scores is None:
+        return candidates
+
+    scores = state.entry_scores
+
+    def _sort_key(code: str) -> tuple[float, str]:
+        pending = state.pending_entries[code]
+        if pending is None:
+            return (float("inf"), code)
+        d_pos = pending[0]
+        sig_day = state.bar_dates[d_pos] if 0 <= d_pos < len(state.bar_dates) else None
+        raw = scores.get((sig_day, code), float("-inf")) if sig_day is not None else float("-inf")
+        score = float(raw) if math.isfinite(raw) else float("-inf")
+        return (-score, code)
+
+    return sorted(candidates, key=_sort_key)
+
+
 def _execute_open_new_entries(
     state: _PortfolioState,
     tickers: Mapping[str, _TickerData],
     bar: _BarCtx,
 ) -> None:
-    """시가 단계에서 예약된 1차(40%) 신규 진입 주문을 코드 오름차순으로 집행한다."""
-    for code in state.codes:
+    """시가 단계에서 예약된 1차 신규 진입 주문을 우선순위 순으로 집행한다."""
+    for code in _ordered_pending_entry_codes(state):
         pending = state.pending_entries[code]
         if pending is None:
             continue
@@ -1119,11 +1154,14 @@ def run_portfolio(
     signals: Mapping[str, pd.Series],
     bench: pd.DataFrame,
     spec: RunSpec,
+    *,
+    entry_scores: Mapping[tuple[date, str], float] | None = None,
 ) -> PortfolioRunResult:
-    """공유 포트폴리오 자본 위에서 ``40/30/30`` 분할 매수·2단 ATR 하이브리드 청산을 실행한다."""
+    """공유 포트폴리오 자본 위에서 분할/일괄 매수·2단 ATR 하이브리드 청산을 실행한다."""
     codes = tuple(sorted(inds))
     cal = pd.DatetimeIndex(bench.index[(bench.index >= spec.start) & (bench.index <= spec.end)])
     n = len(cal)
+    bar_dates = [pd.Timestamp(ts).date() for ts in cal]
     state = _PortfolioState(
         codes=codes,
         cfg=spec.cfg,
@@ -1137,6 +1175,8 @@ def run_portfolio(
         entry_signal_positions={c: [] for c in codes},
         exit_fill_positions={c: [] for c in codes},
         stop_exit_fill_positions={c: [] for c in codes},
+        bar_dates=tuple(bar_dates),
+        entry_scores=entry_scores,
     )
 
     if n == 0:
@@ -1183,7 +1223,6 @@ def run_portfolio(
     # 벤치마크 직전 거래일 종가 수익률은 구간 시작 직전 봉까지 포함해 인과적으로 계산한다.
     bench_closes = pd.to_numeric(bench["close"], errors="coerce").astype(float)
     bench_ret_arr = bench_closes.pct_change().reindex(cal).to_numpy(dtype=float)
-    bar_dates = [pd.Timestamp(ts).date() for ts in cal]
 
     for bar_idx in range(n):
         bar = _BarCtx(idx=bar_idx, day=bar_dates[bar_idx], is_last=(bar_idx == n - 1))
