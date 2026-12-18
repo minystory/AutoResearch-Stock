@@ -29,11 +29,14 @@ from trading_engine.portfolio.portfolio_snapshot import PortfolioSnapshot
 from trading_engine.risk.risk_manager import RiskManager
 from trading_engine.risk.risk_models import (
     MarketSnapshot,
-    PortfolioSnapshot as RiskPortfolioSnapshot,
     ProposedOrder,
     RiskCheckRequest,
     RiskConfig,
 )
+from trading_engine.risk.risk_models import (
+    PortfolioSnapshot as RiskPortfolioSnapshot,
+)
+from trading_engine.strategy.market_state import RegimeGate
 
 logger = logging.getLogger(__name__)
 
@@ -101,28 +104,24 @@ class BacktestEngine:
         timeline: list[datetime],
         get_bar: Callable[[str, datetime], ExecutionBar],
         get_signal: Callable[[str, datetime], Any] | None = None,
+        get_regime: Callable[[datetime], RegimeGate | None] | None = None,
     ) -> BacktestResult:
         pending_orders: list[OrderIntent] = []
 
         for ts in timeline:
             # 1. 이전 주문 체결 (§10 step 1-2)
-            for order in pending_orders:
-                bar = get_bar(order.symbol, ts)
-                status, fill, _ = self._execution.execute(order, bar)
-                if status == ExecutionStatus.FILLED and fill:
-                    try:
-                        if fill.side.name == "BUY":
-                            self._portfolio.apply_buy(fill)
-                        else:
-                            self._portfolio.apply_sell(fill)
-                    except (InsufficientCashError, PositionNotFoundError, ExcessiveSellError) as e:
-                        logger.warning("order skipped: %s %s (%s)", order.order_id, order.symbol, e)
+            self._fill_pending_orders(pending_orders, get_bar, ts)
             pending_orders.clear()
 
             # 2. MTM (§10 step 4)
             self._record_equity(ts)
 
             # 3. 전략 신호 (§10 step 5)
+            regime = get_regime(ts) if get_regime is not None else None
+            if regime is not None and regime.forced_reduce_pct >= 1.0:
+                pending_orders.extend(self._crisis_sell_orders(ts))
+                continue
+
             if get_signal:
                 for symbol in self._config.symbols:
                     signal = get_signal(symbol, ts)
@@ -133,18 +132,21 @@ class BacktestEngine:
                     action = signal.action.value
 
                     if action == "BUY":
+                        base_qty = _resolve_buy_qty(regime)
+                        if base_qty <= 0:
+                            continue
                         order = OrderIntent(
                             order_id=f"{symbol}-B-{ts.isoformat()}",
                             symbol=symbol,
                             side=Side.BUY,
-                            quantity=Decimal("10"),
+                            quantity=base_qty,
                         )
                         decision = self._risk.evaluate(
                             RiskCheckRequest(
                                 order=ProposedOrder(
                                     symbol=symbol,
                                     side=Side.BUY,
-                                    quantity=Decimal("10"),
+                                    quantity=base_qty,
                                     estimated_price=bar.open,
                                 ),
                                 portfolio=_to_risk_snapshot(
@@ -185,6 +187,39 @@ class BacktestEngine:
             equity_curve=list(self._equity_curve),
         )
 
+    def _fill_pending_orders(
+        self,
+        pending_orders: list[OrderIntent],
+        get_bar: Callable[[str, datetime], ExecutionBar],
+        ts: datetime,
+    ) -> None:
+        for order in pending_orders:
+            bar = get_bar(order.symbol, ts)
+            status, fill, _ = self._execution.execute(order, bar)
+            if status == ExecutionStatus.FILLED and fill:
+                try:
+                    if fill.side.name == "BUY":
+                        self._portfolio.apply_buy(fill)
+                    else:
+                        self._portfolio.apply_sell(fill)
+                except (InsufficientCashError, PositionNotFoundError, ExcessiveSellError) as e:
+                    logger.warning("order skipped: %s %s (%s)", order.order_id, order.symbol, e)
+
+    def _crisis_sell_orders(self, ts: datetime) -> list[OrderIntent]:
+        orders: list[OrderIntent] = []
+        for symbol in self._config.symbols:
+            pos = self._portfolio.get_position(symbol)
+            if pos is not None and pos.quantity > 0:
+                orders.append(
+                    OrderIntent(
+                        order_id=f"{symbol}-CRISIS-{ts.isoformat()}",
+                        symbol=symbol,
+                        side=Side.SELL,
+                        quantity=pos.quantity,
+                    )
+                )
+        return orders
+
     def _record_equity(self, ts: datetime) -> None:
         snap = self._portfolio.snapshot(ts)
         self._equity_curve.append(
@@ -195,6 +230,16 @@ class BacktestEngine:
                 total_equity=snap.equity,
             )
         )
+
+
+def _resolve_buy_qty(regime: RegimeGate | None) -> Decimal:
+    """레짐 게이트의 진입 허용 여부와 최대 총노출 비율을 반영해 기본 주문 수량을 계산한다."""
+    if regime is None:
+        return Decimal("10")
+    if not regime.allow_new_entry or regime.max_gross_exposure <= 0.0:
+        return Decimal("0")
+    scale = Decimal(str(min(1.0, max(0.0, regime.max_gross_exposure))))
+    return (Decimal("10") * scale).to_integral_value()
 
 
 def _to_risk_snapshot(ps: PortfolioSnapshot) -> RiskPortfolioSnapshot:

@@ -104,3 +104,62 @@ def test_backtest_skip_on_insufficient_cash(caplog) -> None:
 
     assert result.final_equity > 0
     assert any("order skipped" in r.message for r in caplog.records)
+
+
+def test_backtest_core_regime_gate_blocks_scales_and_liquidates() -> None:
+    """get_regime 게이트가 진입 차단, 노출 축소(0.5), CRISIS 강제 청산을 수행한다."""
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    from trading_engine.execution.execution_models import ExecutionBar
+
+    t0 = NOW
+    t1 = NOW + timedelta(days=1)
+    t2 = NOW + timedelta(days=2)
+    t3 = NOW + timedelta(days=3)
+    timeline = [t0, t1, t2, t3]
+
+    capital = Decimal("10000000")
+    engine = BacktestEngine(
+        config=BacktestConfig(
+            initial_capital=capital,
+            start_date=t0,
+            end_date=t3,
+            symbols=["005930"],
+        ),
+        portfolio=PortfolioManager(capital),
+        execution=ExecutionSimulator(),
+    )
+
+    def _bar(symbol, ts):
+        return ExecutionBar(
+            symbol=symbol,
+            timestamp=ts,
+            open=Decimal("70000"),
+            high=Decimal("71000"),
+            low=Decimal("69000"),
+            close=Decimal("70000"),
+            volume=Decimal("100000"),
+        )
+
+    buy = SimpleNamespace(action=SimpleNamespace(value="BUY"))
+
+    def _signal(symbol, ts):
+        return buy if ts in (t0, t1) else None
+
+    regimes = {
+        t0: SimpleNamespace(allow_new_entry=False, max_gross_exposure=0.0, forced_reduce_pct=0.0),
+        t1: SimpleNamespace(allow_new_entry=True, max_gross_exposure=0.5, forced_reduce_pct=0.0),
+        t2: SimpleNamespace(allow_new_entry=False, max_gross_exposure=0.0, forced_reduce_pct=1.0),
+        t3: SimpleNamespace(allow_new_entry=False, max_gross_exposure=0.0, forced_reduce_pct=0.0),
+    }
+
+    result = engine.run(
+        timeline=timeline,
+        get_bar=_bar,
+        get_signal=_signal,
+        get_regime=regimes.get,
+    )
+    # t0은 차단, t1은 10 * 0.5 = 5주 매수(t2 체결), t2 CRISIS로 전량 매도 예약(t3 체결)
+    assert result.equity_curve[-1].invested_value == Decimal("0")
+    assert result.final_equity < capital  # 왕복 거래비용 차감 확인

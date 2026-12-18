@@ -11,12 +11,14 @@ import pandas as pd
 import pytest
 
 from scripts import audit_core_regime_alignment, step0_core_regime
+from src.backtest.engine import run_backtest
 from src.regime.core_regime import (
     DEFAULT_CORE_REGIME_CONFIG,
     CoreRegimeConfig,
     CoreRegimeState,
     EngineRegime,
     RegimeSnapshot,
+    build_regime_exposure_map,
     compute_market_features,
     evaluate_series,
     step_core_regime,
@@ -257,3 +259,83 @@ def test_confusion_percentages_and_audit_oos_guard(tmp_path: Path) -> None:
     assert "고원(Plateau)" in text
     assert "교차 정합성" in text
     assert "반분 IS" in text
+
+
+def test_build_regime_exposure_map_bounds() -> None:
+    """build_regime_exposure_map은 [0.0, 1.0] 범위의 날짜별 노출 맵을 반환한다."""
+    closes = [10_000.0 + i * 15.0 for i in range(230)]
+    df = _make_bench(closes)
+    exp_map = build_regime_exposure_map(df)
+    assert len(exp_map) == len(df)
+    assert all(0.0 <= v <= 1.0 for v in exp_map.values())
+    first_day = df.index[0].date()
+    last_day = df.index[-1].date()
+    assert exp_map[first_day] == 0.0
+    assert exp_map[last_day] > 0.0
+
+
+def test_run_backtest_core_regime_gate_blocks_and_liquidates() -> None:
+    """core_regime_market 연동 시 UNKNOWN 차단, 정상장 진입, CRISIS 다음날 시가 청산을 검증한다."""
+    n_days = 260
+    dates = pd.bdate_range(start="2020-01-01", periods=n_days)
+    # 기준 지수: 225일까지 완만 상승 -> 226일 -7% 급락(CRISIS)
+    bench_closes = [10_000.0 + i * 12.0 for i in range(n_days)]
+    bench_closes[226] = bench_closes[225] * 0.93
+    for j in range(227, n_days):
+        bench_closes[j] = bench_closes[226] * 0.99
+    bench = pd.DataFrame(
+        {
+            "open": bench_closes,
+            "high": [c * 1.005 for c in bench_closes],
+            "low": [c * 0.995 for c in bench_closes],
+            "close": bench_closes,
+            "volume": [1_000_000.0] * n_days,
+        },
+        index=dates,
+    )
+
+    # 개별주: 220일까지 완만 상승(> MA200 유지) 후 3일 급락(RSI2 < 15 & R5 < -3%) 유발
+    stock_closes = [50_000.0 + i * 100.0 for i in range(n_days)]
+    for k in range(221, 224):
+        stock_closes[k] = stock_closes[k - 1] * 0.98
+    for k in range(224, n_days):
+        stock_closes[k] = stock_closes[k - 1] * 1.002
+    stock_df = pd.DataFrame(
+        {
+            "open": stock_closes,
+            "high": [c * 1.01 for c in stock_closes],
+            "low": [c * 0.99 for c in stock_closes],
+            "close": stock_closes,
+            "volume": [500_000.0] * n_days,
+        },
+        index=dates,
+    )
+    universe = {ts.date(): ["005930"] for ts in dates[210:]}
+
+    out_plain = run_backtest(
+        {"005930": stock_df},
+        universe,
+        capital=20_000_000,
+        use_kmomentum=True,
+        strategy="short_reversion",
+        core_regime_market=None,
+    )
+    out_gated = run_backtest(
+        {"005930": stock_df},
+        universe,
+        capital=20_000_000,
+        use_kmomentum=True,
+        strategy="short_reversion",
+        core_regime_market=bench,
+        core_regime_config=DEFAULT_CORE_REGIME_CONFIG,
+    )
+    assert out_plain.summary.total_trades >= 1
+    assert out_gated.summary.total_trades >= 1
+    # CRISIS 발생일(dates[226]) 다음날 시가(dates[227])에 강제 청산(PORTFOLIO_STOP) 확인
+    crisis_next_day = dates[227].date()
+    assert any(
+        t.exit_date == crisis_next_day and t.exit_reason.value == "portfolio_stop"
+        for t in out_gated.trades
+    )
+    # 227일 이후(BEAR/CRISIS) 신규 진입 0건
+    assert all(t.entry_date <= dates[226].date() for t in out_gated.trades)

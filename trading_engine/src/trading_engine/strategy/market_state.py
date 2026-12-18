@@ -17,3 +17,16 @@ class MarketStateDetector(Protocol):
     """
 
     def detect(self, bar_data: dict) -> MarketState: ...
+
+
+class RegimeGate(Protocol):
+    """공용 기본 엔진 레짐 게이트 인터페이스 (덕타이핑 호환)."""
+
+    @property
+    def allow_new_entry(self) -> bool: ...
+
+    @property
+    def max_gross_exposure(self) -> float: ...
+
+    @property
+    def forced_reduce_pct(self) -> float: ...

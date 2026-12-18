@@ -58,6 +58,12 @@ from src.regime.state import (
 )
 from src.portfolio.allocation import AllocationTarget, AllocatorConfig
 from src.portfolio.risk import PortfolioRiskManager, RiskAction, RiskDecision
+from src.regime.core_regime import (
+    DEFAULT_CORE_REGIME_CONFIG,
+    CoreRegimeConfig,
+    RegimeSnapshot,
+    evaluate_series,
+)
 from src.regime.state_machine import RegimeState, scan_regimes
 from src.backtest.summary import (
     BacktestOutput,
@@ -232,6 +238,8 @@ def run_backtest(
     year_tax_table: bool = False,
     allocator: AllocatorConfig | None = None,
     strategy_params: dict[str, float] | None = None,
+    core_regime_market: pd.DataFrame | None = None,
+    core_regime_config: CoreRegimeConfig | None = None,
 ) -> BacktestOutput:
     """Run a full backtest over multi-stock OHLCV data.
 
@@ -323,6 +331,17 @@ def run_backtest(
         allocator_states = scan_regimes(allocator.market, all_dates, allocator.machine)
         allocator_risk = allocator.risk_factory()
 
+    # CoreRegimeEngine 사전 계산: D일 종가 확정 스냅샷 (D+1 시가 집행).
+    core_snaps: dict[date, RegimeSnapshot] = {}
+    if core_regime_market is not None:
+        core_snaps = {
+            snap.asof: snap
+            for snap in evaluate_series(
+                core_regime_market,
+                cfg=core_regime_config or DEFAULT_CORE_REGIME_CONFIG,
+            )
+        }
+
     _stop_debug: list[dict] = [] if debug_stops else []
     _equity_debug: list[dict] = [] if debug_equity else []
     _cumulative_realized_pnl: int = 0
@@ -366,6 +385,19 @@ def run_backtest(
                 positions_value_prev += value
                 key = pos.km_strategy or strategy
                 strategy_values[key] = strategy_values.get(key, 0.0) + value
+            if equity[-1] > 0:
+                prev_exposure = positions_value_prev / equity[-1]
+
+        core_snap = core_snaps.get(prev_date) if core_regime_market is not None else None
+        core_block = core_regime_market is not None and (
+            core_snap is None
+            or not core_snap.allow_new_entry
+            or core_snap.max_gross_exposure <= 0.0
+        )
+        core_crisis = core_snap is not None and core_snap.forced_reduce_pct >= 1.0
+        if core_regime_market is not None and allocator is None:
+            for pos in positions:
+                positions_value_prev += _position_value(pos, prices, prev_date)
             if equity[-1] > 0:
                 prev_exposure = positions_value_prev / equity[-1]
 
@@ -490,6 +522,13 @@ def run_backtest(
                 exit_close = int(df["close"].iloc[-1])
                 if exit_close > 0:
                     signal = ExitSignal(ExitReason.PORTFOLIO_STOP, exit_close)
+
+            # CoreRegimeEngine CRISIS: 전일 확정 위기 시 당일 시가로 강제 청산.
+            if core_crisis:
+                crisis_open = int(df["open"].iloc[-1]) if "open" in df.columns else 0
+                crisis_px = crisis_open if crisis_open > 0 else int(df["close"].iloc[-1])
+                if crisis_px > 0:
+                    signal = ExitSignal(ExitReason.PORTFOLIO_STOP, crisis_px)
 
             if debug_stops:
                 prev_close = df["close"].shift(1)
@@ -628,7 +667,7 @@ def run_backtest(
             for code in today_codes:
                 if code in {p.code for p in positions}:
                     continue
-                if alloc_block:
+                if alloc_block or core_block:
                     continue
                 # 같은 날 이미 집행한 매수까지 반영해 목표 노출을 재검사한다.
                 if (
@@ -637,6 +676,13 @@ def run_backtest(
                     and equity[-1] > 0
                     and (positions_value_prev + intraday_buy_value) / equity[-1]
                     >= alloc_target.exposure
+                ):
+                    continue
+                if (
+                    core_snap is not None
+                    and equity[-1] > 0
+                    and (positions_value_prev + intraday_buy_value) / equity[-1]
+                    >= core_snap.max_gross_exposure
                 ):
                     continue
                 if len(positions) >= max_positions:
@@ -833,6 +879,8 @@ def run_backtest(
                     )
                 else:
                     qty = int((risk_budget * ap["position_scale"]) // stop_dist)
+                    if core_snap is not None:
+                        qty = int(qty * core_snap.max_gross_exposure)
                 if qty <= 0:
                     # 슬롯 배정액보다 주가가 높으면 주문 자체가 성립하지 않는다.
                     # 기회 부족과 단가 제약을 분리 계측한다.
@@ -884,6 +932,15 @@ def run_backtest(
                     > alloc_target.exposure * equity[-1]
                 ):
                     continue
+                if (
+                    core_snap is not None
+                    and equity[-1] > 0
+                    and positions_value_prev
+                    + intraday_buy_value
+                    + buy_price * qty
+                    > core_snap.max_gross_exposure * equity[-1]
+                ):
+                    continue
 
                 # allocator: 전략 leg 상한(전일 종가 평가액 기준) 초과 주문은 건너뛴다.
                 if allocator is not None and alloc_target is not None:
@@ -918,13 +975,14 @@ def run_backtest(
                     anchor_date=anchor_date,
                 ))
                 _cash -= buy_price * qty
-                if allocator is not None:
+                if allocator is not None or core_snap is not None:
                     # 같은 날 후속 진입이 leg·노출 상한을 보도록 즉시 누적한다.
                     spent = buy_price * qty
                     intraday_buy_value += spent
-                    strategy_values[km_strategy] = (
-                        strategy_values.get(km_strategy, 0.0) + spent
-                    )
+                    if allocator is not None:
+                        strategy_values[km_strategy] = (
+                            strategy_values.get(km_strategy, 0.0) + spent
+                        )
 
         # ── CoreOverlay: 목표 대비 잔여 여유가 1주 이상이면 당일 시가에 매수 ──
         if (

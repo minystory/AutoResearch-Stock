@@ -431,3 +431,15 @@ def evaluate_series(
         )
         snapshots.append(snap)
     return snapshots
+
+
+def build_regime_exposure_map(
+    bench: pd.DataFrame,
+    cfg: CoreRegimeConfig = DEFAULT_CORE_REGIME_CONFIG,
+    breadth_60: pd.Series | None = None,
+) -> dict[date, float]:
+    """``D``일 기준 ``max_gross_exposure`` 맵을 반환해 포트폴리오 백테스트에 바로 연결한다."""
+    return {
+        snap.asof: float(max(0.0, min(1.0, snap.max_gross_exposure)))
+        for snap in evaluate_series(bench, cfg=cfg, breadth_60=breadth_60)
+    }
