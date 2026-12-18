@@ -47,4 +47,7 @@
 - 데이터 manifest: ETF 캐시(IS sealed) 사용, 러너가 SHA-256 기록.
 
 ## 10. 결과
-- 평가 후 append.
+- 실행일: 2026-12-18 (IS 1-Run, OOS 미열람)
+- 결과: **Stage 1 FAIL (`6/7` PASS, `G0 4/4`)** — `Net +42.45%`, `CAGR +4.68%`, `Sharpe 1.09 (raw 1.0876)`, `MDD -7.05%`, `33거래`, 승률 `51.5%`, `PF 2.95`, 비용 `4,475,597원`, 평균보유 `37.3일`; G1 `+1.4731% (n=45)`, G2 PASS, G3 `cost_2x +30.50% / SR 0.82`, G4 지터 `[26.98, 38.24, 42.16, 40.21]`, G5 플라시보 최대 raw `0.3119 < 1.0876`, G6 `alpha_ann +4.06% / alpha_t 2.2724`, **G7 Block WFO `6/14 (0.4286) < 0.50` FAIL**. `DSR(43) = 0.7859`, `n_trials = 43`.
+- 판정: **Stage 1 FAIL → `closed`** (`failures=["block_wfo<0.5"]`), OOS 미열람.
+- 후속 조치: `h022-is-20261218.{md,json}` 기록, `experiment_ledger.jsonl` 43행 append, `hypothesis-registry.md` 갱신.

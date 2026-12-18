@@ -1,0 +1,121 @@
+{
+  "hypothesis_id": "H-022",
+  "arm_name": "h022_krx_etf_cci9_a2_regime_ma120_single100",
+  "mode": "is_only",
+  "start": "2016-04-01",
+  "end": "2023-12-31",
+  "stage1_passed": false,
+  "stage2_passed": false,
+  "not_tested": [
+    "oos_not_evaluated"
+  ],
+  "n_trials": 43,
+  "dsr": 0.7859,
+  "git_commit": "2f92ca3",
+  "config_fingerprint": "88e0b62dd96e679d4fe89aec824ede38de5f230e22e3d81fb6d102026ad13d80",
+  "strategy_fingerprint": "f6a86452c2515082e2b005fab5b8efa5a807601ce3232944a9b3d018c6429f77",
+  "data_manifest_sha256": {
+    "102110": "1a3252fee2e98d851660b2b09b5d83194862dffa9a9d287ce034c9f83d94dcbc",
+    "069500": "20378a92b0a316a5ed18bff9652bc5918cf4b161b59ba92df3842d0d597c226e",
+    "229200": "e7d5b10668d75b8d7fc4c9a71b8d86850d063360ce29f654d84cc1876de32e29",
+    "130730": "ec4999c97ccba5cf36102562e3c172e62584d5822da1de2d4e80f7c0eb6c675b"
+  },
+  "raw_signal_count": 46,
+  "g0": {
+    "prefix_invariance_ok": true,
+    "state_integrity_ok": true,
+    "cost_double_count_ok": true,
+    "reentry_gap_ok": true
+  },
+  "summary": {
+    "net_return_pct": 42.45,
+    "cagr_pct": 4.68,
+    "sharpe_ratio": 1.09,
+    "raw_sharpe": 1.0876,
+    "sortino_ratio": 0.62,
+    "profit_factor": 2.95,
+    "max_drawdown_pct": -7.05,
+    "total_trades": 33,
+    "hit_ratio_pct": 51.5,
+    "avg_hold_days": 37.27272727272727,
+    "total_fees_krw": 4475597
+  },
+  "gates": {
+    "g1_spread": true,
+    "g2_risk": true,
+    "g3_cost2x": true,
+    "g4_jitter": true,
+    "g5_placebo": true,
+    "g6_alpha": true,
+    "g7_wfo": false
+  },
+  "failures": [
+    "block_wfo<0.5"
+  ],
+  "spread_20d_pct": 1.4731,
+  "n_sig": 45,
+  "n_inactive": 4299,
+  "cost_2x_net_pct": 30.5,
+  "cost_2x_sharpe": 0.82,
+  "jitter_rets": [
+    26.98,
+    38.24,
+    42.16,
+    40.21
+  ],
+  "placebo_max_raw_sharpe": 0.3119,
+  "attribution": {
+    "alpha_annualized": 0.04062426701031275,
+    "alpha_t_stat": 2.2724066194634456,
+    "residual_edge_ratio": 0.9747923212154844,
+    "r_squared": 0.09976375939184956,
+    "beta_market": 0.07995149129731273,
+    "observation_count": 1905.0,
+    "verdict": "RESIDUAL_FRAGILE"
+  },
+  "wfo_pos": 6,
+  "wfo_n": 14,
+  "wfo_ratio": 0.4286,
+  "regime_breakdown": {
+    "NORMAL_TREND": {
+      "trades": 2,
+      "win_rate_pct": 0.0,
+      "avg_return_pct": -4.05,
+      "regime_sharpe": 2.84
+    },
+    "NORMAL_RANGE": {
+      "trades": 31,
+      "win_rate_pct": 54.8,
+      "avg_return_pct": 2.69,
+      "regime_sharpe": 1.62
+    }
+  },
+  "exit_reason_counts": {
+    "trend_exhaust": 13,
+    "stop_loss": 8,
+    "take_profit": 5,
+    "time_stop": 6,
+    "early_fail": 1
+  },
+  "diagnostics": {
+    "lockout_rejected": 4,
+    "geometry_skipped": 0,
+    "no_next_bar": 0,
+    "untradable_entry_skipped": 0,
+    "halt": 0,
+    "stale": 0,
+    "entries": 33,
+    "scale_in_2_fills": 0,
+    "scale_in_3_fills": 0,
+    "tp1_partial_exits": 14,
+    "stop_loss_exits": 8,
+    "time_stop_exits": 6,
+    "trailing_exits": 13,
+    "floor_exits": 5,
+    "kill_switch_triggers": 3,
+    "kill_switch_exits": 0,
+    "forced_exits": 1,
+    "locked_cap_entries": 0,
+    "gap_emergency_exits": 0
+  }
+}
