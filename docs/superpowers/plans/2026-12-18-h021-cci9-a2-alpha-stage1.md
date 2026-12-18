@@ -8,12 +8,12 @@
 
 **Tech Stack:** Python 3.13+, pandas, numpy, pytest, ruff, mypy.
 
-**Spec:** `docs/research/h021-krx-top150-value-flow-rs-cci9-a2-prereg-20261218.md`
+**Spec:** `docs/research/h021-krx-top150-value-flow-rsi2-cci9-a2-prereg-20261218.md`
 
 ## Global Constraints
 
 - `n_trials = 42` (one ledger row append), OOS `2024+` sealed via `--allow-oos` fail-closed.
-- Frozen values: `CCI9[D-1] <= -100`, `CCI9[D] > -100`, `CCI9[D] > -50`; `bp_pct >= 0.60`; `flow20_pct <= 0.80`; `rs60_pct >= 0.50`; `MA20 > MA20[-5]`; `Close > MA60`; `CoreRegime v2 allow_new_entry` & `max_gross_exposure >= 0.60`; `w_max=0.34`, `single_100`; 2-stage ATR H-017 defaults.
+- Frozen values: `CCI9[D-1] <= -100`, `CCI9[D] > -100`, `CCI9[D] > -50`; `bp_pct >= 0.60`; `flow20_pct <= 0.80`; `rsi2_ratio >= 0.50`; `MA20 > MA20[-5]`; `Close > MA60`; `CoreRegime v2 allow_new_entry` & `max_gross_exposure >= 0.60`; `w_max=0.34`, `single_100`; 2-stage ATR H-017 defaults.
 - Cost: `commission=0.00015`, `slippage=0.002`, `sell_tax=0.0025`, `cost_2x` doubles all.
 
 ## Review Focus
