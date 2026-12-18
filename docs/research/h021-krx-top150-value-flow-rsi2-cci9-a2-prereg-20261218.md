@@ -100,14 +100,14 @@
 - 가설 기각 시: Stage 1 실패 시 `closed` 처리, OOS 미열람 유지, 원장 1행 기록 후 종료.
 
 ## 9. 코드·설정 fingerprint
-- git commit: (동결 코드 커밋은 Stage 1 리포트 `git_commit` 및 `h021-is-20261218.json`에 기록)
-- config hash: `scripts/run_h021.py`의 `config_fingerprint` (JSON SHA-256)
+- git commit: `61ff693`
+- config hash: `4279c2c93fb88006ae7f8161370cf7d30d9c9bc00eaaea1349ac6972ae0d4b41`
 - 데이터 manifest SHA-256:
-  - `pit_mcap_h005_is.json`: 실행 시 `sha256` 기록
-  - `dart_pit_qmj_h005_is.json`: 실행 시 `sha256` 기록
+  - `pit_mcap_h005_is.json`: `11a793bc9ab88c317a541921ba6ee2d2cd6500ac064a07c310f411bb1c4be2e4`
+  - `dart_pit_qmj_h005_is.json`: `fdd2a82da8ac785c33380b0b1fe226b786fa4f0cf23cae3ef1f1b78f7952ba9f`
 
 ## 10. 결과 (평가 후 append)
-- 실행일:
-- 결과:
-- 판정:
-- 후속 조치:
+- 실행일: 2026-12-18 (IS 1-Run, OOS 미열람)
+- 결과: **Stage 1 PASS (`7/7` 게이트, G0 4/4)** — `Net +168.14%`, `CAGR +13.59%`, `Sharpe 1.13 (raw 1.1301)`, `Sortino 0.92`, `PF 3.52`, `MDD -11.93%`, `93거래`, 승률 `54.8%`, 평균보유 `28.5일`, 비용 `12,626,315원`; `cost_2x +135.79% / SR 0.98`; G1 추세 스프레드 `+2.2711% (n=105)`; G4 지터 `[137.44, 167.91, 176.52, 167.14]`; G5 플라시보 최대 raw SR `0.1446` vs 전략 `1.1301`; G6 `alpha_ann +12.649% / alpha_t 2.7716 / beta 0.127`; G7 Block WFO `9/14 (0.6429)`; `DSR(42) = 0.8327`; 레짐 분해 `NORMAL_TREND 12거래 승률 66.7% 평균 +5.01% SR 3.64 / NORMAL_RANGE 81거래 승률 53.1% 평균 +3.21% SR 1.26`.
+- 판정: **Stage 1 PASS** (`H-021`, `n_trials = 42`). Stage 2 보류 (`oos_not_evaluated`). Stage 2 선행 조건: 운영자 승인 + 코드/설정 동결(`0줄 수정`) 후 1회 OOS 평가. **주의**: `DSR 0.8327 < 0.95`로 Stage 2 DSR 실패 가능성 존재.
+- 후속 조치: `h021-is-20261218.{md,json}` 기록, `experiment_ledger.jsonl` 42행 append, `hypothesis-registry.md` 갱신. Stage 2 진행 여부는 운영자 승인 대기.

@@ -2,6 +2,27 @@
 
 ---
 
+## [2026-12-18] 작업자: AI Agent — H-021 PIT 가치·수급배제·RSI2 ratio + CCI9 A2 Stage 1 IS PASS
+
+### 변경 파일
+- `src/research/h021_signals.py`, `scripts/run_h021.py`, `tests/test_h021.py` — H-021 인과 신호(CCI9 A2 + DART PIT B/P + 수급과열 배제 + RSI2 ratio + CoreRegime v2) 및 공식 Stage 1 러너·테스트
+- `docs/research/h021-krx-top150-value-flow-rsi2-cci9-a2-prereg-20261218.md` — H-021 사전 등록 명세(§9 지문·§10 결과 포함)
+- `docs/research/h021-is-20261218.{md,json}` — 공식 Stage 1 IS 검증 리포트
+- `docs/research/experiment_ledger.jsonl` — `42`행 append (`H-021`, `is_only`, `stage1_passed=true`, `n_trials=42`, `dsr=0.8327`)
+- `docs/research/hypothesis-registry.md` — H-021 `Stage1 PASS` / Stage2 보류 갱신
+
+### 작업 내용 (What)
+- 0-trial 스크리닝으로 CCI9 A2(`<= -100` 후 `> -100` 재돌파, `> -50` 확인) + PIT `B/P` 상위 40% + 20일 수급과열 상위 20% 배제 + `RSI2 ratio >= 0.50`(2일 평균 상승폭/하락폭 비율) + `MA20` 상승·`Close > MA60` + `CoreRegime v2` 노출하한(`>=0.60`) + `single_100`/`w_max=0.34`·2단 ATR 구조를 동결.
+- 공식 모듈 구현 전 변수명 충돌(`rs`가 RSI2 ratio로 덮어씌워진 오류)을 감사에서 발견해 `RS60`을 제거하고 `RSI2 ratio`로 정정·재현 검증 후 커밋(`61ff693`).
+- Stage 1 IS 1-Run 결과 **`7/7` PASS + G0 `4/4`**: `Net +168.14%`, `CAGR +13.59%`, `Sharpe 1.13`, `MDD -11.93%`, `93거래`(승률 `54.8%`, PF `3.52`, 비용 `12.63M`), `cost_2x +135.79%`(SR `0.98`), G1 `+2.2711% (n=105)`, G4 지터 `[137.44, 167.91, 176.52, 167.14]`, G5 플라시보 최대 raw SR `0.1446 < 1.1301`, G6 `alpha_ann +12.65% / alpha_t 2.77`, G7 WFO `9/14 (0.6429)`; `DSR(42)=0.8327`; OOS `2024+` 미열람.
+
+### 사이드 이펙트 검토
+- [x] 원장 정확히 1행 추가 (`41 → 42`행, `n_trials=42`), OOS 미열람
+- [x] `pytest tests/test_h021.py` `5 passed`, `ruff`·`mypy` 0 errors
+- [x] Stage 2는 운영자 승인·동결 전까지 미실행 (`stage2_passed=false`, `not_tested=["oos_not_evaluated"]`)
+
+---
+
 ## [2026-12-18] 작업자: AI Agent — `CoreRegimeEngine v2` 엔진 연동 · 통합 명세서 · `H-018`~`H-020` Stage 1 IS 평가 (`closed`)
 
 ### 변경 파일
