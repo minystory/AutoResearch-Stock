@@ -2,6 +2,35 @@
 
 ---
 
+## [2026-12-20] 작업자: AI Agent — H-023 Stage 2 OOS·홀드아웃 Stage2 PASS (paper_only)
+
+### 변경 파일
+- `docs/research/h023-stage2-20261220.{md,json}` — 공식 Stage 2 전 구간/홀드아웃 검증 리포트
+- `docs/research/experiment_ledger.jsonl` — `45`행 append (`H-023`, `oos_holdout`, `executor_mode="paper_only"`, `stage1_passed=true`, `stage2_passed=true`, `n_trials=45`, `dsr=0.9931`, `failures=[]`)
+- `docs/research/h023-krw-cash-core-us-etf-cci9-a2-prereg-20261219.md` — 상태 `Stage2 PASS` 갱신, §10 Stage2 결과 append
+- `docs/research/hypothesis-registry.md` — H-023 `Stage2 PASS (paper_only, frozen)` 갱신, OOS 사용 이력 추가
+- `docs/research/h023-review-20261220.md`, `docs/decisions/ADR-036.md` — 리뷰 처리 결과·Stage2 결과 반영
+- `DEVLOG.md` — 본 항목 기록
+
+### 작업 내용 (What)
+- `scripts/run_h023_stage2.py --allow-oos`로 전 구간(`2016-04-01 ~ 2026-12-02`) 및 홀드아웃(`2024-01-01 ~ 2026-12-02`) 1-Run 실행: 전 구간 `Net +26.75%`, `CAGR +2.25%`, `Sharpe 1.51`, `MDD -3.83%`, `109거래`(승률 `60.6%`, PF `1.70`, 비용 `1,692,331원`), `DSR(45)=0.9931 >= 0.95`, Full WFO `16/19 (0.8421)`, `not_tested=[]`, `alpha_ann +2.351%/t=5.0908`; 홀드아웃 `Net +9.76%`, `CAGR +3.25%`, `Sharpe 1.90`, `MDD -1.33%`, `38거래`(승률 `65.8%`, PF `1.86`, 비용 `533,760원`).
+- Stage2 판정 **PASS** (`Stage1 전건 + DSR + Full WFO + not_tested=[] + Holdout Net/Sharpe + paper_only`); Full/Holdout G0 모두 `True`, ATR14>0 `158/158`, 동결 코드 해시 `11df21ba…`/`dde03cda…` 0줄 수정.
+- 리뷰 지적사항 처리: Stage2 별도 러너, ATR 전수 감사, Step0 fail-closed/logging, DEVLOG/ADR 보완; Stage1 원장 44행은 불변.
+
+### 작업 이유 (Why)
+- 사람의 "리뷰후 진행 승인"에 따라 2축 리뷰·사전 데이터 감사를 완료한 뒤 OOS 정책 v2.0의 Stage2 1-Run을 수행했다. OOS는 1회 소비 완료되어 사후 튜닝·재분할은 금지된다.
+
+### 사이드 이펙트 검토
+- [x] 원장 정확히 1행 추가 (`44 → 45`행, `n_trials=45`), OOS `2024-01-01~2026-12-02` 1회 사용 완료
+- [x] `pytest tests/test_h023.py tests/test_h023_stage2.py tests/test_h021.py tests/test_h022.py` `20 passed`; 신규 파일 `ruff`·`mypy` 0 errors
+- [x] 동결 전략/Stage1 러너 0줄 수정, `executor_mode="paper_only"` 기록
+- [x] Stage2 PASS에 따른 추가 평가·튜닝 없음
+
+### 미완료 / 다음 작업
+- H-023은 `Stage2 PASS (paper_only, frozen)`로 연구 루프 종료. 실시간 페이퍼 트레이딩/운영 전환은 별도 승인·검토 사항.
+
+---
+
 ## [2026-12-20] 작업자: AI Agent — H-023 2축 리뷰 보완 및 Stage 2 OOS 러너 준비
 
 ### 변경 파일
@@ -26,7 +55,7 @@
 - [x] Stage2 실행은 리뷰·테스트·커밋 후 1회만 수행
 
 ### 미완료 / 다음 작업
-- `scripts/run_h023_stage2.py --allow-oos` 공식 Stage2 1-Run 실행 및 원장 45행·리포트·registry/DEVLOG/prereg 갱신
+- Stage2 공식 1-Run 실행 완료 — 결과는 상단 `[2026-12-20] H-023 Stage 2 OOS·홀드아웃 Stage2 PASS` 항목 참조
 
 ---
 

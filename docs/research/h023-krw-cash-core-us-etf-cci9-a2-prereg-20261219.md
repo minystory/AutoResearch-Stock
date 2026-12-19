@@ -1,16 +1,16 @@
 # H-023 사전 등록 명세: KOSEF 단기자금 코어 + 미국 ETF `CCI9 A2`·`CoreRegime v2`·2단 ATR 위성
 
 - **ID**: `H-023` (`h023_krw_cash_core_us_etf_cci9_a2_single100`)
-- **상태**: `registered` (Step0 완료, 공식 Stage 1 IS 1-Run 대기; OOS `2024+` 미열람)
+- **상태**: `Stage2 PASS (paper_only, frozen)` — Stage 1 IS PASS(2026-12-19), Stage 2 Full/OOS PASS(2026-12-20, OOS 1회 사용 완료)
 - **작성일**: 2026-12-19 (KST)
-- **기반 모듈**: [h023_signals.py](../../src/research/h023_signals.py), [run_h023.py](../../scripts/run_h023.py), [h023-step0-20261219.md](./h023-step0-20261219.md)
+- **기반 모듈**: [h023_signals.py](../../src/research/h023_signals.py), [run_h023.py](../../scripts/run_h023.py), [run_h023_stage2.py](../../scripts/run_h023_stage2.py), [h023-step0-20261219.md](./h023-step0-20261219.md)
 
 ## 0. 식별자
 - ID: `H-023` (`h023_krw_cash_core_us_etf_cci9_a2_single100`)
 - 제목: KOSEF 단기자금(`130730`) 70% 코어 + 미국 초유동성 ETF 4종(`SPY`·`QQQ`·`TLT`·`GLD`) 30% `CCI9 A2` 눌림목 위성 + `CoreRegime v2(SPY)` + `single_100` · 2단 ATR
 - 등록일: 2026-12-19
 - 작성자: AI Agent + Human Operator
-- 상태: `registered`
+- 상태: `Stage2 PASS (paper_only, frozen)`
 
 ## 1. 가설 (반증 가능)
 - 한 문장: 총자본의 70%를 KOSEF 단기자금 ETF(`130730`)에 첫 공통 IS 거래일 시가로 매수후보유하고, 30% 위성은 미국 초유동성 ETF 4종(`SPY`, `QQQ`, `TLT`, `GLD`)에서 Lambert `CCI(9)`가 `<= -100` 진입 후 `> -100`을 상향 돌파(A2)하며 `> -50` 회복·`Close > MA200`·`CoreRegimeEngine v2(SPY)` `allow_new_entry`·`ADTV20 >= 20억 원`을 충족할 때 D+1 시가 `single_100` + 2단 ATR로 관리하면, `102110` 대비 유의한 잔여 알파(`alpha_t >= 2.0`)와 Stage 1 7게이트·Stage 2 `DSR >= 0.95`를 달성한다.
@@ -139,3 +139,12 @@
 - DSR: `DSR(44) = 0.9314 < 0.95` (IS 기준; Stage 1 게이트 아님, Stage 2 심판 조건). `n_trials=44` (원장 43→44행, 1행 append), git commit `26c103b`, config fingerprint `e82d62b62c7e0c6b621c0efd4f1daecd45f59e2aa64789121a646bd38b923f85`.
 - 판정: **Stage 1 PASS**, Stage 2 미실행 (`not_tested=["oos_not_evaluated"]`) — OOS `2024+` 미열람. Stage 2는 사람의 별도 승인 후 동결 코드(`0줄 수정`)로 1회 평가.
 - 후속 조치: [h023-is-20261219.md](./h023-is-20261219.md), [h023-is-20261219.json](./h023-is-20261219.json) 기록; `experiment_ledger.jsonl` 44행; `hypothesis-registry.md` `Stage1 PASS` 갱신; `DEVLOG.md` 기록.
+
+### Stage 2 OOS 평가 (2026-12-20, 동결 코드 0줄·사람 승인 후 1-Run)
+- 리뷰: [h023-review-20261220.md](./h023-review-20261220.md), [ADR-036](../decisions/ADR-036.md). 동결 전략/Stage1 러너 해시 `11df21ba…`/`dde03cda…` 변경 0줄; 별도 Stage2 러너 `scripts/run_h023_stage2.py` 사용.
+- 전 구간(`2016-04-01 ~ 2026-12-02`): `Net +26.75%`, `CAGR +2.25%`, `Sharpe 1.51`, `MDD -3.83%`, `109거래`(승률 `60.6%`, PF `1.70`, 비용 `1,692,331원`), `DSR(45)=0.9931 >= 0.95`, Full Block WFO `16/19 (0.8421)`, `not_tested=[]`, `102110` 대비 `alpha_ann +2.351%/t=5.0908/beta 0.0012`.
+- 홀드아웃(`2024-01-01 ~ 2026-12-02`): `Net +9.76%`, `CAGR +3.25%`, `Sharpe 1.90`, `MDD -1.33%`, `38거래`(승률 `65.8%`, PF `1.86`, 비용 `533,760원`).
+- G0: Full/Holdout `state_integrity_ok`·`cost_double_count_ok`·`reentry_gap_ok` 모두 `True`; `ATR14>0` 전 표본 `158/158`(위반 0).
+- 데이터: 전 구간 full 원천(`krx_us_h012_full`, `krx_etf_oos`), 공통 `2,591`일/평가창 `2,534`일/홀드아웃 `688`일, 종료일 초과 FX `1`행 트림; IS 원천과 full 원천 overlap 전 컬럼 불일치 0.
+- 원장: `n_trials=45` (44→45행, `mode="oos_holdout"`, `executor_mode="paper_only"`, `failures=[]`), git `2dafde0`, config fingerprint `e82d62b6…`, strategy fingerprint `80d711bc…`.
+- 판정: **Stage 2 PASS** (`Stage1 전건 + DSR 0.9931 + Full WFO 16/19 + not_tested=[] + Holdout Net/Sharpe 통과 + paper_only`). OOS는 1회 사용 완료; 사후 튜닝·재분할 없음. 리포트 [h023-stage2-20261220.md](./h023-stage2-20261220.md) / [h023-stage2-20261220.json](./h023-stage2-20261220.json).
