@@ -2,6 +2,35 @@
 
 ---
 
+## [2026-12-20] 작업자: AI Agent — H-023 사후 정밀 리뷰(`closed` · 배치 보류) 및 H-024+ 현금성 코어 초과수익 게이트 보강
+
+### 변경 파일
+- `src/research/validation_v2.py` — `CashCoreExcessReport`, `evaluate_cash_core_excess`, `_annualized_sharpe` 추가(정적 현금성 코어 대비 초과수익 DSR 및 슬리브 단독 DSR/WFO 점검)
+- `tests/test_validation_v2_cash_excess.py` — 코어 희석 탐지·정상 통과·인덱스 정합성·fail-closed 단위 테스트 3종 추가
+- `docs/research/h023-critical-review-20261220.md` — H-023 IS/Full/Holdout 슬리브 분해·`102110` Kill-Switch 31회·`trading_engine/` 미지원 현황 정밀 리뷰 기록
+- `docs/decisions/ADR-037.md` — H-023 배치 보류(`closed`) 및 `H-024+` 현금성 코어 초과수익·자산군 정합 벤치마크 의무화 ADR
+- `docs/research/oos-policy-20261205.md`, `docs/research/hypothesis-prereg-template.md` — `§7` 코어 희석 차단 규율 및 사전 등록 템플릿 체크 추가
+- `docs/research/hypothesis-registry.md`, `docs/research/h023-krw-cash-core-us-etf-cci9-a2-prereg-20261219.md` — H-023 상태 `closed (Stage2 형식통과 · 배치 보류)` 갱신
+- `DEVLOG.md` — 본 항목 기록
+
+### 작업 내용 (What)
+- H-023 Stage 2 PASS에 대한 사후 정밀 리뷰 결과 `130730` 100% 보유(`+23.84%`, `rawSR 5.1407`, `DSR 0.9996`) 대비 H-023(`+26.75%`) 초과수익이 `excess_raw_sharpe=0.1569`, `excess_dsr=0.0413`(연 `+0.23%p`), 위성 단독 `DSR(45)=0.3984`에 불과한 코어 희석 착시임을 확인했다.
+- `validation_v2.py`에 `evaluate_cash_core_excess`를 추가해 `H-024+`부터 현금성 코어 결합 가설이 `Rf=0.0` 합산 DSR만으로 통과하지 못하도록 차단했다.
+- 동결 파일(`src/research/h023_signals.py`, `scripts/run_h023.py`), `scripts/step0_h023.py`(멀티종목 pooled median 산출 목적 `_fixed_horizon_values` 유지), 원장 45행은 불변 유지했다.
+
+### 작업 이유 (Why)
+- `H-023`의 형식적 Stage 2 PASS가 무위험 단기자금 코어 결합과 `102110` 벤치마크 불일치에서 비롯된 오탐이므로, 페이퍼/실전 배치 어댑터 개발을 보류하고 차기 가설 검증 게이트의 구조적 빈틈을 막기 위함이다(관련 ADR: `ADR-037`).
+
+### 사이드 이펙트 검토
+- [x] 동결 코드 `src/research/h023_signals.py`·`scripts/run_h023.py` 0줄 수정, `experiment_ledger.jsonl` 45행 불변
+- [x] 기존 `deflated_sharpe_ratio`·`evaluate_strategy_v2_gate` 시그니처·동작 하위 호환 유지
+- [x] `pytest` 23 passed, 변경 파이썬 파일 `ruff`·`mypy` 0 errors 확인
+
+### 미완료 / 다음 작업
+- 차기 신규 가설(`H-024+`)은 `ADR-037` 및 `oos-policy-20261205.md` §7 기준(초과수익 DSR 및 동일 자산군 벤치마크)에 따라 사전 등록 후 진행
+
+---
+
 ## [2026-12-20] 작업자: AI Agent — H-023 Stage 2 OOS·홀드아웃 Stage2 PASS (paper_only)
 
 ### 변경 파일

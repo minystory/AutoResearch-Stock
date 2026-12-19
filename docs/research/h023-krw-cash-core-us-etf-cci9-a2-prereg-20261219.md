@@ -1,7 +1,7 @@
 # H-023 사전 등록 명세: KOSEF 단기자금 코어 + 미국 ETF `CCI9 A2`·`CoreRegime v2`·2단 ATR 위성
 
 - **ID**: `H-023` (`h023_krw_cash_core_us_etf_cci9_a2_single100`)
-- **상태**: `Stage2 PASS (paper_only, frozen)` — Stage 1 IS PASS(2026-12-19), Stage 2 Full/OOS PASS(2026-12-20, OOS 1회 사용 완료)
+- **상태**: `closed (Stage2 형식통과 · 코어희석 착시로 배치 보류)` — Stage 1 IS PASS(2026-12-19), Stage 2 형식 PASS(2026-12-20, OOS 1회 사용 완료), 사후 정밀 리뷰·ADR-037 배치 보류(2026-12-20)
 - **작성일**: 2026-12-19 (KST)
 - **기반 모듈**: [h023_signals.py](../../src/research/h023_signals.py), [run_h023.py](../../scripts/run_h023.py), [run_h023_stage2.py](../../scripts/run_h023_stage2.py), [h023-step0-20261219.md](./h023-step0-20261219.md)
 
@@ -10,7 +10,7 @@
 - 제목: KOSEF 단기자금(`130730`) 70% 코어 + 미국 초유동성 ETF 4종(`SPY`·`QQQ`·`TLT`·`GLD`) 30% `CCI9 A2` 눌림목 위성 + `CoreRegime v2(SPY)` + `single_100` · 2단 ATR
 - 등록일: 2026-12-19
 - 작성자: AI Agent + Human Operator
-- 상태: `Stage2 PASS (paper_only, frozen)`
+- 상태: `closed (Stage2 형식통과 · 코어희석 착시로 배치 보류)`
 
 ## 1. 가설 (반증 가능)
 - 한 문장: 총자본의 70%를 KOSEF 단기자금 ETF(`130730`)에 첫 공통 IS 거래일 시가로 매수후보유하고, 30% 위성은 미국 초유동성 ETF 4종(`SPY`, `QQQ`, `TLT`, `GLD`)에서 Lambert `CCI(9)`가 `<= -100` 진입 후 `> -100`을 상향 돌파(A2)하며 `> -50` 회복·`Close > MA200`·`CoreRegimeEngine v2(SPY)` `allow_new_entry`·`ADTV20 >= 20억 원`을 충족할 때 D+1 시가 `single_100` + 2단 ATR로 관리하면, `102110` 대비 유의한 잔여 알파(`alpha_t >= 2.0`)와 Stage 1 7게이트·Stage 2 `DSR >= 0.95`를 달성한다.
@@ -148,3 +148,7 @@
 - 데이터: 전 구간 full 원천(`krx_us_h012_full`, `krx_etf_oos`), 공통 `2,591`일/평가창 `2,534`일/홀드아웃 `688`일, 종료일 초과 FX `1`행 트림; IS 원천과 full 원천 overlap 전 컬럼 불일치 0.
 - 원장: `n_trials=45` (44→45행, `mode="oos_holdout"`, `executor_mode="paper_only"`, `failures=[]`), git `2dafde0`, config fingerprint `e82d62b6…`, strategy fingerprint `80d711bc…`.
 - 판정: **Stage 2 PASS** (`Stage1 전건 + DSR 0.9931 + Full WFO 16/19 + not_tested=[] + Holdout Net/Sharpe 통과 + paper_only`). OOS는 1회 사용 완료; 사후 튜닝·재분할 없음. 리포트 [h023-stage2-20261220.md](./h023-stage2-20261220.md) / [h023-stage2-20261220.json](./h023-stage2-20261220.json).
+
+### 사후 정밀 리뷰 및 최종 판정 변경 (2026-12-20, [h023-critical-review-20261220.md](./h023-critical-review-20261220.md), [ADR-037](../decisions/ADR-037.md))
+- `evaluate_cash_core_excess(comb, core100, sat, n_trials=45)` 검증 결과 `excess_raw_sharpe=0.1569`, **`excess_dsr=0.0413`**, `satellite_raw_sharpe=0.6234`, **`satellite_dsr=0.3984`**, `failures=('excess_dsr<min', 'satellite_dsr<min', 'core_dilution_detected')`로 확인됐다(`Core100%` `130730` `+23.84%` 대비 10.67년 `+2.91%p`, 연 약 `+0.23%p` 초과수익).
+- 최종 판정: **`closed` (Stage 2 형식 통과 · 코어 희석 착시로 페이퍼/실전 배치 보류)** — 동결 코드·원장 불변 유지, `trading_engine/` 배치 어댑터 미개발.

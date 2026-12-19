@@ -356,3 +356,97 @@ def append_experiment_ledger(
     with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
     return count_ledger_trials(path)
+
+
+@dataclass(frozen=True, slots=True)
+class CashCoreExcessReport:
+    """현금성 코어 대비 초과수익 및 위험자산 슬리브 단독 검증 결과."""
+
+    excess_raw_sharpe: float
+    excess_dsr: float
+    satellite_raw_sharpe: float
+    satellite_dsr: float
+    satellite_wfo_ratio: float
+    passed: bool
+    failures: tuple[str, ...]
+
+
+def _annualized_sharpe(returns: Sequence[float]) -> float:
+    """일간 수익률 시퀀스에서 연율화 Sharpe 비율을 계산한다."""
+    values = [float(value) for value in returns if math.isfinite(float(value))]
+    if len(values) < MIN_DSR_OBSERVATIONS:
+        return 0.0
+    mean = sum(values) / len(values)
+    variance = sum((value - mean) ** 2 for value in values) / (len(values) - 1)
+    if variance <= VARIANCE_FLOOR:
+        return 0.0
+    return mean / math.sqrt(variance) * math.sqrt(TRADING_DAYS_PER_YEAR)
+
+
+def evaluate_cash_core_excess(  # noqa: PLR0913
+    combined_curve: pd.DataFrame,
+    cash_core_curve: pd.DataFrame,
+    satellite_curve: pd.DataFrame,
+    n_trials: int,
+    *,
+    min_dsr: float = 0.95,
+    min_wfo_ratio: float = 5.0 / 8.0,
+    block_days: int = 126,
+    purge_days: int = 5,
+) -> CashCoreExcessReport:
+    """정적 현금성 코어(`130730` 등) 결합에 의한 DSR·Sharpe 희석 착시를 점검한다."""
+    failures: list[str] = []
+    if (
+        combined_curve.empty
+        or cash_core_curve.empty
+        or "equity" not in combined_curve.columns
+        or "equity" not in cash_core_curve.columns
+    ):
+        excess_rets: list[float] = []
+    else:
+        comb_eq = pd.to_numeric(combined_curve["equity"], errors="coerce").astype(float)
+        core_eq = pd.to_numeric(cash_core_curve["equity"], errors="coerce").astype(float)
+        comb_eq.index = pd.to_datetime(comb_eq.index)
+        core_eq.index = pd.to_datetime(core_eq.index)
+        common = comb_eq.index.intersection(core_eq.index).sort_values()
+        comb_ret = comb_eq.loc[common].pct_change()
+        core_ret = core_eq.loc[common].pct_change()
+        excess_series = (comb_ret - core_ret).dropna()
+        excess_rets = [float(v) for v in excess_series if math.isfinite(float(v))]
+
+    if satellite_curve.empty or "equity" not in satellite_curve.columns:
+        sat_rets: list[float] = []
+    else:
+        sat_eq = pd.to_numeric(satellite_curve["equity"], errors="coerce").astype(float)
+        sat_series = sat_eq.pct_change().dropna()
+        sat_rets = [float(v) for v in sat_series if math.isfinite(float(v))]
+
+    excess_sr = _annualized_sharpe(excess_rets)
+    excess_dsr = deflated_sharpe_ratio(excess_rets, n_trials)
+    sat_sr = _annualized_sharpe(sat_rets)
+    sat_dsr = deflated_sharpe_ratio(sat_rets, n_trials)
+    sat_wfo = evaluate_block_wfo(
+        satellite_curve, block_days=block_days, purge_days=purge_days
+    )
+    sat_wfo_ratio = float(sat_wfo.positive_ratio)
+
+    if len(excess_rets) < MIN_DSR_OBSERVATIONS:
+        failures.append("excess_returns_insufficient")
+    if excess_dsr < min_dsr:
+        failures.append("excess_dsr<min")
+    if sat_dsr < min_dsr:
+        failures.append("satellite_dsr<min")
+    if sat_wfo.blocks_evaluated <= 0 or sat_wfo_ratio < min_wfo_ratio:
+        failures.append("satellite_wfo<min")
+    if excess_dsr < min_dsr and sat_dsr < min_dsr:
+        failures.append("core_dilution_detected")
+
+    return CashCoreExcessReport(
+        excess_raw_sharpe=excess_sr,
+        excess_dsr=excess_dsr,
+        satellite_raw_sharpe=sat_sr,
+        satellite_dsr=sat_dsr,
+        satellite_wfo_ratio=sat_wfo_ratio,
+        passed=not failures,
+        failures=tuple(failures),
+    )
