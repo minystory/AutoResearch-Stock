@@ -1,0 +1,145 @@
+{
+  "hypothesis_id": "H-023",
+  "arm_name": "h023_krw_cash_core_us_etf_cci9_a2_single100",
+  "mode": "is_only",
+  "start": "2016-04-01",
+  "end": "2023-12-31",
+  "stage1_passed": true,
+  "stage2_passed": false,
+  "not_tested": [
+    "oos_not_evaluated"
+  ],
+  "n_trials": 44,
+  "dsr": 0.9314,
+  "git_commit": "26c103b",
+  "config_fingerprint": "e82d62b62c7e0c6b621c0efd4f1daecd45f59e2aa64789121a646bd38b923f85",
+  "strategy_fingerprint": "80d711bcdb8bc791df50ad66f3746bcc8cfe353acdd2dcb47d5ab9a4575b96ab",
+  "data_manifest_sha256": {
+    "US_SPY": "c006f0c9a4c25f925b27ff08f5f1d054afc0c20dd2875483c7466f2c77838391",
+    "US_QQQ": "8fcb879cadc9fafdaa2ae7be7e0270340cc6c342994002277e0f3f44317dde20",
+    "US_TLT": "73dbb9dd63cd6b4332a3978033938dcb7e5089115114de76721c014826dd8fad",
+    "US_GLD": "fa27772e42316507f96502db05d15c0f0da34c134d4e83733d44221c238d3a4a",
+    "KRW_FX": "b385ea466f182319441fc1ca379a7b1b635446526ef0a23e256f855a48b28b82",
+    "CORE_130730": "ec4999c97ccba5cf36102562e3c172e62584d5822da1de2d4e80f7c0eb6c675b",
+    "BENCH_102110": "1a3252fee2e98d851660b2b09b5d83194862dffa9a9d287ce034c9f83d94dcbc"
+  },
+  "raw_signal_count": 102,
+  "g0": {
+    "prefix_invariance_ok": true,
+    "state_integrity_ok": true,
+    "cost_double_count_ok": true,
+    "reentry_gap_ok": true
+  },
+  "summary": {
+    "net_return_pct": 15.86,
+    "cagr_pct": 1.92,
+    "sharpe_ratio": 1.39,
+    "raw_sharpe": 1.3948,
+    "sortino_ratio": 1.07,
+    "profit_factor": 1.68,
+    "max_drawdown_pct": -3.83,
+    "total_trades": 71,
+    "hit_ratio_pct": 57.7,
+    "avg_hold_days": 28.323943661971832,
+    "total_fees_krw": 1058344
+  },
+  "satellite_summary": {
+    "net_return_pct": 21.4,
+    "sharpe_ratio": 0.62,
+    "max_drawdown_pct": -11.89,
+    "total_trades": 71,
+    "total_fees_krw": 1047919
+  },
+  "core_sleeve": {
+    "code": "130730",
+    "capital_krw": 35000000,
+    "weight": 0.7,
+    "qty": 417,
+    "cash_krw": 50396.0,
+    "fees_krw": 10425,
+    "start_equity_krw": 34989575.0,
+    "end_equity_krw": 39718355.0
+  },
+  "gates": {
+    "g1_spread": true,
+    "g2_risk": true,
+    "g3_cost2x": true,
+    "g4_jitter": true,
+    "g5_placebo": true,
+    "g6_alpha": true,
+    "g7_wfo": true
+  },
+  "failures": [],
+  "spread_20d_pct": 1.0707,
+  "n_sig": 101,
+  "n_inactive": 4599,
+  "cost_2x_net_pct": 12.49,
+  "cost_2x_sharpe": 1.21,
+  "jitter_rets": [
+    17.39,
+    15.28,
+    17.2,
+    15.09
+  ],
+  "jitter_sharpes": [
+    1.43,
+    1.4,
+    1.44,
+    1.31
+  ],
+  "placebo_max_raw_sharpe": 1.1319,
+  "attribution": {
+    "alpha_annualized": 0.020430781999491755,
+    "alpha_t_stat": 3.8107026621773716,
+    "residual_edge_ratio": 1.4086538898762446,
+    "r_squared": 0.000657556620466182,
+    "beta_market": -0.002110136733473413,
+    "observation_count": 1845.0,
+    "verdict": "RESIDUAL_FRAGILE"
+  },
+  "wfo_pos": 12,
+  "wfo_n": 14,
+  "wfo_ratio": 0.8571,
+  "regime_breakdown": {
+    "NORMAL_TREND": {
+      "trades": 3,
+      "win_rate_pct": 100.0,
+      "avg_return_pct": 2.42,
+      "regime_sharpe": 4.08
+    },
+    "NORMAL_RANGE": {
+      "trades": 68,
+      "win_rate_pct": 55.9,
+      "avg_return_pct": 0.78,
+      "regime_sharpe": 1.46
+    }
+  },
+  "exit_reason_counts": {
+    "trend_exhaust": 32,
+    "stop_loss": 21,
+    "take_profit": 16,
+    "time_stop": 1,
+    "early_fail": 1
+  },
+  "diagnostics": {
+    "lockout_rejected": 8,
+    "geometry_skipped": 0,
+    "no_next_bar": 0,
+    "untradable_entry_skipped": 0,
+    "halt": 0,
+    "stale": 0,
+    "entries": 71,
+    "scale_in_2_fills": 0,
+    "scale_in_3_fills": 0,
+    "tp1_partial_exits": 34,
+    "stop_loss_exits": 21,
+    "time_stop_exits": 1,
+    "trailing_exits": 32,
+    "floor_exits": 16,
+    "kill_switch_triggers": 3,
+    "kill_switch_exits": 0,
+    "forced_exits": 1,
+    "locked_cap_entries": 0,
+    "gap_emergency_exits": 0
+  }
+}

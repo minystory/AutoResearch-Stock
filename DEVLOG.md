@@ -2,6 +2,34 @@
 
 ---
 
+## [2026-12-19] 작업자: AI Agent — H-023 단기자금 코어 + 미국 ETF CCI9 A2 Stage 1 IS PASS
+
+### 변경 파일
+- `src/research/h023_signals.py`, `scripts/step0_h023.py`, `scripts/run_h023.py`, `tests/test_h023.py` — H-023 인과 신호(130730 70% 코어 + US ETF 4종 30% CCI9 A2·MA200·CoreRegime v2·2단 ATR), H012식 FX·원천징수/비용, IS 봉인 로더·공식 Stage 1 러너·E2E 테스트
+- `docs/research/h023-step0-20261219.md` — Step0 읽기전용 진단(raw 102, unique days 85, eff gap20 39/gap40 27, prefix/warmup True)
+- `docs/research/h023-krw-cash-core-us-etf-cci9-a2-prereg-20261219.md` — H-023 사전 등록 명세(§9 지문 동결·§10 결과)
+- `docs/research/h023-is-20261219.{md,json}` — 공식 Stage 1 IS 검증 리포트
+- `docs/research/experiment_ledger.jsonl` — `44`행 append (`H-023`, `is_only`, `stage1_passed=true`, `n_trials=44`, `dsr=0.9314`, `failures=[]`)
+- `docs/research/hypothesis-registry.md` — H-023 `Stage1 PASS (Stage2 대기)` 갱신
+- `data/exports/krw_fx_h023_is.pkl` — `krx_us_h012/KRW_FX.pkl`에서 `<=2023-12-31`만 기계적 봉인(로컬 전용·gitignore)
+
+### 작업 내용 (What)
+- Step0 전체 결합 신호 `raw=102`(SPY 40·QQQ 34·TLT 11·GLD 17), 고유 신호일 `85`, FLAT 가정 탐욕 진입 `gap20=39`·`gap40=27`, 0거래 연도 없음; 고정호라이즌 평균 `t+5 +0.6654%`, `t+10 +1.1436%`, `t+20 +1.9161%`(비용 미반영); prefix invariance·MA200 워밍업 무결성 True.
+- 공식 Stage 1 IS(`2016-04-01~2023-12-31`, OOS 미열람) 1-Run 결과 **`7/7` PASS + G0 `4/4`**: 합산 `Net +15.86%`, `CAGR +1.92%`, `Sharpe 1.39`(raw `1.3948`), `MDD -3.83%`, `71거래`(승률 `57.7%`, PF `1.68`, 비용 `1.06M`); 위성 단독 `Net +21.40% / Sharpe 0.62`; 코어 `130730 417주`; G1 스프레드 `+1.0707% (n=101)`, G3 `cost_2x +12.49% / SR 1.21`, G4 지터 `[17.39,15.28,17.20,15.09]`, G5 플라시보 `max 1.1319 < 1.3948`, G6 `alpha_ann +2.04% / alpha_t 3.8107`, G7 WFO `12/14 (0.8571)`; `DSR(44)=0.9314 < 0.95`(IS 기준, Stage2 심판 조건).
+- `n_trials=44` 원장 1행 append, git `26c103b` 동결 코드, config fingerprint `e82d62b6…`; Stage 2 미실행(`not_tested=["oos_not_evaluated"]`, OOS `2024+` 미열람).
+
+### 작업 이유 (Why)
+- H-021 동결 후 알파 루프의 차기 독립 가설로, KRX 개별주·PIT 가치 축이 아닌 **미국 초유동성 ETF 일간 CCI9 A2 눌림목**과 **KRX 단기자금 코어**를 결합해 비용·원천징수·FX를 반영한 IS 검증을 1회 수행했다.
+- Stage1 7/7 통과로 동결 평가 자격을 확보했으나, Stage2 OOS는 사람의 별도 승인 및 DSR 심판이 필요해 보류했다.
+
+### 사이드 이펙트 검토
+- [x] 원장 정확히 1행 추가 (`43 → 44`행, `n_trials=44`), `failures=[]`
+- [x] OOS(`2024+`) 미열람, `krx_us_h012_oos`·`krx_etf_oos` 미적재
+- [x] 테스트: `pytest tests/test_h023.py tests/test_h021.py tests/test_h022.py` `16 passed`; `ruff`·`mypy` 신규 파일 0 errors
+- [x] `H023` 코드·설정 사후 수정 0줄 (동결)
+
+---
+
 ## [2026-12-18] 작업자: AI Agent — H-021 PIT 가치·수급배제·RSI2 ratio + CCI9 A2 Stage 1 IS PASS
 
 ### 변경 파일

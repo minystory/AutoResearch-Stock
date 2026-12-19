@@ -132,7 +132,10 @@
   - `102110`: `1a3252fee2e98d851660b2b09b5d83194862dffa9a9d287ce034c9f83d94dcbc`
 
 ## 10. 결과 (평가 후 append)
-- 실행일: (Stage 1 1-Run 후 기록)
-- 결과:
-- 판정:
-- 후속 조치:
+- 실행일: 2026-12-19 (IS 1-Run, OOS 미열람)
+- 결과: **Stage 1 PASS (`7/7` 게이트, G0 4/4)** — 합산 `Net +15.86%`, `CAGR +1.92%`, `Sharpe 1.39 (raw 1.3948)`, `MDD -3.83%`, `71거래`, 승률 `57.7%`, `PF 1.68`, 평균보유 `28.3일`, 총비용 `1,058,344원`; 위성 단독 `Net +21.40%`, `Sharpe 0.62`, `MDD -11.89%`, `71거래`, 비용 `1,047,919원`; 코어 `130730` 수량 `417`, 잔여현금 `50,396원`, 매수비용 `10,425원`, 평가액 `34,989,575 → 39,718,355원`.
+- 게이트: G1 20일 추세 스프레드 `+1.0707% (n=101, inactive=4599)`; G2 PASS; G3 `cost_2x +12.49% / Sharpe 1.21`; G4 지터 `[17.39, 15.28, 17.20, 15.09]` / Sharpe `[1.43, 1.40, 1.44, 1.31]`; G5 플라시보 `strat raw 1.3948 > max 1.1319`; G6 `102110` 대비 `alpha_ann +2.043% / alpha_t 3.8107 / beta -0.0021`; G7 Block WFO `12/14 (0.8571)`.
+- 레짐 분해(위성 거래): `NORMAL_TREND 3거래(승률 100.0%, 평균 +2.42%, SR 4.08)`, `NORMAL_RANGE 68거래(승률 55.9%, 평균 +0.78%, SR 1.46)`; 종료 사유 `trend_exhaust 32 / stop_loss 21 / take_profit 16 / time_stop 1 / early_fail 1`.
+- DSR: `DSR(44) = 0.9314 < 0.95` (IS 기준; Stage 1 게이트 아님, Stage 2 심판 조건). `n_trials=44` (원장 43→44행, 1행 append), git commit `26c103b`, config fingerprint `e82d62b62c7e0c6b621c0efd4f1daecd45f59e2aa64789121a646bd38b923f85`.
+- 판정: **Stage 1 PASS**, Stage 2 미실행 (`not_tested=["oos_not_evaluated"]`) — OOS `2024+` 미열람. Stage 2는 사람의 별도 승인 후 동결 코드(`0줄 수정`)로 1회 평가.
+- 후속 조치: [h023-is-20261219.md](./h023-is-20261219.md), [h023-is-20261219.json](./h023-is-20261219.json) 기록; `experiment_ledger.jsonl` 44행; `hypothesis-registry.md` `Stage1 PASS` 갱신; `DEVLOG.md` 기록.
