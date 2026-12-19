@@ -1,6 +1,6 @@
 """H-023 Step0 읽기전용 진단: 전체 결합 신호 건수·고정호라이즌·회전율 (수익률 평가 없음)."""
 
-# ruff: noqa: E501, PLR0915, T201
+# ruff: noqa: E501, PLR0915
 
 from __future__ import annotations
 
@@ -148,6 +148,10 @@ def main(argv: Sequence[str] | None = None) -> None:
             f"MA200 first={first_valid.date() if first_valid is not None else 'none'}, "
             f"first_signal={sig_days[0].date() if sig_days else 'none'}"
         )
+    if not prefix_ok:
+        raise SystemExit(f"[H-023 Step0] prefix invariance failed: {prefix_reason}")
+    if not warmup_ok:
+        raise SystemExit("[H-023 Step0] MA200 warmup integrity failed")
 
     lines = [
         "# H-023 Step0 읽기전용 진단 (수익률 미평가 · 원장 미기록)",
@@ -213,11 +217,17 @@ def main(argv: Sequence[str] | None = None) -> None:
         lines.append(f"  - `{label}` `{path}`: `{_sha256(path)}`")
     args.out_md.parent.mkdir(parents=True, exist_ok=True)
     args.out_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"wrote {args.out_md}")
-    print("raw_total", raw_total, "unique_days", len(unique_days), "prefix", prefix_ok, "warmup", warmup_ok)
-    print("yearly", yearly_by_code)
-    print("effective", {gap: len(v) for gap, v in effective_by_gap.items()})
-    print("fixed", fixed)
+    logger.info(
+        "h023_step0_complete",
+        out=str(args.out_md),
+        raw_total=raw_total,
+        unique_days=len(unique_days),
+        prefix_ok=prefix_ok,
+        warmup_ok=warmup_ok,
+        yearly=yearly_by_code,
+        effective={gap: len(v) for gap, v in effective_by_gap.items()},
+        fixed=fixed,
+    )
 
 
 if __name__ == "__main__":

@@ -2,6 +2,34 @@
 
 ---
 
+## [2026-12-20] 작업자: AI Agent — H-023 2축 리뷰 보완 및 Stage 2 OOS 러너 준비
+
+### 변경 파일
+- `docs/research/h023-review-20261220.md` — Standards/Spec 병렬 리뷰 결과·지적사항 처리·Stage2 사전 데이터 감사 기록
+- `docs/decisions/ADR-036.md` — H-023 코어-위성 모듈 및 Stage2 동결 경계 ADR
+- `scripts/run_h023_stage2.py`, `tests/test_h023_stage2.py` — 동결 전략 코드 0줄 수정으로 Stage2 전 구간/홀드아웃 1-Run 평가하는 별도 러너와 합성 E2E 테스트
+- `scripts/step0_h023.py` — prefix/warmup 실패 시 `SystemExit` fail-closed, `print()` 제거(`structlog`)
+- `DEVLOG.md` — H-023 기존 항목 미완료/다음 작업 추가 및 본 항목 기록
+
+### 작업 내용 (What)
+- 2축 리뷰 결과를 기록: Stage2 경로 부재는 동결 코드 수정 없이 별도 러너로 해소; `ATR14>0` 누락은 전 표본 158신호 전부 `158/158` 충족(위반 0)으로 수치 영향 없음 확인; Step0 warmup/print 지적은 fail-closed·로깅으로 보완하고 57봉<65 기준은 H-023 MA200 워밍업과 무관한 H-017 기본값 차이로 고지.
+- `run_h023_stage2.py`는 `--allow-oos`·Stage1 원장 PASS/fingerprint·동결 파일 SHA-256(`11df21ba…`, `dde03cda…`)·Stage2 중복 행 부재를 검증하고, 전 구간(`2016-04-01~2026-12-02`) DSR·Full WFO·홀드아웃(`2024-01-01~2026-12-02`) Sharpe/Net·`executor_mode="paper_only"`를 평가해 원장 1행을 append한다.
+- 전체 데이터 overlap 정합성(IS 원천 vs full 원천 전 컬럼 불일치 0), 공통 거래일 2,591일·전 구간 평가창 2,534일·홀드아웃 688일, 종료일 초과 FX 1행 트림 확인.
+
+### 작업 이유 (Why)
+- Stage1 PASS 후 OOS 정책 v2.0은 사람 승인·동결 코드 0줄 수정·1-Run을 요구한다. 리뷰에서 지적된 실행 경로 및 문서/Step0 결함을 해소한 뒤 Stage2 OOS를 1회만 실행하기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] 동결 전략/Stage1 코드 `src/research/h023_signals.py`·`scripts/run_h023.py` 0줄 수정(해시 검증)
+- [x] 원장 미기록(Stage1 44행 유지), OOS 수익률 미열람(데이터 메타·신호 마스크 감사만)
+- [x] 테스트: `pytest tests/test_h023.py tests/test_h023_stage2.py` `13 passed`; 신규 파일 `ruff`·`mypy` 0 errors
+- [x] Stage2 실행은 리뷰·테스트·커밋 후 1회만 수행
+
+### 미완료 / 다음 작업
+- `scripts/run_h023_stage2.py --allow-oos` 공식 Stage2 1-Run 실행 및 원장 45행·리포트·registry/DEVLOG/prereg 갱신
+
+---
+
 ## [2026-12-19] 작업자: AI Agent — H-023 단기자금 코어 + 미국 ETF CCI9 A2 Stage 1 IS PASS
 
 ### 변경 파일
@@ -27,6 +55,9 @@
 - [x] OOS(`2024+`) 미열람, `krx_us_h012_oos`·`krx_etf_oos` 미적재
 - [x] 테스트: `pytest tests/test_h023.py tests/test_h021.py tests/test_h022.py` `16 passed`; `ruff`·`mypy` 신규 파일 0 errors
 - [x] `H023` 코드·설정 사후 수정 0줄 (동결)
+
+### 미완료 / 다음 작업
+- Stage2 OOS는 별도 사람 승인 후 동결 코드 0줄 수정으로 1회 실행 (2026-12-20 리뷰/진행 승인으로 `h023-review-20261220.md`·`run_h023_stage2.py` 준비)
 
 ---
 
