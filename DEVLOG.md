@@ -2,6 +2,55 @@
 
 ---
 
+## [2026-12-20] 작업자: AI Agent — H-024 트랙 B(수급 괴리 Step0) NOGO
+
+### 변경 파일
+- `scripts/step0_h024_flow_divergence.py` — KRX PIT Top-150 외국인–기관 수급 괴리 Step0 읽기전용 진단(IS 봉인, 0-trial)
+- `docs/research/h024-flow-divergence-step0-20261220.{md,json}` — Step0 신호·고정호라이즌·회전비용·판정 리포트(NOGO)
+- `DEVLOG.md` — 본 항목 기록
+
+### 작업 내용 (What)
+- `H-024` 트랙 B로 로컬 IS 캐시(`pit_mcap_h005_is`, `dart_pit_qmj_h005_is`, `krx_stocks_v3`, `flow_cache_oos` IS 절단, `102110` IS)만 사용해 외국인–기관 20일 수급 괴리(`div20`) 상위 5종목·20일 리밸런스 규칙을 진단했다(외부 API 0건, OOS 미열람, 원장 미기록).
+- 결과: `div20` Rank IC 전 호라이즌 무의미(`h20 -0.0001, t=-0.02`), 20일 102110 대비 초과수익 `-0.0326% (t=-0.07)`, 연 회전 `10.94회`·비용 드래그 `7.44%/yr` → **Step0 NOGO**. `div5`/`foreign20`/`net20`의 음의 단기 IC는 기존 H-021 수급과열 배제와 동일 현상으로 신규 메커니즘 아님.
+
+### 작업 이유 (Why)
+- 트랙 A(NOGO) 이후 사용자 선택으로 트랙 B를 0-trial Step0로 먼저 검증했고, 기대 Sharpe 허들(IS `1.4191`, Full `1.2028`; `n_trials=47` 기준)과 비용 구조를 정면으로 충족하지 못해 `n_trials`를 소비하지 않고 기각한다.
+
+### 사이드 이펙트 검토
+- [x] 실험 원장 미기록(`46`행, `n_trials=46` 유지), OOS `2024+` 미열람
+- [x] 외부 API 호출 0건, 기존 동결 H-021 코드·보호 파일 변경 0줄
+- [x] 신규 스크립트 `ruff`·`mypy` 0 errors
+
+### 미완료 / 다음 작업
+- 트랙 B도 Step0 NOGO로 종료. 차기 독립 메커니즘 가설 설계 또는 현재 변경분 커밋 정리 필요
+
+---
+
+## [2026-12-20] 작업자: AI Agent — H-024 트랙 A(KRX 섹터·스타일 ETF Step0) NOGO
+
+### 변경 파일
+- `scripts/collect_h024_etf_step0.py`, `tests/test_h024_etf_step0.py` — KIS `FHKST03010100` 수정주가 일봉 IS(`2015-01-02~2023-12-31`) 수집기(`KisCallGate` 경유, OOS fail-closed)
+- `scripts/step0_h024_etf.py` — 후보 ETF 유동성(`ADTV20` 커버리지)·신호 진단 스크립트(IS 봉인, 0-trial)
+- `docs/research/h024-step0-20261220.{md,json}` — Step0 유동성 진단 리포트(NOGO)
+- `DEVLOG.md` — 본 항목 기록
+
+### 작업 내용 (What)
+- 트랙 A 승인 후 KRX 섹터·스타일·광의 ETF 후보 37종(광의 3·섹터 21·스타일 13)의 IS 일봉을 KIS `KisCallGate`로 수집(누적 `4,337/20,000`, 오류 0, manifest SHA-256 `b6d72be4…`, OOS 미수집).
+- `H-011+` 필수 유동성 하한(`ADTV20 >= 20억 원`, IS 전 구간 100% 커버리지) 기준으로 섹터·스타일 ETF **적격 0종**(최상위 `139260` 중앙 37.4억·커버리지 77.4%, `091170` 21.8억·51.4%)을 확인해 **Step0 NOGO**로 판정했다.
+
+### 작업 이유 (Why)
+- 기존 `sector-rotation-long-history-20261115.md`의 단순 모멘텀 섹터 회전 장기 WFO 실패(`OOS Sharpe 평균 0.04`)에 더해, 유동성 하한을 충족하는 섹터·스타일 ETF 유니버스 자체가 구성 불가능하므로 `n_trials`를 소비하지 않고 기각한다(0-trial, 원장 미기록, `ADR-038` 수집 규칙 준수).
+
+### 사이드 이펙트 검토
+- [x] 실험 원장 미기록(`n_trials=46` 유지), OOS `2024+` 미열람·미수집
+- [x] KIS 호출 게이트 준수(`4,337/20,000`, 차단·쿨다운 0건), 시크릿 미노출
+- [x] 신규 스크립트·테스트 `pytest` 3 passed, `ruff`·`mypy` 0 errors
+
+### 미완료 / 다음 작업
+- 트랙 A는 Step0 NOGO로 종료. 차기 트랙 선택(트랙 B 로컬 캐시 수급·다슬롯 스윙 0-trial Step0 또는 별도 독립 메커니즘) 후 사전 등록·검증 진행
+
+---
+
 ## [2026-12-20] 작업자: AI Agent — H-021 OOS 데이터 확장 수집·Stage 2 1-Run FAIL (`closed`)
 
 ### 변경 파일
