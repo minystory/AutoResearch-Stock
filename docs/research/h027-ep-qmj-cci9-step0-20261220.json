@@ -1,0 +1,66 @@
+{
+  "hypothesis_id": "H-027",
+  "mode": "step0_is_only",
+  "rule": "ADR-039 CCI9 A2 + PIT E/P + QMJ quality + CoreRegime v2",
+  "is_start": "2016-04-01",
+  "is_end": "2023-12-31",
+  "calendar_days": 1906,
+  "candidate_codes": 276,
+  "ep_pct_min": 0.7,
+  "qmj_pct_min": 0.5,
+  "ep_coverage_rows": 455523,
+  "qmj_coverage_rows": 413187,
+  "raw_trigger_count": 148,
+  "unique_signal_days": 132,
+  "yearly_signal_days": {
+    "2016": 10,
+    "2017": 36,
+    "2018": 3,
+    "2019": 5,
+    "2020": 23,
+    "2021": 26,
+    "2023": 29
+  },
+  "zero_trade_years": [
+    2022
+  ],
+  "effective_flat_gap20": 37,
+  "effective_flat_gap40": 23,
+  "turnover_drag_pct_per_year": 3.2472,
+  "prefix_invariance": true,
+  "fixed_horizons": {
+    "5": {
+      "mean_pct": 0.8889,
+      "median_pct": -0.1173,
+      "excess_mean_pct": 0.2831,
+      "excess_median_pct": -0.658,
+      "n": 146
+    },
+    "10": {
+      "mean_pct": 0.9093,
+      "median_pct": -0.1487,
+      "excess_mean_pct": -0.1942,
+      "excess_median_pct": -1.4701,
+      "n": 146
+    },
+    "20": {
+      "mean_pct": 2.8462,
+      "median_pct": 0.9538,
+      "excess_mean_pct": 0.9689,
+      "excess_median_pct": -1.7932,
+      "n": 143
+    },
+    "40": {
+      "mean_pct": 3.9177,
+      "median_pct": 3.288,
+      "excess_mean_pct": 1.186,
+      "excess_median_pct": -0.3504,
+      "n": 143
+    }
+  },
+  "data_manifest_sha256": {
+    "BENCH_102110": "1a3252fee2e98d851660b2b09b5d83194862dffa9a9d287ce034c9f83d94dcbc",
+    "PIT_MCAP": "11a793bc9ab88c317a541921ba6ee2d2cd6500ac064a07c310f411bb1c4be2e4",
+    "DART_QMJ": "fdd2a82da8ac785c33380b0b1fe226b786fa4f0cf23cae3ef1f1b78f7952ba9f"
+  }
+}

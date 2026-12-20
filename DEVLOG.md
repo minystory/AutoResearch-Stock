@@ -2,6 +2,59 @@
 
 ---
 
+## [2026-12-20] 작업자: AI Agent — H-028 KIS 업종분류 수집·감사 및 업종 연계 신호 0-trial 탐색
+
+### 변경 파일
+- `scripts/collect_h028_industry_step0.py`, `tests/test_collect_h028_industry.py` — KIS 업종분류 수집기(`KisCallGate`·체크포인트·원자 저장·manifest·시크릿 미노출, ADR-038)
+- `data/exports/h028_industry_targets.json`, `data/exports/h028_industry_map_kis.json`, `data/exports/h028_industry_map_kis.manifest.json` — 대상 276종목, 매핑 261종목, manifest
+- `docs/research/h028-kis-industry-collection-audit-20261220.md` — 수집·호출·커버리지·PIT 한계·업종 연계 신호 탐색 결과 감사
+- `DEVLOG.md` — 본 항목 기록
+
+### 작업 내용 (What)
+- 운영자 승인(`ADR-038`)에 따라 KIS `inquire-price`(`FHKST01010100`)로 PIT Top-150 유니버스 합집합 276종목의 현재 업종분류(`bstp_kor_isnm`)를 수집했다.
+- 모든 HTTP 시도는 `KisCallGate` 경유(일일 상한 `20,000`), 실제 호출 `4,337 → 4,614`(277회), 중단·스로틀·차단 0건, 시크릿 미노출.
+- 결과: mapped `261/276` (`coverage 0.9457`), 오류 15건(`empty_industry`), 21개 업종 그룹. manifest SHA-256 기록.
+- 수집 업종분류로 `CCI9 A2 + 동일 업종 확인/업종 상대강도` 후보를 0-trial IS에서 점검했으나, 초과수익 음(-)·표본 부족으로 유력 `H-028` 후보 없음.
+
+### 작업 이유 (Why)
+- `H-027` NOGO 후 로컬 데이터에서 소진된 축을 넘어, KIS 업종분류 기반의 새로운 `CCI9 + 추가` 메커니즘을 검증하기 위해 수집·탐색했다.
+
+### 사이드 이펙트 검토
+- [x] `ADR-038` 준수: 사전 승인 범위 내 수집, `KisCallGate` 경유, 시크릿 로그·산출물 미기록, manifest·감사 문서 기록
+- [x] OOS `2024+` 미열람, 실험 원장 미기록(`47`행, `n_trials=47` 유지)
+- [x] `pytest tests/test_collect_h028_industry.py` 3 passed, `ruff`·`mypy` 0 errors
+
+### 미완료 / 다음 작업
+- 운영자 결정 **연구 루프 보류**(2026-12-20). `H-028`은 사전 등록·Stage 1 없이 종료하며, 현재 상태(`H-026` closed, `H-027`/`H-028` 0-trial NOGO, `n_trials=47`, OOS `2024+` 미열람)를 보존한다.
+
+---
+
+## [2026-12-20] 작업자: AI Agent — H-027 후보 Step0 진단(NOGO 권고, 0-trial)
+
+### 변경 파일
+- `scripts/step0_h027_ep_qmj_cci9.py` — H-027 읽기전용 Step0 진단(PIT Top-150 E/P·QMJ + CCI9 A2 + CoreRegime v2, IS 봉인)
+- `docs/research/h027-ep-qmj-cci9-step0-20261220.{md,json}` — 전체 결합 카운트·연도 분포·고정호라이즌·비용·manifest·리뷰 권고
+- `DEVLOG.md` — 본 항목 기록
+
+### 작업 내용 (What)
+- `ADR-039`(`CCI9 + 추가`)에 따라 `H-026` 이후 첫 후보로 **PIT Top-150 E/P 상위 30% + QMJ 품질 상위 50% + CCI9 A2 + MA20/MA60 추세 + CoreRegime v2**를 0-trial IS(`2016-04-01~2023-12-31`)에서 진단했다.
+- 결과: raw `148`건(고유 신호일 `132`일), `gap20=37`·`gap40=23`, **2022년 무신호**, `prefix_invariance=True`, t+20 원수익 평균 `+2.846%`/중앙 `+0.954%`이나 `102110` 대비 초과수익 중앙 `-1.793%`(t+40 `-0.350%`), 연 추정 비용 드래그 `3.25%/yr`.
+- 판정: **Step0 NOGO 권고**(0-trial, 원장 미기록·`n_trials=47` 유지·OOS `2024+` 미열람·사전 등록 없음).
+
+### 작업 이유 (Why)
+- `H-026` Stage 1 FAIL 후 새 `CCI9 + 추가` 가설을 사전 검증하기 위해 E/P·QMJ 품질 결합을 읽기전용으로 점검했다. 2022년 무신호와 초과수익 중앙값 음(-)은 Stage 1 WFO·생존성에 불리하다.
+
+### 사이드 이펙트 검토
+- [x] OOS `2024+` 미열람, 외부 API 호출 0건, 실험 원장 미수정(`47`행, `n_trials=47`)
+- [x] `scripts/step0_h027_ep_qmj_cci9.py` `ruff`·`mypy` 0 errors
+- [x] 사전 등록·레지스트리·동결 코드 변경 0건
+
+### 미완료 / 다음 작업
+- 운영자 리뷰 결과 **H-027 Step0 NOGO 확정**(2026-12-20). 사전 등록·Stage 1 없이 종료, `n_trials=47`·OOS 미열람 유지.
+- `H-028+` 로컬 데이터 탐색(거래량·변동성·52주 고점·QMJ/자산성장·공시·미국/FX·갭/거래량 CCI9 등)에서도 뚜렷한 양(+) 초과수익 후보를 확인하지 못해, 새 데이터 수집(예: KIS 업종분류) 승인 여부 검토 필요.
+
+---
+
 ## [2026-12-20] 작업자: AI Agent — H-026 사전 등록 및 Stage 1 IS 1-Run FAIL (`closed`)
 
 ### 변경 파일
