@@ -33,6 +33,17 @@
    (`cost_double_count_ok`), 손절 직후 `N`봉 이내 동일 방향 재진입 0건
    (`reentry_gap_ok`).
 
+## 데이터·외부 API 수집 표준 (ADR-038)
+
+모든 Step 0·OOS 확장 데이터 수집은 [data-collection-rule-20261220.md](./data-collection-rule-20261220.md)를
+따른다. 핵심 강제 규칙:
+
+1. **사전 승인·OOS 수익률 미열람**: 데이터 수집은 운영자 승인 후 실행, Stage 2 공식 1-Run 전까지 OOS 수익률 미평가.
+2. **OpenDART**: 일일 안전 상한 `18,000`회(`DailyCallLedger`/`dart.api_call_log`), 실제 HTTP 시도마다 카운트, 상한 도달 시 즉시 중단·체크포인트 보존. `HTTP 429`는 재시도 금지(`DartRateLimitError`), `status=020`은 무재시도(`DartQuotaApiError`). 전역 rate limiter(또는 `>=0.5s` 간격) 경유.
+3. **KIS**: 모든 호출은 `KisCallGate` 경유(`0.35s` 간격+지터, 일 `20,000`회 상한, 스로틀/차단 쿨다운).
+4. **보안**: API 키·DB 비밀번호는 환경변수에서만 읽고 로그·원장·manifest·채팅에 출력하지 않는다(`P0-A`).
+5. **기록**: 예상 호출 수·실제 호출 수·원장·커버리지·SHA-256 manifest·PIT 불변성 감사를 문서화한다.
+
 ## 신규 기계 위치
 
 - MTF 얼라이너: `src/research/mtf_align.py` (완성 주만 매핑, W-FRI 가짜 날짜 금지)

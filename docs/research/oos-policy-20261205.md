@@ -43,3 +43,10 @@
 - **무위험 코어 희석(Core Dilution) 차단 (`ADR-037`)**: `130730` 등 저변동 단기자금·현금성 코어를 정적 비중으로 결합하는 전략은 `Rf = 0.0` 기준 합산 Sharpe/DSR만으로 통과를 인정하지 않는다. Stage 1/2에서 반드시 `evaluate_cash_core_excess`(`src/research/validation_v2.py`)로 **(1) 100% 코어 보유 대비 초과수익률(`excess_dsr >= 0.95`)**과 **(2) 위험자산 슬리브 단독(`satellite_dsr >= 0.95`, `satellite_wfo_ratio >= 5/8`)**을 병행 통과해야 한다.
 - **자산군 정합 벤치마크 및 Kill-Switch**: 비KRX 자산군(예: 미국 ETF) 전략은 `G6` 잔여 알파 회귀 및 Kill-Switch(`market_crash_pct`)에 한국 `102110`이 아니라 해당 시장/자산군 대표 지수(예: `SPY`) 또는 동일 통화 기준 벤치마크를 사용해야 한다.
 
+## 8. 데이터 수집·외부 API 호출 규율 (2026-12-20 추가 · `ADR-038`)
+- **정본 문서**: 모든 Step 0·OOS 확장·백필 데이터 수집은 [data-collection-rule-20261220.md](./data-collection-rule-20261220.md)를 따른다.
+- **OpenDART**: 일일 안전 상한 `18,000`회(`DailyCallLedger` 또는 `dart.api_call_log`), 실제 HTTP 시도마다 카운트, 상한 도달 시 즉시 중단·체크포인트 보존 후 다음 영업일 재개. `HTTP 429`는 재시도 금지(`DartRateLimitError`), `status=020`은 무재시도(`DartQuotaApiError`), 전역 rate limiter(또는 최소 `0.5s` 간격) 경유.
+- **KIS**: 모든 호출은 `KisCallGate`를 필수 경유(`0.35s` 간격 + `0~0.15s` 지터, 일 `20,000`회 상한, 스로틀/차단 쿨다운). 상한/차단 시 중단 후 다음 영업일 재개.
+- **사전 승인·OOS 봉인**: 외부 API 수집은 운영자 승인 후에만 수행하고, 데이터 수집 단계에서 OOS(`2024+`) 수익률·자산곡선을 열람하지 않는다. 수집 전 예상 호출 수·사용 키 이름(값 아님)을 기록하고, 완료 후 실제 호출 수·커버리지·SHA-256 manifest·PIT 불변성 감사를 남긴다.
+- **시크릿 보호**: API 키·DB 비밀번호는 환경변수에서만 읽고 로그·원장·manifest·채팅에 기록하지 않는다(`P0-A`).
+

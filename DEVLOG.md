@@ -2,6 +2,66 @@
 
 ---
 
+## [2026-12-20] 작업자: AI Agent — H-021 OOS 데이터 확장 수집·Stage 2 1-Run FAIL (`closed`)
+
+### 변경 파일
+- `scripts/run_h021_stage2.py`, `tests/test_h021_stage2.py` — H-021 Stage 2 전 구간·홀드아웃 1-Run 러너(동결 `h021_signals.py`·`run_h021.py` 해시 검증, Stage1 원장 행 검증, `--allow-oos` 필수, G0·DSR·WFO·잔여알파·원장 1행 기록)
+- `scripts/collect_h021_oos_step0.py`, `tests/test_collect_h021_oos_step0.py` — H-021 OOS 확장 QMJ·PIT-MCap 병합·IS 보존 감사 스크립트(IS 동결 레코드·스냅샷 유니버스·시총 완전 동일 단언)
+- `docs/research/h021-stage2-20261220.{md,json}` — 공식 Stage 2 1-Run 리포트
+- `docs/research/h021-oos-data-audit-20261220.md` — OOS 데이터 수집·병합·IS 재현성·호출 규칙 준수 감사
+- `docs/research/experiment_ledger.jsonl` — `46`행 append (`H-021`, `oos_holdout`, `executor_mode="paper_only"`, `stage1_passed=true`, `stage2_passed=false`, `n_trials=46`, `dsr=0.8368`, `failures=["stage2:dsr<0.95","stage2:block_wfo<5/8","stage2:holdout_failed"]`)
+- `docs/research/h021-krx-top150-value-flow-rsi2-cci9-a2-prereg-20261218.md`, `docs/research/hypothesis-registry.md` — H-021 상태 **`Stage 2 FAIL · closed`** 및 §10 결과·OOS 사용 이력 갱신
+- `DEVLOG.md` — 본 항목 기록
+
+### 작업 내용 (What)
+- H-021 Stage 2 OOS 확장 데이터 수집(`ADR-038` 수집 규칙 준수): OpenDART 원장 `13,712/18,000`(429/020 0건), KIS `KisCallGate` `3,432/20,000`(차단 0건). QMJ full raw `84,871`건 재구성 후 IS `56,602`건 보존 + 확장 `26,237`건 = `82,839`건 병합; PIT-MCap은 IS `31` + OOS `12` = `43` 스냅샷, IS 스냅샷 유니버스·시총 완전 동일(`is_universe_equal=true`, `is_mcap_equal=true`), 커버리지 `0.9851`; 수급 보충 후 커버리지 `0.9857 → 0.9961`.
+  - 수집 중 H-005 `0.95` QMJ 커버리지 게이트는 `0.9400`로 미달했고, 원인은 OpenDART API의 금융업종 2023년 이전 재무 공백(예: KB금융 2019~2022 `status 013`)이었다 — `2024+` 구간 누락은 `106/10,106`건(약 98.9%). H-021 인과 로더는 결측 종목을 자동 제외하며, IS 재현성은 전 지표 완전 일치(`is_exact_match=true`, 신호 `106`).
+- 공식 Stage 2 1-Run (`--allow-oos`, 동결 코드 0줄, OOS 1회 소비): 전 구간 `Net +208.60%`, `CAGR +11.14%`, `Sharpe 0.98`, `MDD -13.36%`, `119거래`(승률 `52.1%`, 비용 `19,133,688원`), `DSR(46)=0.8368 < 0.95`, Full WFO `12/20 (0.6000) < 5/8`, 잔여알파 `alpha_ann +10.36% / alpha_t 2.6755`; 홀드아웃 `Net +11.29%`, `Sharpe 0.41 < 0.50`, `MDD -14.24%`, `26거래`; G0 Full 4/4·Holdout PASS, `not_tested=[]`. Stage 2 **FAIL** → 사전 등록 §1 반증 조건 2에 따라 **`closed`**.
+- 병합 스크립트에서 기존 IS 종목의 IS 기간 신규 주식총수 레코드(`17,806`건)를 제외해 Stage 1 스냅샷 보존 단언을 통과하도록 함.
+
+### 작업 이유 (Why)
+- Stage 1 PASS 후 동결된 H-021의 Stage 2 OOS(2024~2026) 평가가 데이터 부재로 보류돼 있었고, 운영자 트랙 1 승인에 따라 OOS 데이터를 수집·감사한 뒤 OOS 정책 v2.0에 따라 1회만 평가했다. 그 결과 `DSR`, Full WFO, Holdout Sharpe 세 기준을 충족하지 못해 가설을 종결한다(관련 ADR: `ADR-038`, `ADR-037`).
+
+### 사이드 이펙트 검토
+- [x] 동결 코드 `src/research/h021_signals.py`·`scripts/run_h021.py` 0줄 수정(SHA-256 일치), OOS 1회 사용 후 사후 튜닝·재분할 없음
+- [x] 원장 정확히 1행 추가(`45 → 46`행, `n_trials=46`, `stage2_passed=false`, `not_tested=[]`)
+- [x] 데이터 수집 호출 규칙 준수: OpenDART 원장 `13,712/18,000`, KIS 게이트 `3,432/20,000`, 429/020·쿨다운/차단 0건, 시크릿 미노출
+- [x] `pytest` H-021·Stage2·수집 가드·병합 테스트 통과, 변경/신규 파일 `ruff`·`mypy` 0 errors, 보호 파일 변경 0줄
+
+### 미완료 / 다음 작업
+- H-021은 `closed`로 연구 루프 종료. 차기 신규 가설(`H-024+`)은 별도 사전 등록과 `ADR-037` 코어 희석 차단·`ADR-038` 수집 규칙을 따라 진행
+
+---
+
+## [2026-12-20] 작업자: AI Agent — 데이터 수집 외부 API 호출 거버넌스 프로젝트 전역 적용 (`ADR-038`)
+
+### 변경 파일
+- `src/collector/dart_quota.py` (신규) — OpenDART 일일 안전 상한(`18,000`회) `DailyCallLedger`·`opendart_guard` 공용 모듈(실제 HTTP 시도마다 원자 원장 카운트, 상한 도달 시 `DartQuotaApiError` 즉시 중단)
+- `scripts/collect_h004_step0.py`, `scripts/collect_h005_step0.py` — `--dart-daily-cap`(기본 `18000`)·`--dart-call-ledger`·`--dart-prior-calls` CLI 추가 및 `main()` 기본 가드 적용, `h004` `HTTP 429` 재시도 제거(`DartRateLimitError` 즉시 중단)·호출 간격 `0.5s`
+- `docs/research/data-collection-rule-20261220.md` (신규) — 데이터 수집·외부 API 호출 규칙 정본(사전 승인, OpenDART `18,000`·429/020 즉시 중단, KIS `KisCallGate` `20,000`·간격·지터·쿨다운, 시크릿 미노출, 체크포인트·PIT·감사 체크리스트)
+- `docs/decisions/ADR-038.md` (신규) — 수집 거버넌스 프로젝트 전역 적용 결정 기록
+- `docs/research/step0-g0-standard.md`, `docs/research/hypothesis-prereg-template.md`, `docs/research/oos-policy-20261205.md`, `AGENTS.md`, `AGENT_GUIDELINES.md`, `agent_knowledge/WIKI_INDEX.md` — 수집 규칙 정본·체크리스트 참조 명시
+- `tests/test_dart_quota.py` (신규) — 일일 원장 리셋·상한·OpenDART 호스트 필터·`h004` 429 무재시도·`h005` CLI 가드 단위 테스트
+- `DEVLOG.md` — 본 항목 기록
+
+### 작업 내용 (What)
+- OpenDART 일일 `18,000`회 안전 상한을 H-021 전용 래퍼가 아닌 공용 모듈과 `h004`/`h005` CLI 기본 동작으로 승격했다. 상한 도달 시 `DartQuotaApiError`(종료 코드 `3`), `HTTP 429`는 `DartRateLimitError`(종료 코드 `4`)로 즉시 중단하며 체크포인트는 `finally`에서 보존된다.
+- `collect_h005_step0.py`는 기존 `2.0 req/s`+지터 `0.15s` global limiter와 `KisCallGate`를 유지하고, `collect_h004_step0.py`는 `429` 재시도 제거·간격 `0.5s`로 정렬했다. `collect_dart_pit.py`의 DB 쿼터(`18,000`)·`1.0 req/s`·지터 `0.3s`는 기존대로 유지된다.
+- 규칙 정본·ADR·Step0 표준·사전등록 템플릿·OOS 정책·AGENTS·AGENT_GUIDELINES·WIKI_INDEX에 동일 규칙을 명시해 신규 에이전트/가설이 자동으로 참조하도록 했다.
+
+### 작업 이유 (Why)
+- H-021 OOS 데이터 수집 중 일회성 가드 래퍼로는 프로젝트 전체 수집 스크립트에 규칙이 강제되지 않았고, `h004`는 `429` 재시도를 수행하는 등 산재된 규칙 편차가 있었다. 호출 상한·중단·시크릿·감사 규칙을 코드와 문서의 단일 정본으로 명시 적용한다(관련 ADR: `ADR-038`).
+
+### 사이드 이펙트 검토
+- [x] 기존 동결 H-021 코드(`src/research/h021_signals.py`, `scripts/run_h021.py`)·원장(`experiment_ledger.jsonl`)·보호 파일 변경 0줄
+- [x] 기존 `collect_dart_pit.py`·`KisCallGate`·DART/KIS 파서 계약 변경 없음; `pytest` 35 passed, 변경 파일 `ruff`·`mypy` 0 errors
+- [x] 규칙 문서·템플릿 링크 갱신, 시크릿 값 미노출
+
+### 미완료 / 다음 작업
+- H-021 OOS 데이터 수집(QMJ 진행 중 → MCap/Flow) 시 새 기본 가드·원장으로 오늘 누적 호출(`--dart-prior-calls`)을 시드해 이어서 실행
+
+---
+
 ## [2026-12-20] 작업자: AI Agent — H-023 사후 정밀 리뷰(`closed` · 배치 보류) 및 H-024+ 현금성 코어 초과수익 게이트 보강
 
 ### 변경 파일

@@ -96,6 +96,17 @@
 
 > **백테스트·가격 캐시**: `data/shared_cache/*.pkl`은 pandas 3.x로 작성됐다. 전역 Python(pandas 2.3.3)에서는 `pd.read_pickle`이 `NotImplementedError`로 실패하므로, `run_hybrid_v3.py`·`check_pit_export.py --panel-codes` 등 패널 실행은 `.venv/Scripts/python.exe`를 사용한다.
 
+## 데이터 수집 규칙 (MANDATORY — ADR-038)
+
+외부 API 데이터 수집(OpenDART, KIS, KRX/Naver 보조 포함) 시 아래 정본 규칙을 **반드시** 따른다.
+
+- 정본: `docs/research/data-collection-rule-20261220.md` / 결정: `docs/decisions/ADR-038.md`
+- **운영자 승인 후 실행** 및 데이터 수집 단계 OOS(`2024+`) 수익률·자산곡선 미열람.
+- **OpenDART**: 일일 안전 상한 `18,000`회(`src/collector/dart_quota.py::DailyCallLedger` 또는 `dart.api_call_log`), 실제 HTTP 시도마다 카운트. 상한 도달 시 즉시 중단·체크포인트 보존. `HTTP 429`는 재시도 금지(`DartRateLimitError`), `status=020` 무재시도(`DartQuotaApiError`), 전역 rate limiter(또는 최소 `0.5s` 간격) 경유.
+- **KIS**: 모든 호출은 `src/collector/kis_gate.py::KisCallGate` 경유(`0.35s` 간격 + 지터, 일 `20,000`회 상한, 스로틀/차단 쿨다운).
+- **시크릿**: `DART_API_KEY`·`KIS_*`·DB 비밀번호는 `.env`에서만 읽고 로그·원장·manifest·채팅에 출력 금지(`P0-A`).
+- **기록**: 수집 전 예상 호출 수, 수집 후 실제 호출 수·원장·커버리지·SHA-256 manifest·PIT 불변성 감사를 `DEVLOG.md`와 `docs/research/`에 기록.
+
 ## Conventions
 
 - Python 3.11+ type annotations required (`from __future__ import annotations`)

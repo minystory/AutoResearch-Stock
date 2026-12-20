@@ -78,6 +78,7 @@ MCP(Model Context Protocol) 서버 및 도구 레퍼런스
 | `세션 종료`, `세션종료` | `shared/rules/session-termination.md` |
 | `코드 품질`, `lint`, `ruff`, `mypy`, `pytest`, `타입 힌트` | `shared/rules/coding-standards.md` |
 | `커밋 메시지`, `conventional commit` | `shared/rules/coding-standards.md` |
+| `데이터 수집`, `OpenDART 호출`, `KIS 호출`, `rate limit`, `쿼터`, `KisCallGate` | `docs/research/data-collection-rule-20261220.md`, `docs/decisions/ADR-038.md` |
 
 ## 5. Troubleshooting Protocol (에러 발생 시 AI 행동 규칙)
 

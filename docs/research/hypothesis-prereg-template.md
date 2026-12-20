@@ -57,7 +57,7 @@
 
 ## 8. 중단 규칙
 - 데이터 결함 시:
-- 차단/쿼터 실패 시:
+- 차단/쿼터 실패 시: OpenDART 일일 안전 상한 `18,000`회(`DailyCallLedger`/DB 쿼터), `HTTP 429` 즉시 중단·재시도 금지, `status=020` 무재시도, KIS `KisCallGate` 일일 `20,000`회·간격·지터·쿨다운 위반/도달 시 즉시 중단하고 체크포인트 보존 후 다음 영업일 재개 (`docs/research/data-collection-rule-20261220.md`, `ADR-038`)
 - 가설 기각 시:
 
 ## 9. 코드·설정 fingerprint

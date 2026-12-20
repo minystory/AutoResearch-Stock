@@ -87,6 +87,18 @@ logger.info("KIS 연결: app_key=%s", settings.kis_app_key)
 
 ---
 
+## 데이터 수집·외부 API 호출 규칙 (MANDATORY — ADR-038)
+
+> 정본: `docs/research/data-collection-rule-20261220.md` / `docs/decisions/ADR-038.md`
+
+- 외부 API 수집(OpenDART·KIS·KRX/Naver 보조 포함)은 **운영자 승인 후** 실행하고, 데이터 수집 단계에서 OOS(`2024+`) 수익률·자산곡선을 열람하지 않는다.
+- **OpenDART**: 일일 안전 상한 `18,000`회를 `DailyCallLedger`(`src/collector/dart_quota.py`) 또는 `dart.api_call_log`로 실제 HTTP 시도마다 카운트한다. 상한 도달 시 즉시 중단하고 체크포인트를 보존한다. `HTTP 429`는 재시도 금지(`DartRateLimitError`), `status=020`은 재시도 금지(`DartQuotaApiError`). 전역 rate limiter(또는 최소 `0.5s` 간격)를 경유한다.
+- **KIS**: 모든 호출은 `KisCallGate`(`0.35s` 간격 + `0~0.15s` 지터, 일 `20,000`회 상한, 스로틀 `5s`/차단 `300s` 쿨다운)를 필수 경유한다.
+- **보안(P0-A)**: API 키·DB 비밀번호는 환경변수에서만 읽고 로그·원장·manifest·채팅·에러 메시지에 기록하지 않는다.
+- **감사**: 수집 전 예상 호출 수, 수집 후 실제 호출 수·커버리지·SHA-256 manifest·IS 보존/PIT 무결성 검증 결과를 문서(`DEVLOG.md`, `docs/research/`)에 남긴다.
+
+---
+
 ## 절대 수정 금지 파일 (DO NOT TOUCH) — AutoResearchStock
 
 > **운영팀(사람)의 명시적 승인 없이 절대 수정하지 마십시오.**

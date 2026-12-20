@@ -2,7 +2,7 @@
 
 - **가설 ID**: `H-021` (`h021_krx_top150_value_flow_rsi2_cci9_a2_single100`)
 - **작성일**: 2026-12-18 (KST)
-- **상태**: 사전 등록 완료 (IS 1-Run 검증 대기, OOS `2024+` 미열람)
+- **상태**: `Stage 2 FAIL · closed` (2026-12-20, OOS `2024-01-01 ~ 2026-12-02` 1회 사용 완료)
 - **기반 모듈**: [h017_core.py](../../src/research/h017_core.py), [core_regime.py](../../src/regime/core_regime.py), [h021_signals.py](../../src/research/h021_signals.py)
 
 ---
@@ -112,3 +112,9 @@
 - 판정: **Stage 1 PASS** (`H-021`, `n_trials = 42`). Stage 2 보류 (`oos_not_evaluated`). Stage 2 선행 조건: 운영자 승인 + 코드/설정 동결(`0줄 수정`) 후 1회 OOS 평가. **주의**: `DSR 0.8327 < 0.95`로 Stage 2 DSR 실패 가능성 존재.
 - 후속 조치: `h021-is-20261218.{md,json}` 기록, `experiment_ledger.jsonl` 42행 append, `hypothesis-registry.md` 갱신. **2026-12-18 운영자 지시로 동결(`frozen`) 후 차기 전략 가설로 이동.**
 - Stage 2 승인(2026-12-18) 후 데이터 감사: OOS `2024~2026` 구간에 **DART QMJ 확장 재무(`equity/assets/net_income`)와 PIT-MCap 원주가·주식총수 캐시 부재** (`dart_pit_oos_20261202.json` 23,606건은 `operating_income/debt_ratio`만 보유, `.h005_qmj_batch_cache.json` `end_year=2023`, `pit_mcap_h005_is.json`·`raw_price_cache_h005_is`는 IS 전용) → 동결 규칙의 `B/P` 및 `PIT Top-150` 유니버스를 OOS에서 재현 불가. **Stage 2 미실행 (`not_tested=["oos_qmj_missing","oos_pit_mcap_missing"]`), OOS 수익률 미열람, `n_trials=42` 유지(추가 trial 0).**
+- Stage 2 데이터 수집·사전 감사(2026-12-20, `ADR-038` 수집 규칙 준수): OOS 확장 QMJ·PIT-MCap·수급 데이터를 수집·병합하고 IS 스냅샷 31회 유니버스·시총 완전 동일(`is_snapshot_universe_equal=true`, `is_snapshot_mcap_equal=true`) 및 IS 재현성 전 지표 완전 일치(`is_exact_match=true`)를 확인했다. 상세: `h021-oos-data-audit-20261220.md` (OpenDART 원장 `13,712/18,000`, KIS `3,432/20,000`, Flow 커버리지 `0.9961`, QMJ 전체 시드 커버리지 `0.9400`은 금융업종 2023년 이전 API 공백·`2024+` 커버리지 약 `98.9%`).
+- **Stage 2 공식 1-Run (2026-12-20, 동결 코드 0줄·`--allow-oos`·`n_trials=46`)**: **FAIL → `closed`** (`h021-stage2-20261220.{md,json}`).
+  - 전 구간(`2016-04-01 ~ 2026-12-02`): Net `+208.60%`, CAGR `+11.14%`, Sharpe `0.98`, Sortino `0.76`, PF `2.92`, MDD `-13.36%`, `119거래`(승률 `52.1%`, 평균보유 `27.5일`, 비용 `19,133,688원`), `DSR(46)=0.8368 < 0.95`, Block WFO `12/20 (0.6000) < 5/8`, 잔여알파 `alpha_ann +10.36% / alpha_t 2.6755 / beta 0.067`; G0 Full `4/4` PASS, `not_tested=[]`, 데이터 감사 커버리지 `0.9851`·`331`후보·`43`스냅샷(IS 31/OOS 12).
+  - 홀드아웃(`2024-01-01 ~ 2026-12-02`): Net `+11.29%`, CAGR `+3.74%`, Sharpe `0.41 < 0.50`, MDD `-14.24%`, `26거래`(승률 `42.3%`, PF `1.57`, 비용 `2,520,758원`), G0 Holdout PASS.
+  - Stage 2 Failures: `["stage2:dsr<0.95", "stage2:block_wfo<5/8", "stage2:holdout_failed"]`. 사전 등록 §1 반증 조건 2(`DSR < 0.95` 또는 Stage 2 Block WFO `< 5/8`)에 따라 **`closed`** 종결. OOS `2024-01-01 ~ 2026-12-02` 1회 사용 완료, 사후 튜닝·재분할 금지.
+  - 데이터 manifest: `pit_mcap_h021_full.json` `dbfd0e94...`, `dart_pit_qmj_h021_full.json` `b074f513...`, 벤치 `102110` `14ae5d64...`; `experiment_ledger.jsonl` 46행 append.

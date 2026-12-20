@@ -71,6 +71,12 @@ from src.collector.dart_qmj_pit import (
     parse_stock_totqy_rows,
 )
 from src.collector.dart_quarterly_pit import PERIOD_ORDER, resolve_quarterly_rebalance_dates
+from src.collector.dart_quota import (
+    DEFAULT_DART_CALL_LEDGER,
+    DEFAULT_OPEN_DART_DAILY_CAP,
+    DailyCallLedger,
+    opendart_guard,
+)
 from src.collector.investor_flow import load_flow_cache_slice, normalize_datetime_frame_index
 from src.collector.kis_gate import KisBlockedError, KisCallGate, KisDailyCapError
 from src.dart.collector import DartApiError, DartQuotaApiError
@@ -2035,11 +2041,41 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=Path("data/exports/flow_cache_h005_is_manifest.json"),
     )
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--dart-daily-cap",
+        type=int,
+        default=DEFAULT_OPEN_DART_DAILY_CAP,
+        help="OpenDART 일일 안전 호출 상한(기본 18,000, 프로젝트 수집 규칙)",
+    )
+    parser.add_argument(
+        "--dart-call-ledger",
+        type=Path,
+        default=DEFAULT_DART_CALL_LEDGER,
+        help="OpenDART 일일 호출 원장 JSON 경로",
+    )
+    parser.add_argument(
+        "--dart-prior-calls",
+        type=int,
+        default=0,
+        help="같은 날 선행 OpenDART 호출 누적 수(원장 시드)",
+    )
     return parser.parse_args(list(argv) if argv is not None else None)
 
 
+def _execute_stages(args: argparse.Namespace, start: date, end: date) -> dict[str, object]:
+    """선택한 Step 0 단계를 실행하고 요약 딕셔너리를 반환한다."""
+    output: dict[str, object] = {}
+    if args.stage in {"qmj", "all"}:
+        output["qmj"] = asyncio.run(_run_qmj_stage(args, end))
+    if args.stage in {"mcap", "all"}:
+        output["mcap"] = asyncio.run(_run_mcap_stage(args, start, end))
+    if args.stage in {"flow", "all"}:
+        output["flow"] = _run_flow_stage(args, start, end)
+    return output
+
+
 def main(argv: Sequence[str] | None = None) -> None:
-    """H-005 Step 0 데이터 수집 엔트리포인트."""
+    """H-005 Step 0 데이터 수집 엔트리포인트(OpenDART 일일 18,000 가드 적용)."""
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
@@ -2048,13 +2084,32 @@ def main(argv: Sequence[str] | None = None) -> None:
     end = date.fromisoformat(args.end)
     if start > end:
         raise SystemExit(f"Invalid date range: start ({start}) > end ({end})")
-    output: dict[str, object] = {}
-    if args.stage in {"qmj", "all"}:
-        output["qmj"] = asyncio.run(_run_qmj_stage(args, end))
-    if args.stage in {"mcap", "all"}:
-        output["mcap"] = asyncio.run(_run_mcap_stage(args, start, end))
-    if args.stage in {"flow", "all"}:
-        output["flow"] = _run_flow_stage(args, start, end)
+    if not args.dry_run and args.stage in {"qmj", "mcap", "all"}:
+        ledger = DailyCallLedger(
+            args.dart_call_ledger,
+            daily_cap=args.dart_daily_cap,
+            seed_calls=args.dart_prior_calls,
+        )
+        logger.info(
+            "OpenDART 일일 호출 가드 활성: 기존=%d 한도=%d 원장=%s",
+            ledger.calls,
+            ledger.daily_cap,
+            ledger.path,
+        )
+        try:
+            with opendart_guard(ledger):
+                output = _execute_stages(args, start, end)
+        except DartQuotaApiError as exc:
+            logger.error("OpenDART 일일 호출 상한 도달로 중단: %s", exc)
+            raise SystemExit(3) from exc
+        except DartRateLimitError as exc:
+            logger.error("OpenDART 429 요청 제한으로 중단: %s", exc)
+            raise SystemExit(4) from exc
+        logger.info(
+            "OpenDART 일일 호출 완료: 누적=%d/%d", ledger.calls, ledger.daily_cap
+        )
+    else:
+        output = _execute_stages(args, start, end)
     sys.stdout.write(json.dumps(output, ensure_ascii=False) + "\n")
 
 
