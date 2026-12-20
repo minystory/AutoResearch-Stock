@@ -1,0 +1,361 @@
+{
+  "hypothesis_id": "H-026",
+  "mode": "step0_is_only",
+  "rule": "ADR-039 CCI9 + 추가",
+  "is_start": "2016-04-01",
+  "is_end": "2023-12-31",
+  "calendar_days": 1906,
+  "sector_etf_count": 21,
+  "sector_codes": [
+    "091160",
+    "091170",
+    "091180",
+    "102960",
+    "102970",
+    "117460",
+    "117680",
+    "117700",
+    "139220",
+    "139230",
+    "139240",
+    "139250",
+    "139260",
+    "139270",
+    "139280",
+    "139290",
+    "140700",
+    "140710",
+    "227540",
+    "227550",
+    "227560"
+  ],
+  "signal_definition": "sector CCI9 A2 (confirm -50) simultaneous count >= k & 069500 Close>MA120 & ADTV20>=20억",
+  "variants": {
+    "k1_trend": {
+      "threshold": 1,
+      "regime_filter": false,
+      "raw_signal_count": 260,
+      "yearly": {
+        "2016": 43,
+        "2017": 59,
+        "2018": 10,
+        "2019": 29,
+        "2020": 31,
+        "2021": 32,
+        "2022": 4,
+        "2023": 52
+      },
+      "zero_trade_years": [],
+      "effective_flat_gap20": 53,
+      "effective_flat_gap40": 32,
+      "fixed_horizons": {
+        "5": {
+          "mean_pct": 0.4777,
+          "median_pct": 0.3653,
+          "n": 258
+        },
+        "10": {
+          "mean_pct": 0.6198,
+          "median_pct": 0.5288,
+          "n": 257
+        },
+        "20": {
+          "mean_pct": 1.2941,
+          "median_pct": 1.1886,
+          "n": 253
+        },
+        "40": {
+          "mean_pct": 2.4684,
+          "median_pct": 2.7643,
+          "n": 252
+        }
+      }
+    },
+    "k1_trend_core": {
+      "threshold": 1,
+      "regime_filter": true,
+      "raw_signal_count": 227,
+      "yearly": {
+        "2016": 41,
+        "2017": 59,
+        "2018": 7,
+        "2019": 12,
+        "2020": 30,
+        "2021": 30,
+        "2023": 48
+      },
+      "zero_trade_years": [
+        2022
+      ],
+      "effective_flat_gap20": 45,
+      "effective_flat_gap40": 26,
+      "fixed_horizons": {
+        "5": {
+          "mean_pct": 0.5587,
+          "median_pct": 0.4162,
+          "n": 225
+        },
+        "10": {
+          "mean_pct": 0.6911,
+          "median_pct": 0.5463,
+          "n": 224
+        },
+        "20": {
+          "mean_pct": 1.5052,
+          "median_pct": 1.3076,
+          "n": 220
+        },
+        "40": {
+          "mean_pct": 2.7027,
+          "median_pct": 3.0427,
+          "n": 220
+        }
+      }
+    },
+    "k2_trend": {
+      "threshold": 2,
+      "regime_filter": false,
+      "raw_signal_count": 132,
+      "yearly": {
+        "2016": 24,
+        "2017": 28,
+        "2018": 5,
+        "2019": 14,
+        "2020": 15,
+        "2021": 20,
+        "2022": 1,
+        "2023": 25
+      },
+      "zero_trade_years": [],
+      "effective_flat_gap20": 46,
+      "effective_flat_gap40": 29,
+      "fixed_horizons": {
+        "5": {
+          "mean_pct": 0.4018,
+          "median_pct": 0.2524,
+          "n": 132
+        },
+        "10": {
+          "mean_pct": 0.693,
+          "median_pct": 0.5055,
+          "n": 131
+        },
+        "20": {
+          "mean_pct": 1.2648,
+          "median_pct": 1.3172,
+          "n": 129
+        },
+        "40": {
+          "mean_pct": 2.1941,
+          "median_pct": 2.6646,
+          "n": 128
+        }
+      }
+    },
+    "k2_trend_core": {
+      "threshold": 2,
+      "regime_filter": true,
+      "raw_signal_count": 118,
+      "yearly": {
+        "2016": 23,
+        "2017": 28,
+        "2018": 3,
+        "2019": 6,
+        "2020": 15,
+        "2021": 19,
+        "2023": 24
+      },
+      "zero_trade_years": [
+        2022
+      ],
+      "effective_flat_gap20": 39,
+      "effective_flat_gap40": 25,
+      "fixed_horizons": {
+        "5": {
+          "mean_pct": 0.5179,
+          "median_pct": 0.3571,
+          "n": 118
+        },
+        "10": {
+          "mean_pct": 0.7699,
+          "median_pct": 0.5357,
+          "n": 117
+        },
+        "20": {
+          "mean_pct": 1.4091,
+          "median_pct": 1.3172,
+          "n": 115
+        },
+        "40": {
+          "mean_pct": 2.4641,
+          "median_pct": 3.1524,
+          "n": 115
+        }
+      }
+    },
+    "k3_trend": {
+      "threshold": 3,
+      "regime_filter": false,
+      "raw_signal_count": 68,
+      "yearly": {
+        "2016": 13,
+        "2017": 11,
+        "2018": 1,
+        "2019": 6,
+        "2020": 13,
+        "2021": 12,
+        "2023": 12
+      },
+      "zero_trade_years": [
+        2022
+      ],
+      "effective_flat_gap20": 34,
+      "effective_flat_gap40": 24,
+      "fixed_horizons": {
+        "5": {
+          "mean_pct": 0.7606,
+          "median_pct": 0.5153,
+          "n": 68
+        },
+        "10": {
+          "mean_pct": 1.3446,
+          "median_pct": 0.5625,
+          "n": 67
+        },
+        "20": {
+          "mean_pct": 1.5942,
+          "median_pct": 1.5542,
+          "n": 65
+        },
+        "40": {
+          "mean_pct": 3.0626,
+          "median_pct": 3.3318,
+          "n": 65
+        }
+      }
+    },
+    "k3_trend_core": {
+      "threshold": 3,
+      "regime_filter": true,
+      "raw_signal_count": 63,
+      "yearly": {
+        "2016": 13,
+        "2017": 11,
+        "2019": 3,
+        "2020": 13,
+        "2021": 11,
+        "2023": 12
+      },
+      "zero_trade_years": [
+        2018,
+        2022
+      ],
+      "effective_flat_gap20": 30,
+      "effective_flat_gap40": 22,
+      "fixed_horizons": {
+        "5": {
+          "mean_pct": 0.8676,
+          "median_pct": 0.7708,
+          "n": 63
+        },
+        "10": {
+          "mean_pct": 1.466,
+          "median_pct": 0.6481,
+          "n": 62
+        },
+        "20": {
+          "mean_pct": 1.7972,
+          "median_pct": 1.5561,
+          "n": 60
+        },
+        "40": {
+          "mean_pct": 3.4888,
+          "median_pct": 3.8984,
+          "n": 60
+        }
+      }
+    },
+    "k4_trend": {
+      "threshold": 4,
+      "regime_filter": false,
+      "raw_signal_count": 37,
+      "yearly": {
+        "2016": 8,
+        "2017": 5,
+        "2018": 1,
+        "2019": 5,
+        "2020": 6,
+        "2021": 8,
+        "2023": 4
+      },
+      "zero_trade_years": [
+        2022
+      ],
+      "effective_flat_gap20": 28,
+      "effective_flat_gap40": 20,
+      "fixed_horizons": {
+        "5": {
+          "mean_pct": 0.4415,
+          "median_pct": 0.3631,
+          "n": 37
+        },
+        "10": {
+          "mean_pct": 0.9372,
+          "median_pct": 0.5531,
+          "n": 37
+        },
+        "20": {
+          "mean_pct": 1.2772,
+          "median_pct": 1.4376,
+          "n": 36
+        },
+        "40": {
+          "mean_pct": 1.9705,
+          "median_pct": 3.2531,
+          "n": 36
+        }
+      }
+    },
+    "k4_trend_core": {
+      "threshold": 4,
+      "regime_filter": true,
+      "raw_signal_count": 33,
+      "yearly": {
+        "2016": 8,
+        "2017": 5,
+        "2019": 3,
+        "2020": 6,
+        "2021": 7,
+        "2023": 4
+      },
+      "zero_trade_years": [
+        2018,
+        2022
+      ],
+      "effective_flat_gap20": 25,
+      "effective_flat_gap40": 18,
+      "fixed_horizons": {
+        "5": {
+          "mean_pct": 0.6599,
+          "median_pct": 0.7708,
+          "n": 33
+        },
+        "10": {
+          "mean_pct": 1.168,
+          "median_pct": 0.9197,
+          "n": 33
+        },
+        "20": {
+          "mean_pct": 1.7506,
+          "median_pct": 1.7103,
+          "n": 32
+        },
+        "40": {
+          "mean_pct": 2.5988,
+          "median_pct": 3.6908,
+          "n": 32
+        }
+      }
+    }
+  }
+}

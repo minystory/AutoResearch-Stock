@@ -99,6 +99,14 @@ logger.info("KIS 연결: app_key=%s", settings.kis_app_key)
 
 ---
 
+## 가설 생성 규칙 (MANDATORY — ADR-039)
+
+- 신규 가설은 모두 **`CCI9` 기반 신호 + 추가 요소** 형태로만 생성한다(`docs/research/hypothesis-generation-rule-20261220.md`).
+- 기존 생성 가설(`H-001`~`H-025` 및 Step0 NOGO 트랙)은 제외하며 재사용·재명명·파라미터 변경을 금지한다. 신규 ID는 `H-026`부터 부여한다.
+- 사전 등록 전 Step0(0-trial, IS 봉인) 리뷰와 `ADR-037`·`ADR-038`·`oos-policy-20261205.md` 준수가 필수다.
+
+---
+
 ## 절대 수정 금지 파일 (DO NOT TOUCH) — AutoResearchStock
 
 > **운영팀(사람)의 명시적 승인 없이 절대 수정하지 마십시오.**

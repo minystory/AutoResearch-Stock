@@ -79,6 +79,7 @@ MCP(Model Context Protocol) 서버 및 도구 레퍼런스
 | `코드 품질`, `lint`, `ruff`, `mypy`, `pytest`, `타입 힌트` | `shared/rules/coding-standards.md` |
 | `커밋 메시지`, `conventional commit` | `shared/rules/coding-standards.md` |
 | `데이터 수집`, `OpenDART 호출`, `KIS 호출`, `rate limit`, `쿼터`, `KisCallGate` | `docs/research/data-collection-rule-20261220.md`, `docs/decisions/ADR-038.md` |
+| `신규 가설`, `가설 생성`, `CCI9 + 추가`, `ADR-039`, `H-026` | `docs/research/hypothesis-generation-rule-20261220.md`, `docs/decisions/ADR-039.md` |
 
 ## 5. Troubleshooting Protocol (에러 발생 시 AI 행동 규칙)
 

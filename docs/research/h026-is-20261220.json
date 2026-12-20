@@ -1,0 +1,145 @@
+{
+  "hypothesis_id": "H-026",
+  "arm_name": "h026_krx_sector_cci9_breadth_trend_single100",
+  "mode": "is_only",
+  "start": "2016-04-01",
+  "end": "2023-12-31",
+  "stage1_passed": false,
+  "stage2_passed": false,
+  "not_tested": [
+    "oos_not_evaluated"
+  ],
+  "n_trials": 47,
+  "dsr": 0.1085,
+  "git_commit": "715bb87",
+  "config_fingerprint": "3a8b19c9e015f02edd33e371f2a7e6eade08da3b494eee5ee15a864b99afda1b",
+  "strategy_fingerprint": "f6a86452c2515082e2b005fab5b8efa5a807601ce3232944a9b3d018c6429f77",
+  "data_manifest_sha256": {
+    "BENCH_102110": "1a3252fee2e98d851660b2b09b5d83194862dffa9a9d287ce034c9f83d94dcbc",
+    "TRADE_069500": "13e2f6177246f3e13d28493e60468ad54b7cbc4905a590bceedc88a8ccf2459d",
+    "SECTOR_091160": "d047ead7726cdd819cf0c9250b7735ef4933a196e7673c983ad92ec10b54eac0",
+    "SECTOR_091170": "d879fc6cda88b432a4309684f6c88a7ffed2d8f2df55d304ae066e2c691867c2",
+    "SECTOR_091180": "7d94417304164f87e464b71045d23a9c5393b27b025def4dd2a4e2c9580990f8",
+    "SECTOR_102960": "2f734a2b4bb6bccd757405ab37dd6b7c32d591b765205eb225783e918fd87459",
+    "SECTOR_102970": "c8359e00f1980adbd5301bee246bc174c7ddb36d632e086280a4cb018a7d9db6",
+    "SECTOR_117460": "78f7841a1128d510bc35f48760362b96d98bb76044305b0a7a3211275bff3dea",
+    "SECTOR_117680": "747c055d5e36ca7f1c9b51aedd553ebeaea889bc581d805fc6e0ee6f8d7b3719",
+    "SECTOR_117700": "4df26438c9a8efb1e193a510b8a822e86650be3fd565d8b764805269fb69cf66",
+    "SECTOR_140700": "a1ab8797eb7931b95781e650f5fb2a257f0fc5a92dc5aa8e08bd49323c2e8945",
+    "SECTOR_140710": "c73b0c9c08c548d343cce8f9c865f2153dfcdf6b5382adc0490bd25d30417fcb",
+    "SECTOR_139220": "f2ef376e870f221de6adb54e8a4dd822fbe74f7fe83f154557cc7a90a49e0720",
+    "SECTOR_139230": "de647c1369195ba31ca4cbbe886b9a151a17cf7a47810436d35a60183a76ca2d",
+    "SECTOR_139240": "b35b22e1dc8c833c21237a8a6b30a130f1b7b8022eb2f4d3077da86e3a758022",
+    "SECTOR_139250": "41ed1aa3d7af9a600e3b990d420826e06b9c9981e70e8de773ef6f28f237d50a",
+    "SECTOR_139260": "d0037252a083f3b9cfff20c99a39731e1d01ab960447699d96bc0d569bedce78",
+    "SECTOR_139270": "e682e8c67755fdcf7e3eb775951a1a41d5ef39e07fe3b54bdd47d39d8f47b180",
+    "SECTOR_139280": "fad596b1745deea7aba4c9db6fa90bc0aee2322dd094d8e88b854e46901b44d5",
+    "SECTOR_139290": "fbd1db5bce0b6719760068d181178e13696313a1410554bba4649aaf7a10a71f",
+    "SECTOR_227540": "a133f9b4ec3153998149786861851545f5b1d370c90738827ff540dabcb6ee39",
+    "SECTOR_227550": "ebee982c095b5d6cfc1b7ba51ef4c22c6b881a691c0b0d9a4b45c6980eaa6e49",
+    "SECTOR_227560": "37673dd91dcacd8579ed37b066d6ab1b3f8481687900f78cd5260b60d982e7cc"
+  },
+  "sector_etf_count": 21,
+  "raw_signal_count": 277,
+  "g0": {
+    "prefix_invariance_ok": true,
+    "state_integrity_ok": true,
+    "cost_double_count_ok": true,
+    "reentry_gap_ok": true
+  },
+  "summary": {
+    "net_return_pct": 11.57,
+    "cagr_pct": 1.42,
+    "sharpe_ratio": 0.37,
+    "raw_sharpe": 0.3689,
+    "sortino_ratio": 0.25,
+    "profit_factor": 1.43,
+    "max_drawdown_pct": -11.22,
+    "total_trades": 47,
+    "hit_ratio_pct": 51.1,
+    "avg_hold_days": 27.51063829787234,
+    "total_fees_krw": 5125524
+  },
+  "gates": {
+    "g1_spread": true,
+    "g2_risk": false,
+    "g3_cost2x": false,
+    "g4_jitter": true,
+    "g5_placebo": false,
+    "g6_alpha": false,
+    "g7_wfo": false
+  },
+  "failures": [
+    "sharpe<0.5",
+    "cost_2x_fail",
+    "placebo_fail",
+    "residual_alpha_t<2.0",
+    "block_wfo<0.5"
+  ],
+  "spread_20d_pct": 1.8214,
+  "n_sig": 253,
+  "n_inactive": 469,
+  "cost_2x_net_pct": -6.98,
+  "cost_2x_sharpe": -0.2,
+  "jitter_rets": [
+    10.23,
+    8.17,
+    9.76,
+    7.11
+  ],
+  "placebo_max_raw_sharpe": 0.3835,
+  "attribution": {
+    "alpha_annualized": 0.0036990276527928082,
+    "alpha_t_stat": 0.2873515526863365,
+    "residual_edge_ratio": 0.10593145869821222,
+    "r_squared": 0.29540315849565646,
+    "beta_market": 0.1303001212478906,
+    "observation_count": 1905.0,
+    "verdict": "RESIDUAL_FRAGILE"
+  },
+  "wfo_pos": 6,
+  "wfo_n": 14,
+  "wfo_ratio": 0.4286,
+  "regime_breakdown": {
+    "NORMAL_TREND": {
+      "trades": 1,
+      "win_rate_pct": 0.0,
+      "avg_return_pct": -2.97,
+      "regime_sharpe": 4.45
+    },
+    "NORMAL_RANGE": {
+      "trades": 31,
+      "win_rate_pct": 54.8,
+      "avg_return_pct": 1.0,
+      "regime_sharpe": 0.35
+    }
+  },
+  "exit_reason_counts": {
+    "trend_exhaust": 19,
+    "stop_loss": 16,
+    "take_profit": 8,
+    "time_stop": 3,
+    "early_fail": 1
+  },
+  "diagnostics": {
+    "lockout_rejected": 27,
+    "geometry_skipped": 0,
+    "no_next_bar": 0,
+    "untradable_entry_skipped": 0,
+    "halt": 0,
+    "stale": 0,
+    "entries": 47,
+    "scale_in_2_fills": 0,
+    "scale_in_3_fills": 0,
+    "tp1_partial_exits": 21,
+    "stop_loss_exits": 16,
+    "time_stop_exits": 3,
+    "trailing_exits": 19,
+    "floor_exits": 8,
+    "kill_switch_triggers": 3,
+    "kill_switch_exits": 0,
+    "forced_exits": 1,
+    "locked_cap_entries": 0,
+    "gap_emergency_exits": 0
+  }
+}

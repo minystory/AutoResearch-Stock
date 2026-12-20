@@ -1,5 +1,7 @@
 # 차기 전략 가설 후보 백로그 (Future Hypothesis Backlog)
 
+> **[2026-12-20 규칙 추가 — ADR-039]** 앞으로 모든 신규 가설은 **`CCI9` 기반 신호 + 추가 요소** 형태로만 생성한다. 기존 생성 가설(`H-001`~`H-025`, Step0 NOGO 트랙 포함)은 제외 목록으로 재사용하지 않으며 신규 ID는 `H-026`부터 부여한다. 상세: `docs/research/hypothesis-generation-rule-20261220.md`.
+>
 > 작성일: 2026-12-06 (KST) / 최종 갱신: 2026-12-07 (KST)  
 > 정책 기준: `docs/research/oos-policy-20261205.md` v2.0 (동결 유지 + `H-011+` ETF `ADTV20` 유동성·참여율 하한 보강)  
 > 현재 우선 진행 가설: 없음 (`H-007`~`H-010` Stage 1 기각 `closed`) · 잔여 대기 후보 0종 (`CAND-BUYBACK-INSIDER` 폐기)

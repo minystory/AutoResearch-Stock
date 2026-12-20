@@ -107,6 +107,12 @@
 - **시크릿**: `DART_API_KEY`·`KIS_*`·DB 비밀번호는 `.env`에서만 읽고 로그·원장·manifest·채팅에 출력 금지(`P0-A`).
 - **기록**: 수집 전 예상 호출 수, 수집 후 실제 호출 수·원장·커버리지·SHA-256 manifest·PIT 불변성 감사를 `DEVLOG.md`와 `docs/research/`에 기록.
 
+## 가설 생성 규칙 (MANDATORY — ADR-039)
+
+- **모든 신규 가설은 `CCI9` 기반 신호 + 추가 요소(필터·오버레이·유니버스·자산 등) 형태로만 생성한다.**
+- 기존 생성 가설(`H-001`~`H-025`, 미등록 Step0 실패 트랙 포함)은 제외 목록으로 재사용·재명명·파라미터 변경 금지.
+- 신규 가설 ID는 `H-026`부터 부여하며, 사전 등록 시 `docs/research/hypothesis-generation-rule-20261220.md` 체크리스트와 `ADR-037`·`ADR-038`·OOS 정책을 준수한다.
+
 ## Conventions
 
 - Python 3.11+ type annotations required (`from __future__ import annotations`)

@@ -2,6 +2,61 @@
 
 ---
 
+## [2026-12-20] 작업자: AI Agent — H-026 사전 등록 및 Stage 1 IS 1-Run FAIL (`closed`)
+
+### 변경 파일
+- `docs/research/h026-sector-cci9-breadth-k1-prereg-20261220.md` — H-026 사전 등록 명세 및 결과 append
+- `src/research/h026_signals.py`, `scripts/run_h026.py`, `tests/test_h026.py` — 섹터 ETF 21종 CCI9 A2 breadth + `069500` MA120/ADTV/`single_100` 2단 ATR 동결 신호·Stage 1 러너·단위 테스트
+- `docs/research/h026-is-20261220.{md,json}` — Stage 1 IS 검증 리포트
+- `docs/research/experiment_ledger.jsonl` — H-026 IS 1행 append(`n_trials=47`)
+- `docs/research/hypothesis-registry.md` — H-026 `closed` 갱신
+- `DEVLOG.md` — 본 항목 기록
+
+### 작업 내용 (What)
+- Step0 `k1_trend` 리뷰 승인에 따라 H-026을 사전 등록하고 Stage 1 IS 1-Run(OOS `2024+` 봉인)을 1회 실행했다.
+- 결과: **Stage 1 FAIL (`2/7` PASS, `G0 4/4`)**, `Net +11.57%`, `CAGR +1.42%`, `Sharpe 0.37 (raw 0.3689)`, `MDD -11.22%`, `47거래`, 승률 `51.1%`, `DSR(47)=0.1085`.
+- 게이트: G1 추세 스프레드 `+1.8214% (n=253)` PASS, G4 지터 `[10.23, 8.17, 9.76, 7.11]` PASS. G2 `Sharpe<0.50` FAIL, G3 `cost_2x -6.98%/SR -0.20` FAIL, G5 플라시보 `0.3835>0.3689` FAIL, G6 `alpha_ann +0.37%/alpha_t 0.2874` FAIL, G7 WFO `6/14 (0.4286)` FAIL.
+- `src/research/h026_signals.py`·`scripts/run_h026.py`·`tests/test_h026.py`는 `ruff`·`mypy` 0 errors, `pytest tests/test_h026.py` 4 passed.
+
+### 작업 이유 (Why)
+- `ADR-039` 첫 신규 가설 `H-026`이 IS 구간에서 실제 포트폴리오·비용·플라시보·알파·WFO 기준을 통과하는지 1회 검증하기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] OOS `2024+` 미열람, 외부 API 호출 0건, 실험 원장 1행 append(`n_trials=46 → 47`)
+- [x] Stage 1 실패 즉시 `closed` 처리; 동일 가설 파라미터 수정·재시도·OOS 열람 금지
+- [x] `H-026` 이후 신규 가설은 `H-027+`에서 `CCI9 + 추가` 형식으로만 진행
+
+### 미완료 / 다음 작업
+- `H-026`은 `closed`; 다음 신규 가설(`H-027+`, `ADR-039` `CCI9 + 추가`) 후보 탐색 필요
+
+---
+
+## [2026-12-20] 작업자: AI Agent — 신규 가설 `CCI9 + 추가` 규칙 적용(`ADR-039`) 및 `H-026` Step0 진단
+
+### 변경 파일
+- `docs/decisions/ADR-039.md`, `docs/research/hypothesis-generation-rule-20261220.md` — 신규 가설은 `CCI9` 기반 신호 + 추가 요소 형태만 허용, 기존 `H-001`~`H-025` 제외, 신규 ID `H-026+` 규칙 정본
+- `AGENTS.md`, `AGENT_GUIDELINES.md`, `docs/research/hypothesis-prereg-template.md`, `docs/research/future-hypothesis-backlog.md`, `agent_knowledge/WIKI_INDEX.md` — 규칙 참조·템플릿 필수 항목·트리거 추가
+- `scripts/step0_h026_sector_cci9_breadth.py`, `docs/research/h026-sector-cci9-breadth-step0-20261220.{md,json}` — H-026 Step0 진단(섹터 ETF 21종 동시 CCI9 A2 breadth + `069500` MA120/ADTV 추세, IS 봉인·0-trial)
+- `DEVLOG.md` — 본 항목 기록
+
+### 작업 내용 (What)
+- 운영자 지시에 따라 향후 모든 가설 생성을 `CCI9 + 추가 요소` 전용으로 고정하고 기존 생성 가설 전면 제외 규칙을 문서화했다.
+- 신규 규칙 첫 후보 `H-026` Step0 진단: 섹터 ETF 21종의 Lambert CCI9 A2 동시 발생 수(`k=1~4`) + `069500` MA120 추세/ADTV20 필터를 IS(`2016-04-01~2023-12-31`)에서 진단했다.
+- 결과: 전 임계값에서 t+20·t+40 고정호라이즌 양(+); 주 규칙 후보 `k1_trend` raw `260`건(8개 연도 전부 신호, 0거래 연도 없음), `gap20=53`·`gap40=32`, t+20 `+1.294%`(중앙 `+1.189%`), t+40 `+2.468%`(중앙 `+2.764%`). `k2_trend`는 raw `132`건·t+20 `+1.265%`·t+40 `+2.194%`로 대안.
+
+### 작업 이유 (Why)
+- 기존 가설군(H-001~H-025)과의 중복·재시도를 차단하고, 새 데이터(섹터 ETF IS 패널)를 CCI9 기반 신호에 결합한 직교 메커니즘을 0-trial로 선검증하기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] OOS `2024+` 미열람, 실험 원장 미기록(`n_trials=46` 유지), 외부 API 호출 0건
+- [x] `H-026` 스크립트 `ruff`·`mypy` 0 errors; 기존 동결 코드·보호 파일 변경 0줄
+- [x] 규칙 문서(`ADR-039`)와 템플릿·백로그·AGENTS 반영
+
+### 미완료 / 다음 작업
+- `H-026` Step0 리뷰 승인 후 사전 등록 명세서 작성 및 Stage 1 IS 1-Run(`n_trials 46 → 47`) 진행
+
+---
+
 ## [2026-12-20] 작업자: AI Agent — H-024 트랙 B(수급 괴리 Step0) NOGO
 
 ### 변경 파일

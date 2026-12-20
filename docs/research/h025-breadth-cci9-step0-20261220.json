@@ -1,0 +1,314 @@
+{
+  "hypothesis_id": "H-025",
+  "mode": "step0_is_only",
+  "is_start": "2016-04-01",
+  "is_end": "2023-12-31",
+  "calendar_days": 1906,
+  "sector_etf_count": 21,
+  "sector_codes": [
+    "091160",
+    "091170",
+    "091180",
+    "102960",
+    "102970",
+    "117460",
+    "117680",
+    "117700",
+    "139220",
+    "139230",
+    "139240",
+    "139250",
+    "139260",
+    "139270",
+    "139280",
+    "139290",
+    "140700",
+    "140710",
+    "227540",
+    "227550",
+    "227560"
+  ],
+  "breadth60_mean": 0.5234,
+  "variants": {
+    "price_cci9_102110_base": {
+      "raw_signal_count": 30,
+      "unique_days": 30,
+      "yearly": {
+        "2016": 6,
+        "2017": 5,
+        "2019": 3,
+        "2020": 3,
+        "2021": 7,
+        "2022": 1,
+        "2023": 5
+      },
+      "zero_trade_years": [
+        2018
+      ],
+      "effective_flat_gap20": 21,
+      "effective_flat_gap40": 18,
+      "fixed_horizons": {
+        "5": {
+          "mean_pct": -0.0696,
+          "median_pct": -0.8318,
+          "n": 30
+        },
+        "10": {
+          "mean_pct": 0.7346,
+          "median_pct": 0.2681,
+          "n": 30
+        },
+        "20": {
+          "mean_pct": 1.5679,
+          "median_pct": 1.465,
+          "n": 29
+        },
+        "40": {
+          "mean_pct": 3.5621,
+          "median_pct": 3.6852,
+          "n": 29
+        }
+      }
+    },
+    "price_cci9_102110_core": {
+      "raw_signal_count": 27,
+      "unique_days": 27,
+      "yearly": {
+        "2016": 6,
+        "2017": 5,
+        "2019": 2,
+        "2020": 3,
+        "2021": 6,
+        "2023": 5
+      },
+      "zero_trade_years": [
+        2018,
+        2022
+      ],
+      "effective_flat_gap20": 18,
+      "effective_flat_gap40": 16,
+      "fixed_horizons": {
+        "5": {
+          "mean_pct": -0.0562,
+          "median_pct": -0.8074,
+          "n": 27
+        },
+        "10": {
+          "mean_pct": 0.7523,
+          "median_pct": 0.2752,
+          "n": 27
+        },
+        "20": {
+          "mean_pct": 1.8418,
+          "median_pct": 1.5673,
+          "n": 26
+        },
+        "40": {
+          "mean_pct": 3.7451,
+          "median_pct": 3.9513,
+          "n": 26
+        }
+      }
+    },
+    "price_cci9_102110_breadth50": {
+      "raw_signal_count": 21,
+      "unique_days": 21,
+      "yearly": {
+        "2016": 3,
+        "2017": 2,
+        "2019": 1,
+        "2020": 3,
+        "2021": 6,
+        "2022": 1,
+        "2023": 5
+      },
+      "zero_trade_years": [
+        2018
+      ],
+      "effective_flat_gap20": 15,
+      "effective_flat_gap40": 12,
+      "fixed_horizons": {
+        "5": {
+          "mean_pct": 0.1329,
+          "median_pct": -0.8074,
+          "n": 21
+        },
+        "10": {
+          "mean_pct": 1.2665,
+          "median_pct": 0.2752,
+          "n": 21
+        },
+        "20": {
+          "mean_pct": 1.9759,
+          "median_pct": 1.5485,
+          "n": 20
+        },
+        "40": {
+          "mean_pct": 3.8429,
+          "median_pct": 2.9081,
+          "n": 20
+        }
+      }
+    },
+    "price_cci9_102110_breadth50_chg": {
+      "raw_signal_count": 8,
+      "unique_days": 8,
+      "yearly": {
+        "2016": 2,
+        "2020": 1,
+        "2021": 1,
+        "2022": 1,
+        "2023": 3
+      },
+      "zero_trade_years": [
+        2017,
+        2018,
+        2019
+      ],
+      "effective_flat_gap20": 6,
+      "effective_flat_gap40": 6,
+      "fixed_horizons": {
+        "5": {
+          "mean_pct": 0.7536,
+          "median_pct": 0.9741,
+          "n": 8
+        },
+        "10": {
+          "mean_pct": 1.7188,
+          "median_pct": 0.7905,
+          "n": 8
+        },
+        "20": {
+          "mean_pct": 2.4104,
+          "median_pct": 1.4275,
+          "n": 7
+        },
+        "40": {
+          "mean_pct": 5.3347,
+          "median_pct": 2.6954,
+          "n": 7
+        }
+      }
+    },
+    "breadth_index_cci9_a2": {
+      "raw_signal_count": 30,
+      "unique_days": 30,
+      "yearly": {
+        "2016": 5,
+        "2017": 7,
+        "2018": 1,
+        "2019": 5,
+        "2020": 1,
+        "2021": 6,
+        "2023": 5
+      },
+      "zero_trade_years": [
+        2022
+      ],
+      "effective_flat_gap20": 20,
+      "effective_flat_gap40": 15,
+      "fixed_horizons": {
+        "5": {
+          "mean_pct": -0.4071,
+          "median_pct": -0.8555,
+          "n": 30
+        },
+        "10": {
+          "mean_pct": -0.2042,
+          "median_pct": -0.2698,
+          "n": 30
+        },
+        "20": {
+          "mean_pct": 0.2311,
+          "median_pct": 0.76,
+          "n": 30
+        },
+        "40": {
+          "mean_pct": 1.2447,
+          "median_pct": 1.4561,
+          "n": 30
+        }
+      }
+    },
+    "breadth_index_cci9_a2_core": {
+      "raw_signal_count": 27,
+      "unique_days": 27,
+      "yearly": {
+        "2016": 5,
+        "2017": 7,
+        "2019": 3,
+        "2020": 1,
+        "2021": 6,
+        "2023": 5
+      },
+      "zero_trade_years": [
+        2018,
+        2022
+      ],
+      "effective_flat_gap20": 17,
+      "effective_flat_gap40": 14,
+      "fixed_horizons": {
+        "5": {
+          "mean_pct": -0.5987,
+          "median_pct": -0.874,
+          "n": 27
+        },
+        "10": {
+          "mean_pct": -0.385,
+          "median_pct": -0.2945,
+          "n": 27
+        },
+        "20": {
+          "mean_pct": 0.1639,
+          "median_pct": 0.5362,
+          "n": 27
+        },
+        "40": {
+          "mean_pct": 1.7833,
+          "median_pct": 2.9743,
+          "n": 27
+        }
+      }
+    },
+    "breadth_regime_only": {
+      "raw_signal_count": 742,
+      "unique_days": 742,
+      "yearly": {
+        "2016": 88,
+        "2017": 178,
+        "2018": 25,
+        "2019": 41,
+        "2020": 148,
+        "2021": 120,
+        "2023": 142
+      },
+      "zero_trade_years": [
+        2022
+      ],
+      "effective_flat_gap20": 46,
+      "effective_flat_gap40": 25,
+      "fixed_horizons": {
+        "5": {
+          "mean_pct": 0.3245,
+          "median_pct": 0.2693,
+          "n": 736
+        },
+        "10": {
+          "mean_pct": 0.7077,
+          "median_pct": 0.3806,
+          "n": 731
+        },
+        "20": {
+          "mean_pct": 1.3871,
+          "median_pct": 0.8951,
+          "n": 724
+        },
+        "40": {
+          "mean_pct": 2.67,
+          "median_pct": 2.0806,
+          "n": 724
+        }
+      }
+    }
+  }
+}
