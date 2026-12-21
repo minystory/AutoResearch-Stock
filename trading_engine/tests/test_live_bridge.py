@@ -35,6 +35,7 @@ class _FakeResult:
     price: int | None
     status: _FakeStatus
     message: str = ""
+    filled_quantity: int = 0
 
 
 @dataclass(frozen=True)
@@ -53,22 +54,28 @@ class _FakeLiveBroker:
         *,
         result_status: _FakeStatus = _FakeStatus.PENDING,
         orders: list[_FakeOrder] | None = None,
+        result_filled_qty: int = 0,
     ) -> None:
         self._result_status = result_status
         self._orders = orders or []
+        self._result_filled_qty = result_filled_qty
         self.calls: list[tuple[str, str, int, int | None]] = []
 
     async def place_buy_order(
         self, code: str, qty: int, price: int | None = None
     ) -> _FakeResult:
         self.calls.append(("BUY", code, qty, price))
-        return _FakeResult("brk-1", code, qty, price, self._result_status, "ok")
+        return _FakeResult(
+            "brk-1", code, qty, price, self._result_status, "ok", self._result_filled_qty
+        )
 
     async def place_sell_order(
         self, code: str, qty: int, price: int | None = None
     ) -> _FakeResult:
         self.calls.append(("SELL", code, qty, price))
-        return _FakeResult("brk-2", code, qty, price, self._result_status, "ok")
+        return _FakeResult(
+            "brk-2", code, qty, price, self._result_status, "ok", self._result_filled_qty
+        )
 
     async def cancel_order(self, _order_id: str) -> bool:
         return True
@@ -149,6 +156,22 @@ async def test_bridge_submit_intent_rounding_residual_and_zero_qty() -> None:
     assert zero_outcome.fill is None
     assert len(broker.calls) == 1
 
+    # 비양수 기준가는 int_qty == 0 이어도 ValueError로 거부
+    with pytest.raises(ValueError, match="positive"):
+        await bridge.submit_intent(zero_intent, Decimal("0"), timestamp=ts)
+
+    # 즉시 PARTIAL 응답에 filled_quantity가 있으면 Fill 생성
+    partial_broker = _FakeLiveBroker(result_status=_FakeStatus.PARTIAL, result_filled_qty=3)
+    partial_bridge = LiveExecutionBridge(partial_broker)
+    partial_outcome = await partial_bridge.submit_intent(
+        OrderIntent(order_id="int-p0", symbol="005930", side=Side.BUY, quantity=Decimal("5")),
+        Decimal("70000"),
+        timestamp=ts,
+    )
+    assert partial_outcome.status == LiveOrderStatus.PARTIAL
+    assert partial_outcome.fill is not None
+    assert partial_outcome.fill.quantity == Decimal("3")
+
 
 @pytest.mark.asyncio
 async def test_bridge_sync_partial_cancelled_and_rejected() -> None:
@@ -190,5 +213,5 @@ async def test_bridge_sync_partial_cancelled_and_rejected() -> None:
         fallback_price=Decimal("10000"),
         timestamp=ts,
     )
-    assert missing_status == LiveOrderStatus.REJECTED
+    assert missing_status == LiveOrderStatus.NOT_FOUND
     assert missing_fill is None

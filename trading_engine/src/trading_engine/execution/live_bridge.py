@@ -30,6 +30,7 @@ class LiveOrderStatus(Enum):
     FILLED = "FILLED"
     CANCELLED = "CANCELLED"
     REJECTED = "REJECTED"
+    NOT_FOUND = "NOT_FOUND"
     SKIPPED_ZERO_QTY = "SKIPPED_ZERO_QTY"
 
 
@@ -163,7 +164,7 @@ def compute_limit_price(
     return int_price
 
 
-def build_fill(
+def build_fill(  # noqa: PLR0913
     *,
     fill_id: str,
     order_id: str,
@@ -219,10 +220,12 @@ class LiveExecutionBridge:
         timestamp: datetime | None = None,
     ) -> LiveOrderOutcome:
         """단일 `OrderIntent`를 정수 주수·지정가로 변환해 브로커로 전송한다."""
+        if reference_price <= Decimal("0"):
+            raise ValueError(f"reference_price must be positive: {reference_price}")
         ts = timestamp if timestamp is not None else datetime.now(UTC)
         int_qty = floor_share_quantity(intent.quantity)
         residual_qty = intent.quantity - Decimal(int_qty)
-        residual_value = residual_qty * reference_price if reference_price > 0 else Decimal("0")
+        residual_value = residual_qty * reference_price
 
         if int_qty == 0:
             return LiveOrderOutcome(
@@ -259,6 +262,17 @@ class LiveExecutionBridge:
                 symbol=intent.symbol,
                 side=intent.side,
                 filled_qty=result.quantity,
+                fill_price=Decimal(result.price if result.price is not None else limit_price),
+                timestamp=ts,
+            )
+        elif status == LiveOrderStatus.PARTIAL:
+            immediate_filled = int(getattr(result, "filled_quantity", 0) or 0)
+            fill = build_fill(
+                fill_id=f"{result.order_id}-{immediate_filled}",
+                order_id=intent.order_id,
+                symbol=intent.symbol,
+                side=intent.side,
+                filled_qty=immediate_filled,
                 fill_price=Decimal(result.price if result.price is not None else limit_price),
                 timestamp=ts,
             )
@@ -304,4 +318,4 @@ class LiveExecutionBridge:
                 timestamp=ts,
             )
             return status, fill
-        return LiveOrderStatus.REJECTED, None
+        return LiveOrderStatus.NOT_FOUND, None
