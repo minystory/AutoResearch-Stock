@@ -25,6 +25,7 @@ from src.executor.circuit_breaker import (
     HaltingReason,
 )
 from src.executor.order_store import OrderStore
+from src.executor.stop_retry import cancel_and_reprice_sell
 from src.portfolio.manager import PortfolioManager
 from src.rule_engine.entry import evaluate_entry
 from src.rule_engine.exit import Position as RulePosition
@@ -207,6 +208,9 @@ class ExecutionScheduler:
         account_state: AccountState | None = None,
         broker_health: BrokerHealth | None = None,
         max_attempts: int = 3,
+        enable_stop_reprice: bool = False,
+        stop_reprice_step_pct: float = 0.005,
+        stop_reprice_max_attempts: int = 3,
     ) -> list[OrderResult]:
         """대기 신호를 매도 우선으로 실행한다 (서킷브레이커 check/trip 및 거부/재시도 분리)."""
         if (
@@ -254,6 +258,32 @@ class ExecutionScheduler:
             if sig.side != OrderSide.SELL:
                 continue
             result = await self._portfolio.exit(sig.code)
+            if (
+                enable_stop_reprice
+                and result is not None
+                and result.status in (OrderStatusKind.PENDING, OrderStatusKind.PARTIAL)
+                and result.order_id
+            ):
+                ref_price = result.price or sig.price
+                if ref_price > 0 and result.quantity > 0:
+                    retry_res = await cancel_and_reprice_sell(
+                        self._broker,
+                        order_id=result.order_id,
+                        code=sig.code,
+                        original_qty=result.quantity,
+                        reference_price=ref_price,
+                        step_discount_pct=stop_reprice_step_pct,
+                        max_reprices=stop_reprice_max_attempts,
+                    )
+                    result = OrderResult(
+                        order_id=retry_res.final_order_id,
+                        code=sig.code,
+                        side=OrderSide.SELL,
+                        quantity=result.quantity,
+                        price=retry_res.last_price,
+                        status=OrderStatusKind.FILLED if retry_res.filled else result.status,
+                        message=retry_res.reason,
+                    )
             _handle_result(sig.code, sig.side, result)
 
         # 매수 실행

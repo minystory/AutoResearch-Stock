@@ -7,7 +7,9 @@ from datetime import UTC, datetime
 import pytest
 
 from src.broker.base import Balance, Order, OrderResult, OrderSide, OrderStatusKind, Position
+from src.executor.scheduler import ExecutionScheduler, Signal
 from src.executor.stop_retry import cancel_and_reprice_sell
+from src.portfolio.manager import PortfolioManager
 
 
 class _RetryBroker:
@@ -126,3 +128,41 @@ async def test_stop_retry_cancel_failure_and_exhaustion() -> None:
     # 재호가 가격이 단계적으로 하락해야 함
     prices = [p[2] for p in exhaust_broker.placed if p[2] is not None]
     assert prices[0] < 70_000 and prices[1] < prices[0]  # noqa: PLR2004
+
+
+@pytest.mark.asyncio
+async def test_scheduler_execute_queued_triggers_stop_reprice() -> None:
+    class _HoldingRetryBroker(_RetryBroker):
+        async def get_positions(self) -> list[Position]:
+            return [Position("005930", "Samsung", 5, 72_000, 70_000)]
+
+        async def place_sell_order(
+            self, code: str, qty: int, price: int | None = None
+        ) -> OrderResult:
+            # 최초 매도는 PENDING, 재호가 매도는 FILLED
+            is_first = self._seq == 0
+            self._seq += 1
+            oid = "sell-0" if is_first else f"reprice-{self._seq}"
+            status = OrderStatusKind.PENDING if is_first else OrderStatusKind.FILLED
+            filled = 0 if is_first else qty
+            self.placed.append((code, qty, price))
+            self._orders[oid] = Order(
+                oid, code, OrderSide.SELL, qty, price, filled, status, datetime.now(UTC)
+            )
+            return OrderResult(oid, code, OrderSide.SELL, qty, price, status, "ok")
+
+    broker = _HoldingRetryBroker([])
+    pm = PortfolioManager(broker)
+    sched = ExecutionScheduler(pm, broker)
+    sched.queue.add(Signal("005930", OrderSide.SELL, 70_000))
+
+    results = await sched.execute_queued(
+        enable_stop_reprice=True,
+        stop_reprice_step_pct=0.005,
+        stop_reprice_max_attempts=2,
+    )
+    assert len(results) == 1
+    assert results[0].status == OrderStatusKind.FILLED
+    assert results[0].order_id == "reprice-2"
+    assert broker.canceled == ["sell-0"]
+    assert broker.placed == [("005930", 5, 70_000), ("005930", 5, 69_600)]
