@@ -8,11 +8,15 @@ fail-closed 처리한다.
 
 from __future__ import annotations
 
+import json
 import math
+import os
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -443,3 +447,107 @@ def build_regime_exposure_map(
         snap.asof: float(max(0.0, min(1.0, snap.max_gross_exposure)))
         for snap in evaluate_series(bench, cfg=cfg, breadth_60=breadth_60)
     }
+
+
+_VALID_CONFIRMED_ZONES = frozenset({"above", "below", "inside", "reclaimed"})
+
+
+def save_regime_state(
+    state: CoreRegimeState,
+    path: Path,
+    *,
+    asof: date | None = None,
+) -> None:
+    """``CoreRegimeState``를 임시 파일 교체로 원자적으로 JSON 저장한다."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    payload = {
+        "asof": asof.isoformat() if asof is not None else None,
+        "trend_is_bull": bool(state.trend_is_bull),
+        "confirmed_zone": state.confirmed_zone,
+        "pending_zone": state.pending_zone,
+        "pending_days": int(state.pending_days),
+        "trend_stay_bars": int(state.trend_stay_bars),
+        "reclaim_days": int(state.reclaim_days),
+        "stress_active": bool(state.stress_active),
+        "stress_stay_bars": int(state.stress_stay_bars),
+    }
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def load_regime_state(path: Path) -> tuple[CoreRegimeState, date | None]:
+    """영속화된 ``CoreRegimeState``를 복원한다. 손상·비정상 스키마 시 ``ValueError`` 발생."""
+    if not path.exists():
+        return CoreRegimeState(), None
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("CoreRegimeState JSON must be an object")
+
+    confirmed_zone = raw.get("confirmed_zone")
+    pending_zone = raw.get("pending_zone")
+    if confirmed_zone not in _VALID_CONFIRMED_ZONES:
+        raise ValueError(f"invalid confirmed_zone: {confirmed_zone!r}")
+    if pending_zone is not None and pending_zone not in _VALID_CONFIRMED_ZONES:
+        raise ValueError(f"invalid pending_zone: {pending_zone!r}")
+
+    bool_fields = ("trend_is_bull", "stress_active")
+    for field_name in bool_fields:
+        if not isinstance(raw.get(field_name), bool):
+            raise ValueError(f"{field_name} must be a bool")
+
+    int_fields = ("pending_days", "trend_stay_bars", "reclaim_days", "stress_stay_bars")
+    for field_name in int_fields:
+        val = raw.get(field_name)
+        if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+            raise ValueError(f"{field_name} must be a non-negative int")
+
+    asof_raw = raw.get("asof")
+    asof: date | None = None
+    if asof_raw is not None:
+        if not isinstance(asof_raw, str):
+            raise ValueError("asof must be an ISO date string or null")
+        asof = date.fromisoformat(asof_raw)
+
+    state = CoreRegimeState(
+        trend_is_bull=bool(raw["trend_is_bull"]),
+        confirmed_zone=str(confirmed_zone),
+        pending_zone=str(pending_zone) if pending_zone is not None else None,
+        pending_days=int(raw["pending_days"]),
+        trend_stay_bars=int(raw["trend_stay_bars"]),
+        reclaim_days=int(raw["reclaim_days"]),
+        stress_active=bool(raw["stress_active"]),
+        stress_stay_bars=int(raw["stress_stay_bars"]),
+    )
+    return state, asof
+
+
+def guard_stale_snapshot(
+    snapshot: RegimeSnapshot | None,
+    *,
+    expected_date: date,
+    max_lag_days: int = 3,
+) -> RegimeSnapshot:
+    """스냅샷 누락·지연(stale)·미래일(lookahead) 감지 시 ``UNKNOWN``으로 fail-closed 차단한다."""
+    if max_lag_days < 0:
+        raise ValueError(f"max_lag_days must be non-negative: {max_lag_days}")
+    is_bad = (
+        snapshot is None
+        or snapshot.asof > expected_date
+        or (expected_date - snapshot.asof).days > max_lag_days
+    )
+    if not is_bad and snapshot is not None:
+        return snapshot
+    return RegimeSnapshot(
+        asof=expected_date,
+        state=EngineRegime.UNKNOWN,
+        vol_scalar=0.0,
+        max_gross_exposure=0.0,
+        allow_new_entry=False,
+        allow_scale_in=False,
+        forced_reduce_pct=0.0,
+        hv20_ann=math.nan,
+        hv_ratio=math.nan,
+        kaufman_er=math.nan,
+        breadth_60=None,
+    )

@@ -2,6 +2,20 @@
 
 ---
 
+## [2026-12-21] 작업자: AI Agent — `CoreRegimeState` JSON 영속화 및 `stale bar` fail-closed 가드 추가
+
+### 변경 파일
+- `src/regime/core_regime.py` — `save_regime_state()` (PID+UUID 원자적 저장), `load_regime_state()` (엄격 스키마 검증, 손상 시 `ValueError`), `guard_stale_snapshot()` (누락·지연·미래일 `UNKNOWN` fail-closed) 추가 *(기존 함수 무변경)*
+- `tests/test_core_regime_persistence.py` (신규) — 왕복 영속화, 손상/비-dict/비정상 타입 스키마 거부, 누락·지연·미래일 fail-closed 검증
+
+### 사이드 이펙트 검토
+- [x] `pytest tests/test_core_regime.py tests/test_core_regime_persistence.py`: **18 passed** (`2.28s`)
+- [x] `mypy`: 수정/신규 2개 파일 **0 errors** *(기저 `src/research/agent.py:103,156`, `src/regime/state.py:137` `type-arg` 3건만 별도 잔존)*
+- [x] `ruff check --no-cache`: **All checks passed!**
+- [x] 보호 파일 및 `OOS(2024+)` 무변경
+
+---
+
 ## [2026-12-21] 작업자: AI Agent — `CoreRegime` 3축 `breadth_60` 검증 통과 및 `--enable-breadth60` CLI 반영
 
 ### 변경 파일
