@@ -156,33 +156,51 @@ class CciTunedExitPolicy(ExitPolicy):
     4) 시간 손절
     """
 
-    def __init__(self, params: CciTuningParameters | None = None) -> None:
+    def __init__(
+        self,
+        params: CciTuningParameters | None = None,
+        *,
+        min_stop_pct: float = 0.02,
+    ) -> None:
         self._p = params or CciTuningParameters()
+        self._min_stop_pct = max(0.0, min_stop_pct)
+
+    def _resolve_stop_limit(self, f: dict[str, object]) -> tuple[float | None, str]:
+        """진입 고정 ATR(우선) 또는 당일 ATR 기반 손절폭·라벨을 계산한다."""
+        entry_atr = _to_finite_float(f.get("entry_atr_pct"))
+        atr_pct = (
+            entry_atr
+            if entry_atr is not None and entry_atr > 0.0
+            else _to_finite_float(f.get("atr_pct"))
+        )
+        raw_atr_stop = (
+            self._p.atr_stop_mult * atr_pct
+            if atr_pct is not None and atr_pct > 0.0
+            else None
+        )
+        atr_stop = max(raw_atr_stop, self._min_stop_pct) if raw_atr_stop is not None else None
+        max_cap = self._p.max_stop_loss_pct
+        candidates = [v for v in (atr_stop, max_cap) if v is not None]
+        stop_limit: float | None = (
+            min(candidates)
+            if candidates
+            else (self._min_stop_pct if self._min_stop_pct > 0.0 else None)
+        )
+        label = (
+            "hard_stop"
+            if max_cap is not None and (atr_stop is None or max_cap < atr_stop)
+            else "atr_stop"
+        )
+        return stop_limit, label
 
     def evaluate(self, context: StrategyContext) -> ExitDecision:
         f = context.features or {}
 
-        # 1) ATR 기반 손절 (max_stop_loss_pct 설정 시 절대 손절 상한으로 캡)
+        # 1) 진입 고정 ATR(우선) 또는 당일 ATR 기반 손절 + min_stop_pct 하한 + 결측 fail-safe
         if context.entry_price > 0.0 and context.current_price > 0.0:
             pnl_pct = (context.current_price - context.entry_price) / context.entry_price
-            atr_pct = _to_finite_float(f.get("atr_pct"))
-            atr_stop = (
-                self._p.atr_stop_mult * atr_pct
-                if atr_pct is not None and atr_pct > 0.0
-                else None
-            )
-            max_cap = self._p.max_stop_loss_pct
-            stop_limit: float | None
-            if atr_stop is not None and max_cap is not None:
-                stop_limit = min(atr_stop, max_cap)
-            else:
-                stop_limit = atr_stop if atr_stop is not None else max_cap
+            stop_limit, label = self._resolve_stop_limit(f)
             if stop_limit is not None and pnl_pct <= -stop_limit:
-                label = (
-                    "hard_stop"
-                    if max_cap is not None and (atr_stop is None or max_cap < atr_stop)
-                    else "atr_stop"
-                )
                 return ExitDecision(
                     should_exit=True,
                     reason=f"{label}: pnl={pnl_pct:.2%}, limit={-stop_limit:.2%}",

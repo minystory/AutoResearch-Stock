@@ -288,7 +288,7 @@ async def test_scheduler_uses_persisted_entry_date_from_order_store(tmp_path: Pa
     )
     seen_entry_dates: list[date] = []
 
-    def _capture_exit(rule_pos: RulePosition, _df: pd.DataFrame) -> None:
+    def _capture_exit(rule_pos: RulePosition, _df: pd.DataFrame, **_kwargs: object) -> None:
         seen_entry_dates.append(rule_pos.entry_date)
 
     with (
@@ -300,3 +300,39 @@ async def test_scheduler_uses_persisted_entry_date_from_order_store(tmp_path: Pa
         )
 
     assert seen_entry_dates == [persisted_entry]
+
+
+@pytest.mark.asyncio
+async def test_scheduler_aligns_stop_loss_and_passes_days_held(tmp_path: Path) -> None:
+    store = OrderStore(tmp_path / "sched_sl.sqlite")
+    dates = pd.date_range("2026-09-01", periods=80, freq="B")
+    entry_dt = dates[-10].date()  # 9거래일 전 진입
+    store.set_position_meta(PositionMeta("005930", entry_dt, "IT", 70_000, 10))
+    broker = _FakeBroker(positions=[Position("005930", "Samsung", 10, 70_000, 70_000)])
+    pm = PortfolioManager(broker)
+    sched = ExecutionScheduler(pm, broker, order_store=store, stop_loss_pct=0.05)
+
+    df = pd.DataFrame(
+        {"open": 70_000, "high": 71_000, "low": 69_000, "close": 70_000, "volume": 100_000},
+        index=dates,
+    )
+    captured_kwargs: dict[str, object] = {}
+
+    def _capture_exit(_rule_pos: RulePosition, _df: pd.DataFrame, **kwargs: object) -> None:
+        captured_kwargs.update(kwargs)
+
+    with (
+        patch("src.executor.scheduler.evaluate_exit", side_effect=_capture_exit),
+        patch("src.executor.scheduler.evaluate_entry", return_value="BUY"),
+    ):
+        await sched.evaluate_and_queue(
+            {"005930": df, "000660": df},
+            {dates[-1].date(): ["005930", "000660"]},
+            dates[-1].date(),
+        )
+
+    assert captured_kwargs["sl_pct"] == pytest.approx(0.05)
+    assert captured_kwargs["days_held"] == 9  # noqa: PLR2004
+    assert captured_kwargs["trading_bars_time_stop"] is True
+    buy_sig = sched.queue.get("000660")
+    assert buy_sig is not None and buy_sig.stop_loss == int(70_000 * 0.95)

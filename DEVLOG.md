@@ -2,6 +2,24 @@
 
 ---
 
+## [2026-12-21] 작업자: AI Agent — 실전/V2 손절 정합성 버그 수정 (독립 감사 `b0c7dd7a` 반영)
+
+### 변경 파일
+- `src/rule_engine/exit.py` — `evaluate_exit()`·`_check_time_stop()`에 선택적 `trading_bars_time_stop: bool = False` 추가(기본 `False`로 기존 7개 레거시 백테스트/WFO 100% 하위 호환)
+- `src/executor/scheduler.py` — `stop_loss_pct: float = 0.03` 추가(사이징 손절폭 == 청산 `sl_pct` 일치), `days_held`(정규장 일봉 수) 및 `trading_bars_time_stop=True` 전달, `order_store` 메타 누락 시 `WARNING` 로그
+- `trading_engine/src/trading_engine/strategy/cci_tuned.py` — `_resolve_stop_limit()` 분리(Moving Goalpost 제거: `entry_atr_pct` 우선), `min_stop_pct=0.02` 하한 적용, `atr_pct` 결측 시 fail-safe 기본 손절
+- `trading_engine/scripts/run_cci_tuned_study.py` — `entry_atr_pct`를 `StrategyContext.features`에 전달, `stop_lockout_bars`에 `"hard_stop"` 명시 추가
+- `tests/test_rule_exit.py`, `tests/test_phase2_execution_safety.py`, `trading_engine/tests/test_v2_engine_conditions.py` — 회귀 테스트 3건 추가
+
+### 사이드 이펙트 검토
+- [x] 루트 `pytest` 5개 스위트: **35 passed** (`1.29s`)
+- [x] `trading_engine/tests`: **267 passed** (`6.53s`)
+- [x] `mypy` (수정 3개 파일, `PYTHONPATH=trading_engine/src`): **Success: no issues found in 3 source files**
+- [x] `ruff check --no-cache` (4개 대상 파일): **All checks passed!**
+- [x] 보호 파일 및 `OOS(2024+)` 무변경
+
+---
+
 ## [2026-12-21] 작업자: AI Agent — `CoreRegimeState` JSON 영속화 및 `stale bar` fail-closed 가드 추가
 
 ### 변경 파일

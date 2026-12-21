@@ -61,6 +61,7 @@ def evaluate_exit(
     adx_at_entry: float = 0.0,
     days_held: int = 0,
     fixed_sl_only: bool = False,
+    trading_bars_time_stop: bool = False,
 ) -> ExitSignal | None:
     """Evaluate all 4 exit types and return the highest-priority triggered exit.
 
@@ -91,7 +92,9 @@ def evaluate_exit(
         return tp
 
     # Priority 3: Time stop
-    ts = _check_time_stop(position, features, hold_limit)
+    ts = _check_time_stop(
+        position, features, hold_limit, trading_bars=trading_bars_time_stop
+    )
     if ts is not None:
         return ts
 
@@ -173,11 +176,23 @@ def _check_take_profit(
 
 
 def _check_time_stop(
-    position: Position, features: pd.DataFrame, hold_limit: int
+    position: Position,
+    features: pd.DataFrame,
+    hold_limit: int,
+    *,
+    trading_bars: bool = False,
 ) -> ExitSignal | None:
-    """Check time stop: exit after holding for N days."""
+    """보유 기간 초과 청산을 판정한다 (기본: 기존 달력일 호환, trading_bars=True: 정규장 일봉 수)."""
     if not isinstance(features.index, pd.DatetimeIndex):
         return None
+    if trading_bars:
+        idx_norm = pd.to_datetime(features.index).tz_localize(None).normalize()
+        bars_held = int((idx_norm > pd.Timestamp(position.entry_date)).sum())
+        if bars_held >= hold_limit:
+            price = position.current_price or int(features["close"].iloc[-1])
+            return ExitSignal(ExitReason.TIME_STOP, price)
+        return None
+
     last_date = features.index[-1]
     if hasattr(last_date, "to_pydatetime"):
         last_date = last_date.to_pydatetime().date()

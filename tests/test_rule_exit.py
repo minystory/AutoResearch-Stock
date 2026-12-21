@@ -144,3 +144,24 @@ class TestStopLoss:
         # 155 > 150 * 0.93 = 139.5, so no stop-loss
         if result:
             assert result.reason != ExitReason.STOP_LOSS
+
+
+def test_time_stop_trading_bars_ignores_weekends() -> None:
+    """trading_bars_time_stop=True이면 달력 25일 경과여도 거래일 20봉 미만이면 청산하지 않는다."""
+    dates = pd.bdate_range("2026-11-02", periods=65)
+    close = np.full(65, 10_000.0)
+    df = pd.DataFrame(
+        {"close": close, "high": close + 10, "low": close - 10},
+        index=dates,
+    )
+    # 18거래일 전 진입 (달력으로는 24일 경과)
+    entry_dt = dates[-19].date()
+    pos = Position("005930", entry_dt, 10_000, 10)
+    # 기본(달력일): 24 >= 20 -> TIME_STOP
+    assert evaluate_exit(pos, df, hold_limit=20, trading_bars_time_stop=False) is not None
+    # 거래일 기준: 18 < 20 -> 미청산
+    assert evaluate_exit(pos, df, hold_limit=20, trading_bars_time_stop=True) is None
+    # 20거래일 경과 -> TIME_STOP
+    pos_20 = Position("005930", dates[-21].date(), 10_000, 10)
+    res_20 = evaluate_exit(pos_20, df, hold_limit=20, trading_bars_time_stop=True)
+    assert res_20 is not None and res_20.reason == ExitReason.TIME_STOP

@@ -835,3 +835,57 @@ def test_min_ma20_slope_pct_option_and_validation() -> None:
                 },
             }
         )
+
+
+def test_cci_tuned_exit_entry_atr_lock_min_stop_and_nan_failsafe() -> None:
+    policy = CciTunedExitPolicy(
+        CciTuningParameters(atr_stop_mult=2.0, max_stop_loss_pct=None),
+        min_stop_pct=0.02,
+    )
+    ts = datetime(2023, 8, 1)
+
+    # 1. entry_atr_pct=0.03(손절선 -6%) 고정 시, 당일 atr_pct=0.08(-16%)로 커져도 -7%에서 손절
+    ctx_locked = StrategyContext(
+        timestamp=ts,
+        symbol="005930",
+        market_state=MarketState.RANGE,
+        position_held=True,
+        bars_since_entry=2,
+        has_sufficient_history=True,
+        features={"entry_atr_pct": 0.03, "atr_pct": 0.08, "cci_fast": -10.0},
+        entry_price=100.0,
+        current_price=93.0,
+    )
+    dec_locked = policy.evaluate(ctx_locked)
+    assert dec_locked.should_exit is True
+    assert dec_locked.reason.startswith("atr_stop:")
+
+    # 2. atr_pct 결측(None)이어도 min_stop_pct(2%)로 fail-safe 손절 발동
+    ctx_nan = StrategyContext(
+        timestamp=ts,
+        symbol="005930",
+        market_state=MarketState.RANGE,
+        position_held=True,
+        bars_since_entry=1,
+        has_sufficient_history=True,
+        features={"atr_pct": None, "cci_fast": -10.0},
+        entry_price=100.0,
+        current_price=97.5,
+    )
+    dec_nan = policy.evaluate(ctx_nan)
+    assert dec_nan.should_exit is True
+    assert dec_nan.reason.startswith("atr_stop:")
+
+    # 3. 저변동(atr_pct=0.005 -> 2*0.005=1%) 종목은 min_stop_pct(2%) 하한 적용으로 -1.5% 미손절
+    ctx_low_vol = StrategyContext(
+        timestamp=ts,
+        symbol="005930",
+        market_state=MarketState.RANGE,
+        position_held=True,
+        bars_since_entry=1,
+        has_sufficient_history=True,
+        features={"entry_atr_pct": 0.005, "cci_fast": -10.0},
+        entry_price=100.0,
+        current_price=98.5,
+    )
+    assert policy.evaluate(ctx_low_vol).should_exit is False

@@ -87,11 +87,15 @@ class ExecutionScheduler:
         *,
         breaker: CircuitBreaker | None = None,
         order_store: OrderStore | None = None,
+        stop_loss_pct: float = 0.03,
     ) -> None:
+        if not (0.0 < stop_loss_pct < 1.0):
+            raise ValueError(f"stop_loss_pct must be in (0, 1): {stop_loss_pct}")
         self._portfolio = portfolio
         self._broker = broker
         self._breaker = breaker
         self._order_store = order_store
+        self._stop_loss_pct = stop_loss_pct
         self._queue = SignalQueue()
         self._execution_log: list[OrderResult] = []
         self._rejected_log: list[OrderResult] = []
@@ -132,15 +136,31 @@ class ExecutionScheduler:
             df = _get_price_df(prices, pos.code, target_date)
             if df is None or len(df) < 60:
                 continue
-            # OrderStore가 연결된 경우 영속 저장된 실제 진입일(entry_date)을 사용한다.
+            # OrderStore가 연결된 경우 영속 저장된 실제 진입일(entry_date)과 정규장 보유 봉 수를 사용한다.
             meta = (
                 self._order_store.get_position_meta(pos.code)
                 if self._order_store is not None
                 else None
             )
+            if self._order_store is not None and meta is None:
+                logger.warning(
+                    "Position meta missing for %s; defaulting entry_date to today (TIME_STOP reset)",
+                    pos.code,
+                )
             entry_dt = meta.entry_date if meta is not None else datetime.now(UTC).date()
+            if isinstance(df.index, pd.DatetimeIndex):
+                idx_norm = pd.to_datetime(df.index).tz_localize(None).normalize()
+                bars_held = int((idx_norm > pd.Timestamp(entry_dt)).sum())
+            else:
+                bars_held = 0
             rule_pos = RulePosition(pos.code, entry_dt, pos.avg_price, pos.quantity)
-            exit_signal = evaluate_exit(rule_pos, df)
+            exit_signal = evaluate_exit(
+                rule_pos,
+                df,
+                sl_pct=self._stop_loss_pct,
+                days_held=bars_held,
+                trading_bars_time_stop=True,
+            )
             if exit_signal is not None:
                 signal = Signal(
                     code=pos.code,
@@ -165,7 +185,7 @@ class ExecutionScheduler:
             result = evaluate_entry(df)
             if result == "BUY":
                 close_price = int(df["close"].iloc[-1])
-                stop_loss = int(close_price * 0.93)
+                stop_loss = int(close_price * (1.0 - self._stop_loss_pct))
                 signal = Signal(
                     code=code,
                     side=OrderSide.BUY,

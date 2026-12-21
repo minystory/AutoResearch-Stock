@@ -472,7 +472,12 @@ def run_strategy_backtest(
         if c.stop_lockout_bars <= 0:
             return
         reason = trade.exit_reason or ""
-        if trade.net_pnl < 0 or "atr_stop" in reason or "trend_break" in reason:
+        if (
+            trade.net_pnl < 0
+            or "atr_stop" in reason
+            or "hard_stop" in reason
+            or "trend_break" in reason
+        ):
             exit_i = bar_index_by_ts.get(trade.exit_timestamp) if trade.exit_timestamp else None
             if exit_i is not None:
                 lockout_until_idx[trade.symbol] = exit_i + c.stop_lockout_bars
@@ -547,6 +552,17 @@ def run_strategy_backtest(
         def _f(v: float) -> float | None:
             return float(v) if math.isfinite(v) else None
 
+        entry_atr_val: float | None = None
+        if pos is not None:
+            entry_ts = getattr(pos, "entry_timestamp", None)
+            entry_i = (
+                panel.ts_to_idx.get(symbol, {}).get(entry_ts)
+                if entry_ts is not None
+                else None
+            )
+            if entry_i is not None:
+                entry_atr_val = _f(arr["atr_pct"][entry_i])
+
         features = {
             "rsi_14": _f(arr["rsi_14"][idx]),
             "cci_20": _f(arr["cci_20"][idx]),
@@ -557,6 +573,7 @@ def run_strategy_backtest(
             "cci_fast_recent_min": recent_min,
             "cci_slow": _f(arr[slow_key][idx]),
             "atr_pct": _f(arr["atr_pct"][idx]),
+            "entry_atr_pct": entry_atr_val,
             "close_ma20": _f(arr["close_ma20"][idx]),
             "close_ma60": _f(arr["close_ma60"][idx]),
             "volume_ratio_20": _f(arr["volume_ratio_20"][idx]),
