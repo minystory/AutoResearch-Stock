@@ -2,6 +2,34 @@
 
 ---
 
+## [2026-12-21] 작업자: AI Agent — KIS 모의투자(VTS) Stage 1 + Stage 2 라이브 통합 테스트 통과
+
+### 변경 파일
+- `scripts/verify_vts_integration.py` (신규) — `KIS_ACCOUNT_TYPE == "paper"` 및 `broker.is_paper` fail-closed 가드, `KisCallGate`(`data/state/kis_vts_exec_gate.json`), 토큰 파일 캐시, `httpx` INFO 로그 차단(`P0-A`), Stage 1(조회 전용)·Stage 2(1주 저가 지정가→즉시 취소) 구현
+- `tests/test_verify_vts_integration.py` (신규) — 비-paper 차단, `--confirm-round-trip` 요구, 가짜 브로커 Stage 1/2 오프라인 테스트
+- `src/broker/kis/client.py` — `_split_account()`에서 상품코드 누락 시 `"01"` 기본값 보강(`tests/test_broker_kis.py` **35 passed**, `4.69s`)
+
+### 작업 내용 (What)
+- 초기 환경 진단에서 발견된 앱키/계좌 분리(`5020****` → `msg_cd=41100000: 모의투자 신청내역을 확인하세요.`, 구 `5022****` 매핑 오류 `INVALID_CHECK_ACNO`)를 운영자가 모의투자 API 키·시크릿·계좌번호 재발급으로 해소한 뒤, 스테일 토큰 캐시를 제거하고 Stage 1 → Stage 2를 끝까지 실행했다.
+- **Stage 1 (`read-only`) 통과**:
+  - `VTTC8434R` (`get_balance`/`get_positions`): `total_krw=50,000,000`, `available_krw=10,565,990`, `total_value_krw=49,990,310`, `position_count=1`(`091160` 416주)
+  - `VTTC8908R` (`get_orderable_cash`): `orderable_cash_krw=10,513,160` (가수도정산금액 대비 보수적 값 확인)
+  - `VTTC0081R` (`get_today_orders`, 신TR): 정상 작동(`today_order_count=1`, `open_order_count=0`)
+  - `Reconciler.reconcile()`: 임시 빈 장부와 실제 보유(`091160` 416주) 불일치 정확히 감지(`reconcile_allow_new_buy=False`)
+  - `KillSwitch.is_active()`: `False`
+- **Stage 2 (`round-trip`, `005930` 현재가 `185,800` / 하한가 `124,700` → 안전 지정가 `157,900` 1주) 통과**:
+  - `LiveExecutionBridge.submit_intent()` (`VTTC0012U`): `submit_status=PENDING`, `has_broker_order_id=True`, `'모의투자 매수주문이 완료 되었습니다.'`
+  - `sync_order_fill()` (`VTTC0081R`): `synced_status_before_cancel=PENDING`
+  - `cancel_order()` (`VTTC0013U`): `cancel_ok=True`, `final_status=CANCELLED`, `local_open_order_count=0`
+
+### 사이드 이펙트 검토
+- [x] `data/state/kis_vts_exec_gate.json` 당일 누적 호출: **`33회`** / `20,000회` (`EGW00133`/`EGW00201` 0건)
+- [x] `tests/test_verify_vts_integration.py`: **3 passed**, `tests/test_broker_kis.py`: **35 passed**
+- [x] `mypy --explicit-package-bases` 2개 파일 및 `ruff check --no-cache` 2개 파일: **0 errors**
+- [x] 최종 미체결 잔량 **0건**, 시크릿/계좌번호 로그 노출 **0건(`P0-A`)**, 보호 파일 및 `OOS(2024+)` 무변경
+
+---
+
 ## [2026-12-21] 작업자: AI Agent — 자동 트레이딩 안전화 Phase 3 `live_bridge.py` 구현 및 게이트 리뷰 승인
 
 ### 변경 파일

@@ -56,7 +56,7 @@ _ORD_DVSN_LIMIT = "00"
 def _split_account(account: str) -> tuple[str, str]:
     """하이픈 유무와 관계없이 계좌번호를 (CANO 8자리, ACNT_PRDT_CD 2자리)로 분리한다."""
     cleaned = account.replace("-", "")
-    return cleaned[:8], cleaned[8:]
+    return cleaned[:8], cleaned[8:] or "01"
 
 
 class KISApiError(RuntimeError):
