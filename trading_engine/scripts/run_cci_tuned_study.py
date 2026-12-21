@@ -895,6 +895,33 @@ def _run_entry_timing_diagnosis(
     print(f"\nSaved entry timing diagnosis -> {out_path}")
 
 
+def _compute_causal_breadth60_ew_all(
+    panel: StockPanel,
+    calendar: pd.DatetimeIndex,
+    ma_window: int = 60,
+) -> pd.Series:
+    """당일 확정 데이터만으로 전체 보통주(close>0, MA60 존재) 중 close>MA60 비율을 계산한다."""
+    total_counts = np.zeros(len(calendar), dtype=np.int64)
+    above_counts = np.zeros(len(calendar), dtype=np.int64)
+    cal_pos = {ts: i for i, ts in enumerate(calendar)}
+
+    for df in panel.raw_dfs.values():
+        close = pd.to_numeric(df["close"], errors="coerce").to_numpy(dtype=float)
+        ts_vals = pd.to_datetime(df["timestamp"]).to_numpy()
+        ma60 = pd.Series(close).rolling(ma_window, min_periods=ma_window).mean().to_numpy(float)
+        valid = (close > 0.0) & np.isfinite(close) & np.isfinite(ma60)
+        for i in np.flatnonzero(valid):
+            pos = cal_pos.get(pd.Timestamp(ts_vals[i]))
+            if pos is None:
+                continue
+            total_counts[pos] += 1
+            if close[i] > ma60[i]:
+                above_counts[pos] += 1
+
+    ratios = np.where(total_counts > 0, above_counts / np.maximum(1, total_counts), np.nan)
+    return pd.Series(ratios, index=calendar, dtype=float)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="CCI 튜닝 4계층 엔진 Nested IS 연구")
     parser.add_argument("--allow-oos", action="store_true")
@@ -903,6 +930,11 @@ def main(argv: list[str] | None = None) -> None:
         "--enable-fast-reclaim",
         action="store_true",
         help="CoreRegimeConfig(enable_fast_reclaim=True) 조기 회복 옵션 활성화",
+    )
+    parser.add_argument(
+        "--enable-breadth60",
+        action="store_true",
+        help="당일 확정 전체 보통주 close>MA60 비율(breadth_60)을 3축 레짐에 연결",
     )
     parser.add_argument(
         "--out",
@@ -929,6 +961,12 @@ def main(argv: list[str] | None = None) -> None:
     print("Loading krx_stocks_v3 IS panel & precomputing features...")
     panel = _load_stock_panel(stocks_dir, max_date=IS_END, allow_oos=args.allow_oos)
     print(f"Loaded common stocks: {len(panel.raw_dfs)}")
+
+    if args.enable_breadth60:
+        breadth_60 = _compute_causal_breadth60_ew_all(panel, bench.index, ma_window=60)
+        snaps = evaluate_series(bench, cfg=regime_cfg, breadth_60=breadth_60)
+        regime_snapshots = {s.asof: s for s in snaps}
+        print(f"Enabled EW-All causal breadth_60 ({int(breadth_60.notna().sum())} valid days)")
 
     all_dates = sorted(
         d.to_pydatetime()

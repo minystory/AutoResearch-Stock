@@ -2,6 +2,24 @@
 
 ---
 
+## [2026-12-21] 작업자: AI Agent — `CoreRegime` 3축 `breadth_60` 검증 통과 및 `--enable-breadth60` CLI 반영
+
+### 변경 파일
+- `trading_engine/scripts/run_cci_tuned_study.py` — `--enable-breadth60` CLI 옵션 및 인과적 EW-All `_compute_causal_breadth60_ew_all()` 추가(기본 `False`, 100% 하위 호환)
+
+### 작업 내용 (What)
+- 신규 파라미터 **0개**로 기존 `CoreRegimeEngine`의 3축 `breadth_60`(당일 확정 전체 보통주 `close > MA60` 비율)과 `enable_fast_reclaim=True` 결합을 `IS-Train (2016~2020)` 및 `IS-Val (2021~2023)`에서 검증했다(`OOS 2024+` 미로드, `experiment_ledger.jsonl` 무변경).
+- **사전 동결 승격 기준(`Sync50-Base` 대비 BOTH 구간 `SR↑` & `Exp%↑`) 통과**: **`Sync50-FR+Breadth60`**:
+  - `IS-Train`: `Ret% +3.20% → +3.17%`, `MDD% 8.68% → 8.45%`, `SR +0.21 → +0.22`, `PF 1.11 → 1.24`, **`Exp% +0.39% → +0.84%`**, `Win% 58.0% → 58.9%` (`STRESS 45→154일`)
+  - `IS-Val`: `Ret% -3.88% → -0.78%`, **`MDD% 8.26% → 5.53%`**, `SR -0.42 → -0.08`, **`PF 0.82 → 0.97`**, **`Exp% -0.82% → -0.10%`**, `Win% 55.4% → 59.0%` (`STRESS 23→114일`, `SL 12→8건`)
+- `IS-Val` 절대 수익률은 `-0.78% / PF 0.97`(본전 근접)이므로 **`OOS 2024+` 봉인 유지**.
+
+### 사이드 이펙트 검토
+- [x] `ruff check --no-cache trading_engine/scripts/run_cci_tuned_study.py`: **All checks passed!**
+- [x] `src/regime/core_regime.py`, `OOS(2024+)`, `experiment_ledger.jsonl` 무변경
+
+---
+
 ## [2026-12-21] 작업자: AI Agent — 레짐 필터 고도화 v2 비교 완료 및 `--enable-fast-reclaim` CLI 옵션 추가
 
 ### 변경 파일
