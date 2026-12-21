@@ -786,3 +786,52 @@ def test_universe_selector_from_cache_and_ranking_feature_extraction() -> None:
     s1_f, s2_c = cached.extract_ranking_features(ts, ["005930"], ["005930"])
     assert "005930" in s1_f and "005930" in s2_c
     assert s2_c["005930"]["cci_momentum"] == pytest.approx(50.0, rel=1e-9)
+
+
+def test_min_ma20_slope_pct_option_and_validation() -> None:
+    fe = FeatureEngine()
+    prices = {"005930": _make_ohlcv(140, symbol="005930", seed=17)}
+    features = {"005930": fe.compute(prices["005930"])}
+    idx_t = 135
+    features["005930"].loc[idx_t, "adtv_20"] = 2_000_000_000.0
+    features["005930"].loc[idx_t, "ma20_slope_5d"] = 0.003
+    features["005930"].loc[idx_t, "cci_40"] = 10.0
+    features["005930"].loc[idx_t - 1, "cci_9"] = -110.0
+    features["005930"].loc[idx_t, "cci_9"] = -60.0
+    ts = prices["005930"]["timestamp"].iloc[idx_t].to_pydatetime()
+
+    def_zero = UniverseDefinition(
+        mode="cci_tuned",
+        min_adtv20=1_000_000_000.0,
+        require_above_ma60=False,
+        cci_trend_min=None,
+        require_ma20_slope=True,
+        min_ma20_slope_pct=0.0,
+    )
+    def_half = UniverseDefinition(
+        mode="cci_tuned",
+        min_adtv20=1_000_000_000.0,
+        require_above_ma60=False,
+        cci_trend_min=None,
+        require_ma20_slope=True,
+        min_ma20_slope_pct=0.005,
+    )
+    assert CciTunedUniverseSelector(def_zero, prices=prices, features=features).select(ts) == [
+        "005930"
+    ]
+    assert CciTunedUniverseSelector(def_half, prices=prices, features=features).select(ts) == []
+
+    # 음수 min_ma20_slope_pct는 로더에서 fail-closed 거부
+    with pytest.raises(ValueError, match="min_ma20_slope_pct"):
+        strategy_definition_from_dict(
+            {
+                "strategy_id": "bad_slope",
+                "version": "1.0.0",
+                "strategy_kind": "cci_tuned",
+                "universe": {
+                    "mode": "cci_tuned",
+                    "require_ma20_slope": True,
+                    "min_ma20_slope_pct": -0.01,
+                },
+            }
+        )

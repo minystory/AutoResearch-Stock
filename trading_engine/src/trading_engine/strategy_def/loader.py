@@ -84,6 +84,7 @@ _UNIVERSE_KEYS = frozenset(
         "oversold_lookback_bars",
         "require_above_ma60",
         "require_ma20_slope",
+        "min_ma20_slope_pct",
         "pullback_atr_min",
         "pullback_atr_max",
         "use_overheat_guard",
@@ -200,6 +201,11 @@ def _parse_universe(payload: Mapping[str, Any]) -> UniverseDefinition:
     if not isinstance(symbols_raw, list) or not all(isinstance(s, str) for s in symbols_raw):
         raise ValueError("universe.symbols는 문자열 리스트여야 합니다.")
 
+    min_ma20_slope_pct = _finite_float(
+        "universe.min_ma20_slope_pct", uni_raw.get("min_ma20_slope_pct", 0.0)
+    )
+    if min_ma20_slope_pct < 0.0:
+        raise ValueError("universe.min_ma20_slope_pct는 0 이상이어야 합니다.")
     return UniverseDefinition(
         market=str(uni_raw.get("market", "KRX")),
         mode=uni_mode,
@@ -239,6 +245,7 @@ def _parse_universe(payload: Mapping[str, Any]) -> UniverseDefinition:
         require_ma20_slope=_require_bool(
             "universe.require_ma20_slope", uni_raw.get("require_ma20_slope", False)
         ),
+        min_ma20_slope_pct=min_ma20_slope_pct,
         pullback_atr_min=_opt_float("universe.pullback_atr_min", uni_raw.get("pullback_atr_min")),
         pullback_atr_max=_opt_float("universe.pullback_atr_max", uni_raw.get("pullback_atr_max")),
         use_overheat_guard=_require_bool(

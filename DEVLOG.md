@@ -2,6 +2,30 @@
 
 ---
 
+## [2026-12-21] 작업자: AI Agent — `min_ma20_slope_pct` 정식 옵션 반영 및 동결 `IS-Val (2021~2023)` 검증
+
+### 변경 파일
+- `trading_engine/src/trading_engine/strategy_def/{schemas.py,loader.py}` — `UniverseDefinition.min_ma20_slope_pct: float = 0.0` 추가 및 음수 fail-closed 검증
+- `trading_engine/src/trading_engine/strategy/universe_selector.py` — `require_ma20_slope=True` 시 `min_ma20_slope_pct` 임계치 적용(기본 `0.0`은 기존 `> 0.0`과 100% 동일)
+- `trading_engine/tests/test_v2_engine_conditions.py` — `test_min_ma20_slope_pct_option_and_validation` 추가
+
+### 작업 내용 (What)
+- `IS-Train (2016~2020)` 진단에서 확인한 Stage 2 단순화(`MA20_slope_5d >= 0.5%`) + 진입/청산 레버(`cci_entry_max=0.0`, `require_fresh_confirm_cross=True`, `min_hold_bars_for_tp=1`)를 정식 옵션으로 지원하고, **`IS-Val (2021~2023)` 1회 동결 검증**을 수행했다(`OOS 2024+` 미로드, `experiment_ledger.jsonl` 무변경).
+- **IS-Val (2021~2023, 2,844종목) 결과**:
+  - `Bench-102110`: `-4.29%` (MDD `34.16%`, SR `-0.00`)
+  - `Current-MA60+CCI40`: `-44.54%` (MDD `46.20%`, SR `-2.22`, `494건`, `medCCI=+201.8`, `hold<=1봉=78.7%`)
+  - `Frozen-SimpleB-ATR2.0`: `-6.03%` (MDD `9.91%`, SR `-0.55`, `83건`, PF `0.80`, `medCCI=-19.7`, `hold<=1봉=0.0%`)
+  - `Frozen-SimpleB-ATR2.5`: **`-3.88%`** (MDD **`8.26%`**, SR `-0.42`, `83건`, PF `0.82`, `medCCI=-19.7`, `hold<=1봉=0.0%`)
+- 구조적 결함 해소(현행 대비 **`+40.66%p` / MDD `-37.94%p`**)는 `IS-Val`에서도 일관되게 재현됐으나, 절대 수익률·PF(`0.82`)가 음수/1.0 미만이므로 **`OOS(2024+)`는 계속 봉인 유지**.
+
+### 사이드 이펙트 검토
+- [x] `trading_engine/tests`: **266 passed** (`4.90s`)
+- [x] `mypy` (3개 수정 소스): **Success: no issues found in 3 source files**
+- [x] `ruff check --no-cache` (4개 수정 파일): **All checks passed!**
+- [x] `OOS(2024+)` 및 `experiment_ledger.jsonl` 무변경
+
+---
+
 ## [2026-12-21] 작업자: AI Agent — KIS 모의투자(VTS) Stage 1 + Stage 2 라이브 통합 테스트 통과
 
 ### 변경 파일

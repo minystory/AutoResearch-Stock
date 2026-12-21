@@ -37,6 +37,7 @@ class UniverseDefinition:
     require_above_ma60: bool = False
     # v2.0 선택적 스크리닝/가드 조건 (기본값 비활성)
     require_ma20_slope: bool = False
+    min_ma20_slope_pct: float = 0.0
     pullback_atr_min: float | None = None
     pullback_atr_max: float | None = None
     use_overheat_guard: bool = False

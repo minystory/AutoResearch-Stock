@@ -357,7 +357,8 @@ class CciTunedUniverseSelector:
                 return False
         if self._def.require_ma20_slope:
             slope_20 = _array_val(f_arr, "ma20_slope_5d", idx)
-            if slope_20 is None or slope_20 <= 0.0:
+            min_slope = self._def.min_ma20_slope_pct
+            if slope_20 is None or (slope_20 <= 0.0 if min_slope == 0.0 else slope_20 < min_slope):
                 return False
         if not (
             self._passes_pullback_depth(f_arr, idx)
