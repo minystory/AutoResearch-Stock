@@ -702,6 +702,8 @@ FAIL (다음 중 **하나라도** 해당):
 
 ---
 
+> **엔진 교체·튜닝 예외(`ADR-040`, 2026-12-20)**: 사용자 명시 승인에 따라 `trading_engine` V2 기본 엔진을 4계층 CCI 튜닝 엔진(`cci_tuned`)으로 교체·고도화하는 경우, `docs/decisions/ADR-040.md`의 Nested IS(`IS-Train 2016~2020` / `IS-Val 2021~2023`) 유한 Ablation 및 OOS 봉인 규율 하에 CCI 파라미터·실전 최소 확인 지표(`MA60`, `volume_ratio_20`, `close_position`, `ATR` 사이징) 튜닝을 허용한다.
+
 ## 12. Session End Trigger (세션 종료 트리거)
 
 사용자가 "세션 종료" 라고 입력하면 아래 절차를 **모두 순서대로** 실행한 후 종료하십시오.

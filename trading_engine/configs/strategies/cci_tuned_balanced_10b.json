@@ -1,0 +1,61 @@
+{
+  "strategy_id": "cci_tuned_balanced_10b",
+  "version": "1.0.0",
+  "strategy_kind": "cci_tuned",
+  "universe": {
+    "market": "KRX",
+    "mode": "cci_tuned",
+    "symbols": [],
+    "min_price": 1500.0,
+    "min_adtv20": 1000000000.0,
+    "participation_cap": 0.005,
+    "min_history_bars": 120,
+    "exclude_etf": true,
+    "exclude_preferred": true,
+    "exclude_managed": true,
+    "cci_trend_period": 40,
+    "cci_trend_min": -20.0,
+    "cci_pullback_period": 9,
+    "cci_oversold_level": -100.0,
+    "oversold_lookback_bars": 3,
+    "require_above_ma60": true
+  },
+  "ranking": {
+    "rules": [
+      {"feature": "cci_spread", "ascending": false},
+      {"feature": "cci_momentum", "ascending": false},
+      {"feature": "volume_ratio_20", "ascending": false},
+      {"feature": "symbol", "ascending": true}
+    ],
+    "max_candidates": 10
+  },
+  "cci_tuning": {
+    "timing_mode": "multi_cci_sync",
+    "cci_fast_period": 9,
+    "cci_slow_period": 40,
+    "cci_entry": -100.0,
+    "cci_confirm": -50.0,
+    "cci_slow_min": -20.0,
+    "oversold_lookback_bars": 3,
+    "volume_ratio_min": 1.0,
+    "close_position_min": 0.45,
+    "require_bullish_bar": false,
+    "require_above_ma60": true,
+    "atr_stop_mult": 2.0,
+    "cci_exit": 100.0,
+    "cci_trend_exit": -100.0,
+    "min_hold_before_trend_exit": 3,
+    "time_stop_bars": 20,
+    "stop_lockout_bars": 5
+  },
+  "sizing": {
+    "mode": "atr_risk_budget",
+    "slot_count": 5,
+    "risk_per_trade_pct": 0.01,
+    "min_stop_pct": 0.02,
+    "max_position_pct": 0.20,
+    "max_total_invested_pct": 0.95,
+    "min_cash_pct": 0.05,
+    "max_daily_new_positions": 2
+  }
+}

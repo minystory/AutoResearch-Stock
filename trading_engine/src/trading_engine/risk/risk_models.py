@@ -11,7 +11,7 @@ from decimal import Decimal
 from enum import Enum
 
 from trading_engine.common import Money, Side
-from trading_engine.portfolio.portfolio_snapshot import PortfolioSnapshot as PortfolioSnapshot
+from trading_engine.portfolio.portfolio_snapshot import PortfolioSnapshot
 
 
 class RiskDecisionType(Enum):
@@ -31,6 +31,7 @@ class ProposedOrder:
     signal_id: str = ""
     strategy_id: str = ""
     timestamp: datetime | None = None
+    current_symbol_exposure: Money | None = None
 
 
 @dataclass

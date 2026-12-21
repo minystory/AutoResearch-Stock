@@ -2,6 +2,133 @@
 
 ---
 
+## [2026-12-20] 작업자: AI Agent — 쉬운 용어 기반 전체 엔진 아키텍처 HTML 시각화 생성
+
+### 변경 파일
+- `docs/consulting/TRADING_ENGINE_V2_ARCHITECTURE.html` — 오프라인 단일 파일 인터랙티브 아키텍처 시각화(5개 탭: 9단계 거래 여정 클릭 플로우, `2,844 → 1~2` 종목 깔때기 및 `v2.0 RankPct` 비교, `D/D+1` 타임라인 및 `IS-Train` `Diag0~Diag5` 진단 차트, 4중 안전장치 지도, 검색형 쉬운 용어 사전)
+
+### 작업 내용 (What)
+- 비전공자·투자자 관점의 쉬운 비유와 실제 `trading_engine` 모듈·수치(`entry_timing_diag_is_train_20261220.json`)를 결합한 HTML 시각화 문서를 제작했다.
+
+### 사이드 이펙트 검토
+- [x] HTML 태그 밸런스 및 `node --check` JS 구문 검증 통과 (`36,069` bytes), Python 소스·테스트(`262 passed`)·`OOS(2024+)`·`experiment_ledger.jsonl` 무변경
+
+---
+
+## [2026-12-20] 작업자: AI Agent — 전주기 리뷰 보완 (`Phase A` 무결성·리스크 가드 + `Phase B` 유니버스 선정 단일화)
+
+### 변경 파일
+- `trading_engine/src/trading_engine/risk/risk_manager.py`, `trading_engine/src/trading_engine/backtest/engine.py` — `RiskManager.set_start_of_day_equity` 추가 및 `BacktestEngine.run` `enable_daily_loss_guard` 일일 손실한도 훅, `eff_snap.position_count` 예약 매수 합산, 장기 거래정지/상장폐지 강제 정리 가드(`max_missing_bars_for_delist`, `delist_recovery_ratio`, `delisted_forced_exits`) 추가(`PortfolioManager` 불변식 유지)
+- `trading_engine/src/trading_engine/strategy_def/{schemas.py,loader.py}`, `trading_engine/src/trading_engine/strategy/cci_tuned.py` — `CciTuningParameters.max_stop_loss_pct` 손절 상한(`(0, 1)` 검증) 및 `CciTunedExitPolicy` `"hard_stop"` 캡 추가(ATR 결측 시에도 동작, 기본 `None` 100% 하위 호환)
+- `trading_engine/src/trading_engine/strategy/universe_selector.py`, `trading_engine/scripts/run_cci_tuned_study.py` — `SelectorPanelCache` 및 `CciTunedUniverseSelector.from_cache`·`extract_ranking_features` 구축으로 스터디 러너 인라인 유니버스 필터 중복(128줄) 제거 및 단일 진실 공급원 통합, `Diag5-PhaseA-StopCap6` IS-Train 계측 추가
+- `trading_engine/tests/test_v2_engine_conditions.py` — 일일 손실 한도, 장기 정지 강제 청산(리셋·회수율·불변식), `max_stop_loss_pct`, `SelectorPanelCache` 2개 테스트 추가
+- `trading_engine/reports/entry_timing_diag_is_train_20261220.json` — `Diag0~Diag5` IS-Train 진단 업데이트(`Diag0~Diag4` 기존 수치 100% 일치 검증)
+
+### 작업 내용 (What)
+- 전주기 리뷰(`lifecycle_review_and_remediation_plan.md`)에서 식별한 4대 구조적 갭(일일 손실한도 사문화, 상장폐지 좀비 포지션, `ATR` 손절 상한 부재, `UniverseSelector`↔스터디 스크립트 이중화)을 Phase A + B로 보완했다.
+- 통합 후 `IS-Train (2016~2020)`에서 `Diag0~Diag4`가 기존과 소수점까지 완전 동일하게 재현됨을 확인했고, `Diag5-PhaseA-StopCap6`(`max_stop_loss_pct=0.06` + `enable_daily_loss_guard=True` + `max_missing_bars_for_delist=20`)는 `-15.05% (MDD 25.63%, PF 0.90, Win% 53.2%, hard_stop 157건 -9.46%)`로 `-6%` 타이트 스톱이 단기 반등 노이즈를 조기 손절하는 트레이드오프를 확인했다.
+- 독립 게이트 리뷰(`AGENT_GUIDELINES.md §7-5`, `9bb2fa13`): **APPROVED** (CRITICAL 0, HIGH 0, MEDIUM 0, LOW 3 → LOW 3건[미사용 헬퍼 정리, 랭킹 피처 보강, 정지 리셋/회수율 테스트 보강]까지 즉시 반영·재검증 완료).
+
+### 작업 이유 (Why)
+- 백테스트-실전 사이클 전 단계의 리스크 무결성과 단일 소스 일관성을 확보하면서도 `OOS(2024+)` 봉인 및 기존 전략·페이퍼 트레이딩 불변성을 지키기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] `trading_engine/tests`: **262 passed** (`4.60s`)
+- [x] 수정 8개 대상 파일 `ruff check --no-cache` 0 errors, 관련 14개 소스 파일 `mypy --ignore-missing-imports` 0 errors *(미수정 기저 파일 경고만 별도 잔존)*
+- [x] `OOS(2024+)`·`IS-Val` 미열람, `experiment_ledger.jsonl`(`n_trials=47`)·`baseline.py`·`cci9_pullback.py`·`paper_trade.py`·`h017_core.py` 0줄 변경
+
+---
+
+## [2026-12-20] 작업자: AI Agent — 매수 진입 시점 구조적 문제 진단 및 엔진 타이밍 조건 보완
+
+### 변경 파일
+- `trading_engine/src/trading_engine/strategy_def/{schemas.py,loader.py}` — `CciTuningParameters`에 `cci_entry_max: float | None = None`, `require_fresh_confirm_cross: bool = False`, `min_hold_bars_for_tp: int = 0` 추가 및 strict boundary(`cci_entry < cci_entry_max < cci_exit`, confirm 모드 `cci_entry_max > cci_confirm`) fail-closed 검증
+- `trading_engine/src/trading_engine/strategy/cci_tuned.py` — `CciTunedCandidate.detect` 과열 상한·최초 확인 돌파 가드, `CciTunedExitPolicy.evaluate` `min_hold_bars_for_tp` 유예 옵션 추가(기본값 하위 호환 100%)
+- `trading_engine/scripts/run_cci_tuned_study.py` — `--diagnose-entry`(IS-Train 전용 진입 시점 분해 진단) 추가 및 `IS-Val` `merged.universe.cci_trend_min` 병합 누락 수정
+- `trading_engine/tests/test_v2_engine_conditions.py` — 진입 시점 상한·최초 돌파·당일 과매수 익절 유예 및 스키마 경계 테스트 추가
+- `trading_engine/reports/entry_timing_diag_is_train_20261220.json` — `IS-Train (2016-04-01 ~ 2020-12-31)` 진입 시점 결함별 정량 분해 결과
+
+### 작업 내용 (What)
+- 기존 `IS-Train`에서 `Abl4-Inv-sync9`가 `-43.39%`로 부진한 핵심 원인을 분해한 결과, **`hook_rebound` 과열 상한 부재 + `CandidateRanker(cci_momentum desc)` 끝물 추격** 때문에 **진입 시점 `CCI_fast` 중앙값이 `+154.83` (`CCI > 0` 비율 `90.1%`, 이미 `cci_exit=100` 초과)** 이었고, 전체 거래의 **`72.9%`가 보유 0~1봉(`Hold<=1b`) 만에 즉시 매도**되어 왕복 비용에 잠식됐음을 확인했다.
+- `Diag3-FreshMaxCap0`(`pre_filter_before_rank=True` + `require_fresh_confirm_cross=True` + `cci_entry_max=0.0` + `min_hold_bars_for_tp=1`) 적용 시 동일 `IS-Train` 기간 성과가 **`-43.39% → -6.91%` (`+36.48%p`), MDD `43.95% → 20.16%`, PF `0.80 → 0.97`, Win% `44.2% → 57.1%`, Hold `2.5d → 5.8d`** (`Hold<=1b` `72.9% → 0.2%`)로 급반전했으나, 여전히 `atr_stop`(`81건, -12.81%`)·`cci_trend_break`(`35건, -8.37%`) 손실로 `PF < 1.0` 구간에 머물렀다.
+- 독립 게이트 리뷰(`AGENT_GUIDELINES.md §7-5`, `74ebfcfa`): **APPROVED** (CRITICAL 0, HIGH 0, MEDIUM 1, LOW 2 → MEDIUM 1건[테스트 타입 힌트] 및 LOW 1건[`cci_entry_max` strict 부등호 검증] 즉시 보완 완료).
+
+### 작업 이유 (Why)
+- 신규 알파 가설(`n_trials=47`)이나 `IS-Val`/`OOS(2024+)`를 열람하지 않고, 매수 진입 시점이 왜 초단타 역선택을 유발했는지 정량 분해하고 재사용 가능한 진입 시점 제어 조건을 `trading_engine`에 구축하기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] `trading_engine/tests`: **260 passed** (`4.55s`)
+- [x] 수정 5개 파일(테스트 포함 6개 대상) `ruff check --no-cache` 0 errors, `mypy --ignore-missing-imports` 0 errors *(미수정 레거시 파일의 기저 경고는 별도 잔존)*
+- [x] `IS-Val(2021~2023)` 및 `OOS(2024+)` 미열람, `experiment_ledger.jsonl` 및 보호 파일(`baseline.py`, `cci9_pullback.py`, `h017_core.py`) 0줄 변경
+
+### 미완료 / 다음 작업
+- `Diag3` 구간에서 확인된 큰 손실 꼬리(`atr_stop -12.81%`·`cci_trend_break -8.37%`) 제어 및 `Diag4`(`v2.0` `pullback_atr[0.5,2.0]`가 표본과 반등폭을 과도하게 줄인 현상) 기반 적정 진입/손절 조건 조합은 별도 설계 승인 후 검토.
+
+---
+
+## [2026-12-20] 작업자: AI Agent — `trading_engine` v2.0 테스트 엔진 조건 빌딩블록 반영
+
+### 변경 파일
+- `trading_engine/src/trading_engine/features/engine.py` — `return_60d`, `pullback_depth_atr`, `rvol_med_20`, `log_vol_z_20`, `buy_pressure`(`H==L` 시 `NaN` 유지), `er_60` 6종 피처 additive 추가(`shift(1)` 기반 인과성 보장)
+- `trading_engine/src/trading_engine/strategy_def/{schemas.py,loader.py}` — 선택적 v2.0 조건 플래그(`require_ma20_slope`, `pullback_atr_min/max`, `use_overheat_guard`, `use_vol_guard`, `use_fundamental_guard`), `RankingDefinition.factor_weights`(전체 0 가중치 포함 fail-closed 검증), `SizingParameters.max_open_gap_pct` 추가
+- `trading_engine/src/trading_engine/strategy/universe_selector.py` — `FundamentalSnapshot`, `select_staged(ts) -> tuple[list[str], list[str]]` 추가(`select(ts)` 하위 호환 100% 유지)
+- `trading_engine/src/trading_engine/strategy/candidate_ranker.py` — Stage 1 통과 전체 유효 모수 기반 4-팩터 `RankPct ∈ (0, 1]` 산출 및 활성 가중치(`w_i > 0`) `NaN`/`Inf` 대체 금지(명시적 제외) 구현(`score_quality_cross_sectional`)
+- `trading_engine/src/trading_engine/execution/execution_simulator.py`, `trading_engine/src/trading_engine/backtest/engine.py` — `D+1` `max_open_gap_pct` 시초가 갭 과열 차단 가드 실행 레이어 격리 및 `gap_skipped_count` 계측(`get_prev_close` 미지정 시 fail-closed `ValueError`)
+- `trading_engine/tests/test_v2_engine_conditions.py` — v2.0 조건 계약·불변식 5개 단위/통합 테스트 추가
+
+### 작업 내용 (What)
+- `autoresearchstock_v2_0.md`의 4단계 스크리닝·랭킹·체결 가드를 특정 전략에 묶지 않고 향후 어떤 전략이든 선언형으로 조합할 수 있는 **`trading_engine` 공통 조건 빌딩블록**으로 구축했다.
+- 마스터 전략/리서치 파일(`baseline.py`, `cci9_pullback.py`, `cci_tuned.py`, `src/research/h017_core.py`, `experiment_ledger.jsonl`)과 `OOS(2024+)` 봉인은 건드리지 않았으며, MA 파라미터 비교 스윕도 보류했다.
+- 독립 게이트 리뷰(`AGENT_GUIDELINES.md §7-5`, `d19cea76`): **APPROVED** (CRITICAL 0, HIGH 0, MEDIUM 0, LOW 2 → LOW 2건 즉시 보완: 0 가중치 `factor_weights` 로더 차단 및 `max_open_gap_pct` + `get_prev_close=None` fail-closed 차단).
+
+### 작업 이유 (Why)
+- 신규 알파 전략 trial 소모 없이 테스트 엔진의 피처·스크리닝·횡단면 모수 랭킹·실행 시가 갭 가드 조건을 재사용 가능한 인프라로 사전 빌드업하기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] `trading_engine/tests`: **259 passed** (기존 254개 + 신규 5개, `4.87s`)
+- [x] 수정·신규 8개 파일 `ruff check --no-cache` 0 errors, 관련 14개 소스 파일 `mypy` 0 errors (`strategy/models.py`·`strategy/market_state.py` 등 미수정 기저 파일 경고만 별도 잔존)
+- [x] 기존 3종 프리셋 JSON 및 `select(ts)` 하위 호환성 유지, `n_trials=47` 및 OOS `2024+` 봉인 유지
+
+### 미완료 / 다음 작업
+- 보류된 MA 파라미터별 비교 또는 신규 조건 조합 실험은 향후 엔진 조건 조합 설계 승인 후 진행.
+
+---
+
+## [2026-12-20] 작업자: AI Agent — `trading_engine` V2 4계층 CCI 튜닝 엔진 교체 및 Nested IS 검증 (`ADR-040`)
+
+### 변경 파일
+- `docs/decisions/ADR-040.md`, `AGENT_GUIDELINES.md`, `docs/superpowers/specs/2026-12-20-cci9-pullback-declarative-selection-design.md` — 4계층 CCI 튜닝 엔진 교체 및 Nested IS 검증 승인(`ADR-040`), 기존 설계 문서 `superseded` 표기
+- `trading_engine/src/trading_engine/strategy_def/{schemas.py,loader.py}`, `trading_engine/configs/strategies/cci_tuned_{inst_20b,balanced_10b,retail_5b}.json` — 선언형 전략 스키마·fail-closed 로더·SHA-256 fingerprint·3종 유동성 프리셋
+- `trading_engine/src/trading_engine/features/engine.py` — `cci_14`·`cci_40`·`adtv_20` additive 확장 및 슬라이딩 윈도우 벡터화(`prefix_invariance` 유지)
+- `trading_engine/src/trading_engine/strategy/{universe_selector.py,candidate_ranker.py,cci_tuned.py}` — KRX 보통주 판별(접두사 오탐 방지), CCI 다중 기간 선정·횡단면 랭킹, 4종 타이밍 모드·청산 정합성 개선(`use_ma20_exit=False` 기본화, `create_default_strategy`)
+- `trading_engine/src/trading_engine/risk/{risk_models.py,risk_manager.py}` — `ProposedOrder.current_symbol_exposure` 지원으로 다중 포지션 종목별 한도 버그 수정(기존 호환 유지)
+- `trading_engine/src/trading_engine/execution/{cost_model.py,execution_simulator.py}` — `KRX_SELL_TAX_BY_YEAR` 및 D+1 시가 상한가(`+29.9%`) 진입 차단 추가
+- `trading_engine/src/trading_engine/backtest/engine.py` — 일일 MTM(`mark_to_market`), `Trade` 기록(`net_pnl`, `exit_reason`), 동적 유니버스 위기 청산, `reserved_cash`, Exit 우선 루프 적용(기존 `slot_count=None` 레거시 호환 유지)
+- `trading_engine/tests/test_cci_tuned_engine.py` — 10개 신규 단위·통합 테스트(`universe_stats` 및 `total_exposure` 예약 검증 포함)
+- `trading_engine/scripts/run_cci_tuned_study.py`, `trading_engine/reports/cci_tuned_is_study_20261220.json` — `IS-Train (2016~2020)` / `IS-Val (2021~2023)` Ablation·3종 프리셋 비교 및 일별 유니버스 기업수(`AvgL1`/`AvgL2`/`AvgRnk`/`AvgBuy`) 계측 결과
+
+### 작업 내용 (What)
+- 기존 `cci9_pullback`의 진입-청산 모순(`close_ma20 < 0` 즉시 손절), `RiskManager`의 포트폴리오 노출 오인 버그, `BacktestEngine`의 일일 MTM/거래기록/동적 위기청산/예약현금 누락을 수정하고 4계층 CCI 튜닝 엔진(`cci_tuned`)으로 교체했다.
+- `krx_stocks_v3` 보통주 2,844종목(`2016-04-01 ~ 2023-12-31`, KRX 연도별 거래세 + `0.2%` 슬리피지 + `CoreRegime v2`)에서 Nested IS Ablation을 수행했다:
+  - `IS-Train (2016~2020)`: `CCI9-Orig-Dyn` `-71.76% (MDD 75.81%, SR -2.14, 1,409거래, PF 0.71)` → `Abl1-ExitAlign` `-48.60% (PF 0.85, Win 47.9%, Hold 4.0d)` → `Abl4-Inv-sync9` `-43.39% (MDD 43.95%, SR -1.48, 816거래, PF 0.80)`.
+  - `IS-Val (2021~2023)`: `CCI9-Orig-Dyn` `-64.37% (SR -2.42, PF 0.61)` 대비 `inst_20b` (`ADTV20 >= 20억`) `-31.11% (MDD 33.37%, SR -1.46, 459거래, PF 0.75)`가 `bal_10b` (`-44.54%`) 및 `ret_5b` (`-40.06%`) 대비 우위. 단, 전 CCI 조합이 비용 차감 후 음수 수익·`PF < 0.86`으로 `Baseline-5` (`+2.91% / +0.51%`)를 상회하지 못했다.
+- 독립 게이트 리뷰(`AGENT_GUIDELINES.md §7-5`): **APPROVED** (CRITICAL 0, HIGH 0, MEDIUM 1[상장폐지·장기정지 종목 강제 정리 가드], LOW 2[당일 복수진입 `total_exposure` 합산, 러너 `max_price`·인라인 필터]).
+
+### 작업 이유 (Why)
+- `ADR-040`에 따라 `trading_engine`을 실전형 4계층 구조로 교체·고도화하고, OOS(`2024+`)를 열람하지 않고도 CCI 다중 기간 튜닝 및 실전 확인 지표 효과를 정량 검증하기 위함이다.
+
+### 사이드 이펙트 검토
+- [x] `trading_engine/tests`: **254 passed** (기존 244개 무수정 통과 + 신규 10개 통과)
+- [x] 수정·신규 파일 `ruff check` 0 errors, `mypy` 0 errors (기존 루트 `src/`·미수정 엔진 파일의 기저 lint/type 경고는 별도 보고)
+- [x] 일별 유니버스 평균 기업수 계측 반영: `IS-Train (bal10b)` `AvgL1 981.3 → AvgL2 96.0(sync9)/113.3(hook) → AvgRnk 9.9 → AvgBuy 0.99`; `IS-Val` `inst20b` `944.7→95.1→9.9→0.96`, `bal10b` `1265.6→115.8→10.0→1.03`, `ret5b` `1583.9→132.9→10.0→1.05`
+- [x] OOS `2024+` 미열람, `experiment_ledger.jsonl` (`n_trials=47`) 미소모, NAS `paper_trade.py`·`scheduler.py` 및 보호 파일 0줄 변경
+
+### 미완료 / 다음 작업
+- `krx_stocks_v3` 내 보유 중 상장폐지/장기 정지 종목 정리 가드(게이트 리뷰 MEDIUM) 후속 보완.
+- 단기 CCI(`Hold 2.1~4.0일`)의 높은 회전 비용(`~0.68%/왕복`) 구조 한계가 확인되었으므로, 향후 `H-029+` 공식 가설 진행 전 보유 기간 연장(`cci_exit` 상향·트레일링) 또는 `130730` 현금 스윕 결합 여부 검토 필요.
+
+---
+
 ## [2026-12-20] 작업자: AI Agent — H-028 KIS 업종분류 수집·감사 및 업종 연계 신호 0-trial 탐색
 
 ### 변경 파일

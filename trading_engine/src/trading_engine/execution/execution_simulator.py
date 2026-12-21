@@ -1,4 +1,4 @@
-"""Execution Simulator — OrderIntent를 Fill로 변환.
+"""Execution Simulator — OrderIntent를 Fill로 변환 (시가 상한가·연도별 세율 지원).
 
 03_EXECUTION_SIMULATOR.md §1~§37 근거.
 
@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
 from decimal import Decimal
 
 from trading_engine.common import ExecutionStatus, Fill, Side
@@ -21,12 +20,11 @@ from trading_engine.execution.cost_model import (
     calculate_slippage_price,
     calculate_tax,
 )
-from trading_engine.execution.execution_errors import (
-    DuplicateOrderError,
-    MissingMarketDataError,
-    OrderRejectedError,
-)
 from trading_engine.execution.execution_models import ExecutionBar, OrderIntent
+
+_LIMIT_UP_THRESHOLD = Decimal("0.299")
+OPEN_GAP_REJECTION_PREFIX = "시가 갭 과열 진입 차단"
+LIMIT_UP_REJECTION_PREFIX = "시가 상한가 진입 차단"
 
 
 class ExecutionSimulator:
@@ -41,12 +39,19 @@ class ExecutionSimulator:
         self._processed_orders: set[str] = set()
 
     def execute(
-        self, order: OrderIntent, bar: ExecutionBar
+        self,
+        order: OrderIntent,
+        bar: ExecutionBar,
+        *,
+        prev_close: Decimal | None = None,
+        max_open_gap_pct: Decimal | None = None,
     ) -> tuple[ExecutionStatus, Fill | None, str | None]:
         """주문을 체결하여 (status, fill, reason)을 반환한다.
 
         결정론적 실행 (§28): 같은 입력 → 항상 같은 결과.
         """
+        if max_open_gap_pct is not None and max_open_gap_pct < Decimal("0"):
+            raise ValueError(f"max_open_gap_pct는 0 이상이어야 합니다: {max_open_gap_pct}")
         # 중복 주문 검증 (§25)
         if order.order_id in self._processed_orders:
             return (
@@ -74,6 +79,22 @@ class ExecutionSimulator:
 
         is_buy = order.side == Side.BUY
 
+        # D+1 시가 상한가 및 시가 갭 과열 진입 차단 가드 (전일 종가가 전달된 경우)
+        if is_buy and prev_close is not None and prev_close > 0:
+            open_gap = market_price / prev_close - Decimal("1")
+            if open_gap >= _LIMIT_UP_THRESHOLD:
+                return (
+                    ExecutionStatus.REJECTED,
+                    None,
+                    f"{LIMIT_UP_REJECTION_PREFIX}: open={market_price}, prev_close={prev_close}",
+                )
+            if max_open_gap_pct is not None and open_gap > max_open_gap_pct:
+                return (
+                    ExecutionStatus.REJECTED,
+                    None,
+                    f"{OPEN_GAP_REJECTION_PREFIX}: gap={open_gap:.4f}, limit={max_open_gap_pct}",
+                )
+
         # 체결 가격 = 다음날 시가 + 슬리피지 (§7.2, §8)
         execution_price = calculate_slippage_price(
             market_price=market_price,
@@ -86,8 +107,9 @@ class ExecutionSimulator:
         # 수수료 (§10)
         fee = calculate_fee(gross_value, self._cost_model.fee_rate)
 
-        # 거래세 (§11)
-        tax = calculate_tax(gross_value, self._cost_model.tax_rate, is_sell=not is_buy)
+        # 거래세 (§11 — 연도별 세율 매핑 지원)
+        tax_rate = self._cost_model.resolve_tax_rate(bar.timestamp.year)
+        tax = calculate_tax(gross_value, tax_rate, is_sell=not is_buy)
 
         # 슬리피지 금액 (시장가와의 차이)
         slippage_amount = abs(execution_price - market_price) * order.quantity

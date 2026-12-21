@@ -49,9 +49,23 @@ class RiskManager:
         self._start_of_day_equity = start_of_day_equity
 
     @property
+    def config(self) -> RiskConfig:
+        """설정된 RiskConfig를 반환한다."""
+        return self._config
+
+    @property
     def max_positions(self) -> int:
         """설정된 최대 동시 보유 포지션 수를 반환한다."""
         return self._config.max_positions
+
+    @property
+    def start_of_day_equity(self) -> Money | None:
+        """일일 손실 한도 기준 자산을 반환한다."""
+        return self._start_of_day_equity
+
+    def set_start_of_day_equity(self, equity: Money | None) -> None:
+        """당일 일일 손실 한도 기준 자산을 갱신한다."""
+        self._start_of_day_equity = equity
 
     def evaluate(self, request: RiskCheckRequest) -> RiskDecision:
         reasons: list[RiskReason] = []
@@ -241,8 +255,12 @@ class RiskManager:
             else Decimal("0")
         )
 
-        # Position limit (§10)
-        current_pos_value = portfolio.total_exposure
+        # Position limit (§10): 종목별 보유액이 전달되면 해당 종목 기준으로 한도를 계산한다.
+        current_pos_value = (
+            order.current_symbol_exposure
+            if order.current_symbol_exposure is not None
+            else portfolio.total_exposure
+        )
         pos_remaining = calculate_position_limit(
             equity, current_pos_value, cfg.max_position_pct
         )

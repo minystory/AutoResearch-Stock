@@ -1,24 +1,76 @@
-"""Strategy Definition — 전략 구성 스키마.
+"""Strategy Definition — 선언형 전략 구성 스키마.
 
-11_STRATEGY_DEFINITION.md §7~§20 근거.
+11_STRATEGY_DEFINITION.md §7~§20 및 ADR-040 근거.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from typing import Any, Literal
+
+UniverseMode = Literal["fixed", "cci9_pullback", "cci_tuned"]
+StrategyKind = Literal["baseline", "cci9_pullback", "cci_tuned"]
+TimingMode = Literal["a2_cross", "a2_confirm", "hook_rebound", "multi_cci_sync"]
+SizingMode = Literal["fixed_qty", "equal_slot", "atr_risk_budget"]
 
 
 @dataclass
 class UniverseDefinition:
+    """유니버스 선정 및 실행 가능성(hygiene) 설정."""
+
     market: str = "KRX"
+    mode: UniverseMode = "fixed"
     symbols: list[str] = field(default_factory=list)
     min_price: float | None = None
     max_price: float | None = None
+    min_adtv20: float | None = None
+    participation_cap: float = 0.005
+    min_history_bars: int = 120
+    exclude_etf: bool = True
+    exclude_preferred: bool = True
+    exclude_managed: bool = True
+    cci_trend_period: int = 40
+    cci_trend_min: float | None = -50.0
+    cci_pullback_period: int = 9
+    cci_oversold_level: float = -100.0
+    oversold_lookback_bars: int = 3
+    require_above_ma60: bool = False
+    # v2.0 선택적 스크리닝/가드 조건 (기본값 비활성)
+    require_ma20_slope: bool = False
+    pullback_atr_min: float | None = None
+    pullback_atr_max: float | None = None
+    use_overheat_guard: bool = False
+    max_atr_pct: float = 0.07
+    max_rvol_med20: float = 3.5
+    use_vol_guard: bool = False
+    min_clv: float = 0.50
+    min_rvol_med20: float = 1.0
+    use_fundamental_guard: bool = False
+    max_credit_ratio: float = 0.05
+
+
+@dataclass
+class RankingRule:
+    """단일 횡단면 랭킹 정렬 규칙."""
+
+    feature: str
+    ascending: bool = False
+
+
+@dataclass
+class RankingDefinition:
+    """후보 종목 횡단면 랭킹 정의."""
+
+    rules: list[RankingRule] = field(default_factory=list)
+    max_candidates: int | None = None
+    # v2.0 4-팩터 횡단면 가중치: (w_rs60, w_flow5, w_buy_pressure, w_er60)
+    factor_weights: tuple[float, float, float, float] | None = None
 
 
 @dataclass
 class StrategyParameters:
+    """기존 Baseline 호환 파라미터 스키마."""
+
     entry_threshold: float = 0.60
     exit_threshold: float = 0.40
     stop_loss_pct: float = 0.02
@@ -27,20 +79,71 @@ class StrategyParameters:
 
 
 @dataclass
+class CciTuningParameters:
+    """CCI 다중 기간 튜닝 및 실전 확인/청산 파라미터."""
+
+    timing_mode: TimingMode = "hook_rebound"
+    cci_fast_period: int = 9
+    cci_slow_period: int = 40
+    cci_entry: float = -100.0
+    cci_confirm: float = -50.0
+    cci_entry_max: float | None = None
+    require_fresh_confirm_cross: bool = False
+    cci_slow_min: float = -50.0
+    oversold_lookback_bars: int = 3
+    volume_ratio_min: float = 1.0
+    close_position_min: float = 0.4
+    require_bullish_bar: bool = False
+    require_above_ma60: bool = False
+    atr_stop_mult: float = 2.0
+    max_stop_loss_pct: float | None = None
+    cci_exit: float = 100.0
+    cci_trend_exit: float | None = -100.0
+    use_ma20_exit: bool = False
+    min_hold_before_trend_exit: int = 3
+    min_hold_bars_for_tp: int = 0
+    time_stop_bars: int = 20
+    stop_lockout_bars: int = 5
+
+
+@dataclass
+class SizingParameters:
+    """실제 투자자 관점 포지션 사이징 및 집중 한도 설정."""
+
+    mode: SizingMode = "atr_risk_budget"
+    slot_count: int = 5
+    risk_per_trade_pct: float = 0.01
+    min_stop_pct: float = 0.02
+    max_position_pct: float = 0.20
+    max_total_invested_pct: float = 0.95
+    min_cash_pct: float = 0.05
+    max_daily_new_positions: int = 2
+    max_open_gap_pct: float | None = None
+
+
+@dataclass
 class StrategyDefinition:
+    """통합 선언형 전략 정의."""
+
     strategy_id: str
     version: str = "1.0.0"
+    strategy_kind: StrategyKind = "baseline"
     universe: UniverseDefinition = field(default_factory=UniverseDefinition)
+    ranking: RankingDefinition = field(default_factory=RankingDefinition)
     parameters: StrategyParameters = field(default_factory=StrategyParameters)
+    cci_tuning: CciTuningParameters = field(default_factory=CciTuningParameters)
+    sizing: SizingParameters = field(default_factory=SizingParameters)
 
 
 @dataclass
 class StrategyExperiment:
+    """전략 실험 메타데이터."""
+
     experiment_id: str
     strategy_id: str
     base_version: str
     change_description: str
     hypothesis: str
-    parameters: dict = field(default_factory=dict)
+    parameters: dict[str, Any] = field(default_factory=dict)
     data_period: str = ""
-    result: dict = field(default_factory=dict)
+    result: dict[str, Any] = field(default_factory=dict)

@@ -1,0 +1,251 @@
+"""4계층 CCI 튜닝 전략 — 다중 기간 CCI 선정·타이밍 고도화·청산 정합성 개선 (ADR-040)."""
+
+from __future__ import annotations
+
+import math
+
+from trading_engine.strategy.candidate import CandidateDetector
+from trading_engine.strategy.context import StrategyContext
+from trading_engine.strategy.engine import StrategyEngine
+from trading_engine.strategy.entry_policy import EntryPolicy
+from trading_engine.strategy.exit_policy import ExitPolicy
+from trading_engine.strategy.models import (
+    Candidate,
+    EntryDecision,
+    ExitDecision,
+    MarketState,
+    StrategyConfig,
+)
+from trading_engine.strategy_def.schemas import CciTuningParameters
+
+
+def _to_finite_float(raw: object) -> float | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        val = float(raw)
+        return val if math.isfinite(val) else None
+    if isinstance(raw, str):
+        try:
+            val = float(raw)
+        except ValueError:
+            return None
+        return val if math.isfinite(val) else None
+    return None
+
+
+class CciTunedCandidate(CandidateDetector):
+    """4종 CCI 타이밍 모드 기반 매수 후보 검출기."""
+
+    def __init__(self, params: CciTuningParameters | None = None) -> None:
+        self._p = params or CciTuningParameters()
+
+    def detect(self, context: StrategyContext) -> Candidate | None:  # noqa: PLR0911, PLR0912
+        if not context.has_sufficient_history or context.position_held:
+            return None
+        f = context.features or {}
+
+        cur_fast = _to_finite_float(f.get("cci_fast", f.get(f"cci_{self._p.cci_fast_period}")))
+        prev_fast = _to_finite_float(
+            f.get("cci_fast_prev", f.get(f"cci_{self._p.cci_fast_period}_prev"))
+        )
+        if cur_fast is None or prev_fast is None:
+            return None
+
+        # 최근 K봉(D-lookback..D-1) 최소 CCI_fast (없으면 prev_fast로 대체)
+        recent_min = _to_finite_float(f.get("cci_fast_recent_min"))
+        if recent_min is None:
+            recent_min = prev_fast
+
+        mode = self._p.timing_mode
+        timing_ok = False
+        if mode == "a2_cross":
+            timing_ok = prev_fast <= self._p.cci_entry < cur_fast
+        elif mode == "a2_confirm":
+            timing_ok = (
+                prev_fast <= self._p.cci_entry < cur_fast and cur_fast > self._p.cci_confirm
+            )
+        elif mode == "hook_rebound":
+            fresh_ok = not self._p.require_fresh_confirm_cross or prev_fast <= self._p.cci_confirm
+            timing_ok = (
+                recent_min <= self._p.cci_entry
+                and fresh_ok
+                and prev_fast < cur_fast
+                and cur_fast > self._p.cci_confirm
+            )
+        elif mode == "multi_cci_sync":
+            fresh_ok = not self._p.require_fresh_confirm_cross or prev_fast <= self._p.cci_confirm
+            timing_ok = (
+                recent_min <= self._p.cci_entry
+                and fresh_ok
+                and prev_fast < cur_fast
+                and cur_fast > self._p.cci_confirm
+            )
+            slow_val = _to_finite_float(
+                f.get("cci_slow", f.get(f"cci_{self._p.cci_slow_period}"))
+            )
+            if slow_val is None or slow_val < self._p.cci_slow_min:
+                return None
+
+        if not timing_ok:
+            return None
+        if self._p.cci_entry_max is not None and cur_fast > self._p.cci_entry_max:
+            return None
+
+        # 거래량 동반 확인
+        vol_ratio = _to_finite_float(f.get("volume_ratio_20"))
+        if vol_ratio is None or vol_ratio < self._p.volume_ratio_min:
+            return None
+
+        # 캔들 마감 위치 확인 (윗꼬리·음봉 페이크 돌파 차단)
+        if self._p.close_position_min > 0.0:
+            close_pos = _to_finite_float(f.get("close_position"))
+            if close_pos is None or close_pos < self._p.close_position_min:
+                return None
+
+        # 양봉 필터 (선택)
+        if self._p.require_bullish_bar:
+            body_pct = _to_finite_float(f.get("body_pct"))
+            if body_pct is None or body_pct <= 0.0:
+                return None
+
+        # MA60 중기 추세 필터 (선택)
+        if self._p.require_above_ma60:
+            close_ma60 = _to_finite_float(f.get("close_ma60"))
+            if close_ma60 is None or close_ma60 <= 0.0:
+                return None
+
+        return Candidate(
+            symbol=context.symbol,
+            timestamp=context.timestamp,
+            reason=(
+                f"cci_tuned({mode}): prev={prev_fast:.1f}->cur={cur_fast:.1f}, "
+                f"vol={vol_ratio:.2f}"
+            ),
+            market_state=context.market_state,
+        )
+
+
+class CciTunedEntryPolicy(EntryPolicy):
+    """시장 레짐 및 락아웃 가드."""
+
+    def __init__(
+        self,
+        blocked_states: tuple[MarketState, ...] = (
+            MarketState.TREND_DOWN,
+            MarketState.HIGH_VOLATILITY,
+        ),
+    ) -> None:
+        self._blocked = blocked_states
+
+    def evaluate(self, context: StrategyContext, candidate: Candidate) -> EntryDecision:
+        if context.market_state in self._blocked:
+            return EntryDecision(
+                approved=False,
+                reason=f"regime_blocked: {context.market_state.value}",
+            )
+        return EntryDecision(approved=True, reason=candidate.reason, confidence=0.7)
+
+
+class CciTunedExitPolicy(ExitPolicy):
+    """진입-청산 일관성을 보장하는 4단계 청산 정책.
+
+    1) ATR 손절
+    2) 진입 유예(min_hold_before_trend_exit) 이후 추세 붕괴(CCI_slow 이탈 또는 MA20 이탈)
+    3) 단기 CCI 과열(평균회귀 익절)
+    4) 시간 손절
+    """
+
+    def __init__(self, params: CciTuningParameters | None = None) -> None:
+        self._p = params or CciTuningParameters()
+
+    def evaluate(self, context: StrategyContext) -> ExitDecision:
+        f = context.features or {}
+
+        # 1) ATR 기반 손절 (max_stop_loss_pct 설정 시 절대 손절 상한으로 캡)
+        if context.entry_price > 0.0 and context.current_price > 0.0:
+            pnl_pct = (context.current_price - context.entry_price) / context.entry_price
+            atr_pct = _to_finite_float(f.get("atr_pct"))
+            atr_stop = (
+                self._p.atr_stop_mult * atr_pct
+                if atr_pct is not None and atr_pct > 0.0
+                else None
+            )
+            max_cap = self._p.max_stop_loss_pct
+            stop_limit: float | None
+            if atr_stop is not None and max_cap is not None:
+                stop_limit = min(atr_stop, max_cap)
+            else:
+                stop_limit = atr_stop if atr_stop is not None else max_cap
+            if stop_limit is not None and pnl_pct <= -stop_limit:
+                label = (
+                    "hard_stop"
+                    if max_cap is not None and (atr_stop is None or max_cap < atr_stop)
+                    else "atr_stop"
+                )
+                return ExitDecision(
+                    should_exit=True,
+                    reason=f"{label}: pnl={pnl_pct:.2%}, limit={-stop_limit:.2%}",
+                )
+
+        # 2) 진입 유예 이후 추세 붕괴 청산 (눌림 바닥 직후 당일 손절 모순 방지)
+        if context.bars_since_entry >= self._p.min_hold_before_trend_exit:
+            if self._p.cci_trend_exit is not None:
+                slow_val = _to_finite_float(
+                    f.get("cci_slow", f.get(f"cci_{self._p.cci_slow_period}"))
+                )
+                if slow_val is not None and slow_val < self._p.cci_trend_exit:
+                    return ExitDecision(
+                        should_exit=True,
+                        reason=f"cci_trend_break: slow={slow_val:.1f}",
+                    )
+            if self._p.use_ma20_exit:
+                close_ma20 = _to_finite_float(f.get("close_ma20"))
+                if close_ma20 is not None and close_ma20 < 0.0:
+                    return ExitDecision(
+                        should_exit=True,
+                        reason=f"trend_break: close_ma20={close_ma20:.3f}",
+                    )
+
+        # 3) 단기 CCI 과열(평균회귀 목표 달성)
+        cur_fast = _to_finite_float(f.get("cci_fast", f.get(f"cci_{self._p.cci_fast_period}")))
+        if (
+            context.bars_since_entry >= self._p.min_hold_bars_for_tp
+            and cur_fast is not None
+            and cur_fast > self._p.cci_exit
+        ):
+            return ExitDecision(
+                should_exit=True,
+                reason=f"cci_overbought: {cur_fast:.1f}",
+            )
+
+        # 4) 시간 손절
+        if context.bars_since_entry >= self._p.time_stop_bars:
+            return ExitDecision(
+                should_exit=True,
+                reason=f"time_stop: bars={context.bars_since_entry}",
+            )
+
+        return ExitDecision(should_exit=False, reason="holding")
+
+
+def create_cci_tuned(params: CciTuningParameters | None = None) -> StrategyEngine:
+    """4계층 CCI 튜닝 전략 팩토리 (ADR-040)."""
+    cfg = params or CciTuningParameters()
+    return StrategyEngine(
+        candidate_detector=CciTunedCandidate(cfg),
+        entry_policy=CciTunedEntryPolicy(),
+        exit_policy=CciTunedExitPolicy(cfg),
+        config=StrategyConfig(
+            min_history_bars=120,
+            allow_short=False,
+            allow_pyramiding=False,
+            cooldown_bars=max(1, cfg.stop_lockout_bars),
+            min_confidence=0.5,
+        ),
+    )
+
+
+def create_default_strategy(params: CciTuningParameters | None = None) -> StrategyEngine:
+    """엔진 기본 전략 진입점 — 4계층 CCI 튜닝 전략을 반환한다(ADR-040)."""
+    return create_cci_tuned(params)
