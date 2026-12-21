@@ -1,0 +1,128 @@
+"""실전 미체결 손절 주문 정정/재호가 루프 단위 테스트."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+
+from src.broker.base import Balance, Order, OrderResult, OrderSide, OrderStatusKind, Position
+from src.executor.stop_retry import cancel_and_reprice_sell
+
+
+class _RetryBroker:
+    def __init__(self, initial_orders: list[Order], *, cancel_ok: bool = True) -> None:
+        self._orders = {o.order_id: o for o in initial_orders}
+        self._cancel_ok = cancel_ok
+        self.canceled: list[str] = []
+        self.placed: list[tuple[str, int, int | None]] = []
+        self._seq = 0
+        self.fill_next_sell = False
+
+    @property
+    def is_paper(self) -> bool:
+        return True
+
+    async def get_balance(self) -> Balance:
+        return Balance(10_000_000, 10_000_000, 10_000_000)
+
+    async def get_positions(self) -> list[Position]:
+        return []
+
+    async def place_buy_order(
+        self, code: str, qty: int, price: int | None = None
+    ) -> OrderResult:
+        return OrderResult("b-1", code, OrderSide.BUY, qty, price, OrderStatusKind.PENDING)
+
+    async def place_sell_order(
+        self, code: str, qty: int, price: int | None = None
+    ) -> OrderResult:
+        self._seq += 1
+        oid = f"reprice-{self._seq}"
+        status = OrderStatusKind.FILLED if self.fill_next_sell else OrderStatusKind.PENDING
+        filled = qty if self.fill_next_sell else 0
+        self.placed.append((code, qty, price))
+        self._orders[oid] = Order(
+            oid, code, OrderSide.SELL, qty, price, filled, status, datetime.now(UTC)
+        )
+        return OrderResult(oid, code, OrderSide.SELL, qty, price, status, "ok")
+
+    async def cancel_order(self, order_id: str) -> bool:
+        if not self._cancel_ok:
+            return False
+        self.canceled.append(order_id)
+        old = self._orders[order_id]
+        self._orders[order_id] = Order(
+            old.order_id,
+            old.code,
+            old.side,
+            old.quantity,
+            old.price,
+            old.filled_quantity,
+            OrderStatusKind.CANCELLED,
+            old.created_at,
+        )
+        return True
+
+    async def get_order_status(self, order_id: str) -> OrderStatusKind:
+        return self._orders[order_id].status
+
+    async def get_today_orders(self) -> list[Order]:
+        return list(self._orders.values())
+
+
+@pytest.mark.asyncio
+async def test_stop_retry_partial_cancel_and_reprice_to_fill() -> None:
+    now = datetime.now(UTC)
+    broker = _RetryBroker(
+        [Order("s-0", "005930", OrderSide.SELL, 10, 70_000, 4, OrderStatusKind.PARTIAL, now)]
+    )
+    broker.fill_next_sell = True
+
+    res = await cancel_and_reprice_sell(
+        broker,
+        order_id="s-0",
+        code="005930",
+        original_qty=10,
+        reference_price=70_000,
+        step_discount_pct=0.005,
+        max_reprices=3,
+    )
+    assert res.filled is True
+    assert res.remaining_qty == 0
+    assert broker.canceled == ["s-0"]
+    # 부분체결 4주 제외 잔량 6주만 70,000 * 0.995 = 69,650 → 호가 내림 69,600원으로 재제출
+    assert broker.placed == [("005930", 6, 69_600)]
+
+
+@pytest.mark.asyncio
+async def test_stop_retry_cancel_failure_and_exhaustion() -> None:
+    now = datetime.now(UTC)
+    fail_broker = _RetryBroker(
+        [Order("s-1", "005930", OrderSide.SELL, 5, 70_000, 0, OrderStatusKind.PENDING, now)],
+        cancel_ok=False,
+    )
+    res_fail = await cancel_and_reprice_sell(
+        fail_broker, order_id="s-1", code="005930", original_qty=5, reference_price=70_000
+    )
+    assert res_fail.filled is False
+    assert res_fail.reason == "cancel_failed"
+    assert fail_broker.placed == []
+
+    exhaust_broker = _RetryBroker(
+        [Order("s-2", "005930", OrderSide.SELL, 5, 70_000, 0, OrderStatusKind.PENDING, now)]
+    )
+    res_ex = await cancel_and_reprice_sell(
+        exhaust_broker,
+        order_id="s-2",
+        code="005930",
+        original_qty=5,
+        reference_price=70_000,
+        max_reprices=2,
+    )
+    assert res_ex.filled is False
+    assert res_ex.reason == "max_reprices_exhausted"
+    assert len(exhaust_broker.placed) == 2  # noqa: PLR2004
+    # 재호가 가격이 단계적으로 하락해야 함
+    prices = [p[2] for p in exhaust_broker.placed if p[2] is not None]
+    assert prices[0] < 70_000 and prices[1] < prices[0]  # noqa: PLR2004

@@ -2,6 +2,22 @@
 
 ---
 
+## [2026-12-21] 작업자: AI Agent — 손절 미체결 정정/재호가 루프, `FR+B60` 프리셋 동결 및 원격 푸시
+
+### 변경 파일
+- `src/executor/stop_retry.py` (신규) — 지정가 전용 브로커(`KISBroker`)에서 미체결/부분체결 손절 매도 주문을 취소 후 단계적 할인 지정가(`round_krx_tick` 정렬)로 잔량만 재제출하는 `cancel_and_reprice_sell()`
+- `tests/test_stop_retry.py` (신규) — 부분체결 취소·재호가 체결, 취소 실패 중단, 최대 재시도 소진 검증
+- `trading_engine/configs/strategies/cci_tuned_fr_b60_defensive.json` (신규) — 동결 최선 조합(`MA20>=0.5%, Cap0, Fresh, H1, ATR2.5`, `CoreRegime` `enable_fast_reclaim` + `breadth_60`용) 선언형 프리셋
+
+### 사이드 이펙트 검토
+- [x] `pytest tests/test_stop_retry.py`: **2 passed** (`0.69s`)
+- [x] `load_strategy_definition`: `LOADED: cci_tuned_fr_b60_defensive 0.005 0.0 2.5`
+- [x] `mypy`: **Success: no issues found in 2 source files**
+- [x] `ruff check --no-cache`: **All checks passed!**
+- [x] 보호 파일 및 `OOS(2024+)` 무변경
+
+---
+
 ## [2026-12-21] 작업자: AI Agent — 실전/V2 손절 정합성 버그 수정 (독립 감사 `b0c7dd7a` 반영)
 
 ### 변경 파일
