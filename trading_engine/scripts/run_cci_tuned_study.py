@@ -900,6 +900,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--allow-oos", action="store_true")
     parser.add_argument("--diagnose-entry", action="store_true")
     parser.add_argument(
+        "--enable-fast-reclaim",
+        action="store_true",
+        help="CoreRegimeConfig(enable_fast_reclaim=True) 조기 회복 옵션 활성화",
+    )
+    parser.add_argument(
         "--out",
         type=Path,
         default=_REPO_ROOT / "trading_engine" / "reports" / "cci_tuned_is_study_20261220.json",
@@ -909,14 +914,15 @@ def main(argv: list[str] | None = None) -> None:
     if not args.allow_oos and VAL_END > IS_END:
         raise SystemExit("OOS evaluation blocked without --allow-oos")
 
-    from src.regime.core_regime import evaluate_series  # noqa: PLC0415
+    from src.regime.core_regime import CoreRegimeConfig, evaluate_series  # noqa: PLC0415
 
     bench_path = _REPO_ROOT / "data" / "shared_cache" / "krx_etf" / "102110.pkl"
     bench = pd.read_pickle(bench_path)
     bench.index = pd.to_datetime(bench.index).tz_localize(None)
     if not args.allow_oos and bench.index.max() > pd.Timestamp(IS_END):
         raise SystemExit("OOS detected in benchmark")
-    snaps = evaluate_series(bench)
+    regime_cfg = CoreRegimeConfig(enable_fast_reclaim=bool(args.enable_fast_reclaim))
+    snaps = evaluate_series(bench, cfg=regime_cfg)
     regime_snapshots = {s.asof: s for s in snaps}
 
     stocks_dir = _REPO_ROOT / "data" / "shared_cache" / "krx_stocks_v3"

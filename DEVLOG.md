@@ -2,6 +2,25 @@
 
 ---
 
+## [2026-12-21] 작업자: AI Agent — 레짐 필터 고도화 v2 비교 완료 및 `--enable-fast-reclaim` CLI 옵션 추가
+
+### 변경 파일
+- `trading_engine/scripts/run_cci_tuned_study.py` — `--enable-fast-reclaim` CLI 옵션 추가(기본 `False`, 100% 하위 호환)
+
+### 작업 내용 (What)
+- 독립 계획서 리뷰(`0941dc92`) 반영 v2 계획서에 따라 `IS-Train (2016~2020)` + `IS-Val (2021~2023)` 6안 비교 실험을 완료했다(`breadth_60=None`, `OOS 2024+` 미로드, `experiment_ledger.jsonl` 무변경).
+- **사전 동결 승격 기준(`Sync50-Ref` 대비 BOTH 구간 `SR↑` & `Exp%↑`) 통과**: **`FastReclaim-Sync50` (`CoreRegimeConfig(enable_fast_reclaim=True)`)** 단 1건:
+  - `IS-Train`: `Ret% +3.20% → +4.26%`, `MDD% 8.68% → 8.68%`, `SR +0.21 → +0.26`, `PF 1.11 → 1.17`, `Exp% +0.39% → +0.60%` (`BEAR 440→359`, `NORMAL_RANGE 544→625`)
+  - `IS-Val`: `Ret% -3.88% → -3.16%`, `MDD% 8.26% → 7.57%`, `SR -0.42 → -0.33`, `PF 0.82 → 0.87`, `Exp% -0.82% → -0.52%` (`BEAR 348→308`, `NORMAL_RANGE 347→387`)
+- 탈락(현금 희석/기대값 하락): `RangeHalf-Sync50`(`PF`/`Exp%` 무변화), `RegimeSplit`(`Exp%` 양 구간 하락), `A2Base-Ref`(`IS-Val -9.75%`), `Split+RangeHalf`.
+- `FastReclaim-Sync50`도 `IS-Val -3.16% / PF 0.87`이므로 **`OOS 2024+` 봉인 유지**.
+
+### 사이드 이펙트 검토
+- [x] `ruff check --no-cache trading_engine/scripts/run_cci_tuned_study.py` 및 `mypy` 확인
+- [x] `src/regime/core_regime.py` 무변경, `OOS(2024+)` 및 `experiment_ledger.jsonl` 무변경
+
+---
+
 ## [2026-12-21] 작업자: AI Agent — `min_ma20_slope_pct` 정식 옵션 반영 및 동결 `IS-Val (2021~2023)` 검증
 
 ### 변경 파일
