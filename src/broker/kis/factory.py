@@ -8,8 +8,10 @@ Aligned with KIS OpenAPI guide: 모의투자(paper)와 실전투자(real)는
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from src.broker.kis.broker import KISBroker
+from src.collector.kis_gate import KisCallGate
 from src.core.settings import get_settings
 
 logger = logging.getLogger("autoresearchstock.broker.factory")
@@ -19,13 +21,20 @@ class KISRealTradingBlockedError(RuntimeError):
     """Raised when real trading is blocked by safety guard."""
 
 
-def create_kis_broker(require_confirm: bool = True) -> KISBroker:
+def create_kis_broker(
+    require_confirm: bool = True,
+    *,
+    gate: KisCallGate | None = None,
+    token_cache_path: Path | None = None,
+) -> KISBroker:
     """Create a KISBroker configured from application settings.
 
     Args:
         require_confirm: If True (default), raises error when
             KIS_ACCOUNT_TYPE=real without explicit confirmation.
             Set to False only for production deployment.
+        gate: Optional KisCallGate for rate limiting and throttle backoff.
+        token_cache_path: Optional JSON file path for OAuth token reuse.
 
     Returns:
         Configured KISBroker instance.
@@ -57,6 +66,8 @@ def create_kis_broker(require_confirm: bool = True) -> KISBroker:
         app_secret=settings.kis_app_secret,
         account_number=settings.kis_account_number,
         account_type=account_type,
+        gate=gate,
+        token_cache_path=token_cache_path,
     )
 
     logger.info(

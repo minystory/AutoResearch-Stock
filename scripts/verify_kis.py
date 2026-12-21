@@ -45,19 +45,20 @@ async def verify_token() -> str:
             logger.error("Connection failed: %s", e)
             return ""
 
-    if resp.is_success and data.get("access_token"):
-        token = data["access_token"]
-        logger.info("✅ TOKEN OK — %s...%s", token[:12], token[-4:])
-        return token
+    raw_token = data.get("access_token") if isinstance(data, dict) else None
+    if resp.is_success and isinstance(raw_token, str) and raw_token:
+        logger.info("✅ TOKEN OK — ******")
+        return raw_token
 
-    logger.error("❌ TOKEN FAILED — %s", data.get("error_description", "?"))
+    err_desc = data.get("error_description", "?") if isinstance(data, dict) else "?"
+    logger.error("❌ TOKEN FAILED — %s", err_desc)
     return ""
 
 
 async def verify_balance(token: str) -> int:
     """Test KIS balance inquiry with the given token."""
     cano, prdt = ACCOUNT.split("-") if "-" in ACCOUNT else (ACCOUNT[:8], ACCOUNT[8:] or "01")
-    logger.info("Testing balance inquiry for account %s-%s...", cano, prdt)
+    logger.info("Testing balance inquiry for account ******-%s...", prdt)
 
     async with httpx.AsyncClient(timeout=15.0) as client:
         try:
@@ -86,7 +87,8 @@ async def verify_balance(token: str) -> int:
         out = data["output2"][0] if isinstance(data["output2"], list) else data["output2"]
         logger.info("✅ BALANCE OK")
         logger.info("   Total value : %s won", out.get("tot_evlu_amt", "?"))
-        logger.info("   Available   : %s won", out.get("nass_amt", "?"))
+        cash_est = out.get("prvs_rcdl_excc_amt") or out.get("dnca_tot_amt", "?")
+        logger.info("   Cash(est.)  : %s won", cash_est)
         return 0
 
     logger.warning("⚠️  Balance response: %s", data.get("msg1", data.get("message", "?")))

@@ -148,10 +148,26 @@ class TestParseBalance:
     """Tests for KIS balance response parsing."""
 
     def test_parses_valid_response(self) -> None:
-        raw = {"output2": [{"dnca_tot_amt": "10000000", "nass_amt": "5000000", "tot_evlu_amt": "12000000"}]}
+        raw = {
+            "output2": [
+                {
+                    "dnca_tot_amt": "10000000",
+                    "prvs_rcdl_excc_amt": "8000000",
+                    "nass_amt": "15000000",
+                    "tot_evlu_amt": "12000000",
+                }
+            ]
+        }
         b = _parse_balance(raw)
         assert b.total_krw == 10000000
-        assert b.available_krw == 5000000
+        # nass_amt(순자산) 대신 prvs_rcdl_excc_amt(가수도정산금액)를 사용한다.
+        assert b.available_krw == 8000000
+        assert b.total_value_krw == 12000000
+
+    def test_falls_back_to_dnca_tot_amt_without_prvs(self) -> None:
+        raw = {"output2": [{"dnca_tot_amt": "10000000", "nass_amt": "99000000"}]}
+        b = _parse_balance(raw)
+        assert b.available_krw == 10000000
 
     def test_empty_output_returns_zero(self) -> None:
         b = _parse_balance({"output2": []})
@@ -291,13 +307,21 @@ class TestRtCdAndOrderTracking:
             patch.object(
                 httpx.AsyncClient, "post", new=AsyncMock(return_value=self._http_ok(payload))
             ),
+            patch.object(
+                httpx.AsyncClient,
+                "get",
+                new=AsyncMock(return_value=self._http_ok({"rt_cd": "0", "output1": []})),
+            ),
         ):
             result = await broker.place_buy_order("005930", 10, 50000)
-        assert result.status == OrderStatusKind.PENDING
-        assert result.order_id == "0001234567"
-        assert await broker.get_order_status("0001234567") == OrderStatusKind.PENDING
-        orders = await broker.get_today_orders()
-        assert [o.order_id for o in orders] == ["0001234567"]
+            assert result.status == OrderStatusKind.PENDING
+            assert result.code == "005930"
+            assert result.quantity == 10
+            assert result.price == 50000
+            assert result.order_id == "0001234567"
+            assert await broker.get_order_status("0001234567") == OrderStatusKind.PENDING
+            orders = await broker.get_today_orders()
+            assert [o.order_id for o in orders] == ["0001234567"]
 
     @pytest.mark.asyncio
     async def test_missing_odno_rejected_without_recording(self) -> None:
@@ -311,10 +335,15 @@ class TestRtCdAndOrderTracking:
             patch.object(
                 httpx.AsyncClient, "post", new=AsyncMock(return_value=self._http_ok(payload))
             ),
+            patch.object(
+                httpx.AsyncClient,
+                "get",
+                new=AsyncMock(return_value=self._http_ok({"rt_cd": "0", "output1": []})),
+            ),
         ):
             result = await broker.place_buy_order("005930", 10, 50000)
-        assert result.status == OrderStatusKind.REJECTED
-        assert await broker.get_today_orders() == []
+            assert result.status == OrderStatusKind.REJECTED
+            assert await broker.get_today_orders() == []
 
 
 class TestCancelOrder:
@@ -364,11 +393,16 @@ class TestCancelOrder:
                 "post",
                 new=AsyncMock(side_effect=[place_resp, cancel_resp]),
             ) as mock_post,
+            patch.object(
+                httpx.AsyncClient,
+                "get",
+                new=AsyncMock(return_value=self._http_ok({"rt_cd": "0", "output1": []})),
+            ),
         ):
             result = await broker.place_buy_order("005930", 10, 50000)
             assert result.status == OrderStatusKind.PENDING
             assert await broker.cancel_order("0001234567") is True
-        assert await broker.get_order_status("0001234567") == OrderStatusKind.CANCELLED
+            assert await broker.get_order_status("0001234567") == OrderStatusKind.CANCELLED
         cancel_kwargs = mock_post.call_args.kwargs
         cancel_url = mock_post.call_args.args[0]
         assert cancel_url.endswith("/uapi/domestic-stock/v1/trading/order-rvsecncl")
@@ -395,6 +429,11 @@ class TestCancelOrder:
                 "post",
                 new=AsyncMock(return_value=self._http_ok(self._cancel_payload())),
             ) as mock_post,
+            patch.object(
+                httpx.AsyncClient,
+                "get",
+                new=AsyncMock(return_value=self._http_ok({"rt_cd": "0", "output1": []})),
+            ),
         ):
             assert await broker.cancel_order("0009999999") is False
         assert mock_post.call_count == 0
@@ -415,10 +454,15 @@ class TestCancelOrder:
                     side_effect=[self._http_ok(self._place_payload()), self._http_ok(rejected)]
                 ),
             ),
+            patch.object(
+                httpx.AsyncClient,
+                "get",
+                new=AsyncMock(return_value=self._http_ok({"rt_cd": "0", "output1": []})),
+            ),
         ):
             await broker.place_buy_order("005930", 10, 50000)
             assert await broker.cancel_order("0001234567") is False
-        assert await broker.get_order_status("0001234567") == OrderStatusKind.PENDING
+            assert await broker.get_order_status("0001234567") == OrderStatusKind.PENDING
 
     @pytest.mark.asyncio
     async def test_cancel_real_account_uses_tttc0013u(self) -> None:
@@ -435,6 +479,11 @@ class TestCancelOrder:
                 "post",
                 new=AsyncMock(side_effect=[place_resp, cancel_resp]),
             ) as mock_post,
+            patch.object(
+                httpx.AsyncClient,
+                "get",
+                new=AsyncMock(return_value=self._http_ok({"rt_cd": "0", "output1": []})),
+            ),
         ):
             await broker.place_buy_order("005930", 10, 50000)
             assert await broker.cancel_order("0001234567") is True
@@ -452,6 +501,11 @@ class TestCancelOrder:
                 httpx.AsyncClient,
                 "post",
                 new=AsyncMock(return_value=self._http_ok(self._place_payload())),
+            ),
+            patch.object(
+                httpx.AsyncClient,
+                "get",
+                new=AsyncMock(return_value=self._http_ok({"rt_cd": "0", "output1": []})),
             ),
         ):
             await broker.place_buy_order("005930", 10, 50000)

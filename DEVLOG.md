@@ -2,6 +2,33 @@
 
 ---
 
+## [2026-12-21] 작업자: AI Agent — 자동 트레이딩 안전화 Phase 1 구현 및 게이트 리뷰 보완
+
+### 변경 파일
+- `src/broker/krx_tick.py` (신규) — KRX 2023-01-25 통합 호가단위(`2k/5k/20k/50k/200k/500k`), ETF/ETN(`1원/5원`), 보수적 방향 라운딩(`BUY` 내림/`SELL` 올림)
+- `src/broker/kis/client.py` — `orderable_cash`/`daily_orders` 신TR 추가, `gate: KisCallGate | None` 및 `token_cache_path` 파일 캐시(`asyncio.Lock`, pid 임시파일·`chmod(0o600)`), 빈 `access_token` 거부, `_split_account` 정규화, HTTP 2xx 비JSON `KISApiError` 변환, `429`/`EGW00201`/`EGW00133` 게이트 스로틀/차단 기록
+- `src/broker/kis/broker.py` — `_parse_balance()`에서 `nass_amt` 제거(`prvs_rcdl_excc_amt`→`dnca_tot_amt`), `_parse_order_result()` 호출자 파라미터 우선, `_parse_daily_order()` 부분체결 후 취소 확인(`cncl_cfrm_qty > 0 and rmn_qty == 0`), `get_orderable_cash()`, `cancel_order()` 실행 전 `get_today_orders()` 동기화
+- `src/broker/kis/factory.py` — `create_kis_broker()`에 선택적 `gate`·`token_cache_path` 인자 전달 추가
+- `src/executor/circuit_breaker.py` — `TIERS` 상한 `100_000_000` 정정, `AccountState.unrealized_pnl`·`total_daily_pnl`, 원자적 `state_path` 영속화, 심각도 순서 판정(`TOTAL_LOSS_LIMIT → BALANCE_SYNC_FAILURE → DAILY_LOSS_LIMIT`) 및 `trip()` 강등 방지, 손상 상태 파일 fail-closed(`TOTAL_LOSS_LIMIT`), `rollover_day()`·`operator_reset(approved=True)` 추가
+- `src/executor/idempotency.py` — `fail_closed: bool = False` 추가 및 `fail_closed=True` 시 SQLite 선행 기록·`clear()`/`_cleanup_oldest()` 예외 전파
+- `src/portfolio/manager.py` — `_today_kst()`, `calculate_size()` 위험예산(`risk_per_trade_pct=0.01`)·`atr`·주문가능현금(`available_krw` 직접 사용, `max(qty, 1)` 제거), 주문 성공 후 `_sectors` 갱신, `_sector_exposure()` `total_value_krw` 사용
+- `src/executor/scheduler.py` — `execute_queued()` `CircuitBreaker.check()`/`trip()` 연동, `rejected_log` 분리, `_attempts` `(sig.code, sig.side)` 키화 및 `evaluate_and_queue()` 초기화
+- `scripts/verify_kis.py` — `P0-A` 토큰(`******`) 및 계좌번호(`******-%s`) 마스킹, `Cash(est.)` 출력 정정
+- `tests/test_broker_kis.py`, `tests/test_circuit_breaker.py`, `tests/test_phase1_trading_safety.py` (신규) — Phase 1 안전화 및 게이트 리뷰 회귀 테스트 추가
+
+### 작업 내용 (What)
+- 승인된 `automated_trading_readiness_plan.md` (v2) **Phase 1만** 구현했다(Phase 2/3 미착수).
+- 1차 독립 게이트 리뷰(`69dd4500`) `REJECTED` 지적 사항(HIGH 3: 서킷브레이커 심각도 강등 방지, `available_krw==0` fallback 제거, `verify_kis.py` 시크릿/계좌 마스킹 / MEDIUM 4: 빈 토큰 거부, `factory.py` 게이트/캐시 전달, `cancel_order()`·`_parse_daily_order()` 부분체결 동기화, 손상 상태 파일 fail-closed / LOW 다수 및 누락 테스트)을 모두 수정했다.
+- 2차 독립 게이트 재리뷰(`ca0519e6`): **APPROVED** (`CRITICAL: 0 | HIGH: 0 | MEDIUM: 0 | LOW: 3`) → 잔여 `LOW 3`(비-dict JSON 방어 `circuit_breaker.py`/`client.py`, `factory.py` 인자 전달 테스트)까지 반영·재검증 완료.
+
+### 사이드 이펙트 검토
+- [x] `pytest` 12개 스위트(`--no-cov`): **166 passed** (`7.76s`)
+- [x] `mypy` (`--ignore-missing-imports --no-incremental --no-sqlite-cache`, 10개 파일): **Success: no issues found in 10 source files** (`scripts/verify_kis.py:51` `no-any-return`까지 `isinstance(raw_token, str)` 검증으로 해소)
+- [x] `ruff check --no-cache` (`krx_tick.py`, `factory.py`, `circuit_breaker.py`, `test_phase1_trading_safety.py`): **All checks passed!** *(기존 미수정 라인 기저 경고만 잔존)*
+- [x] 보호 파일(`src/core/settings.py`, `src/main.py`, `pyproject.toml`, `trading_engine/scripts/paper_trade.py`, `trading_engine/scripts/scheduler.py`, `docs/research/experiment_ledger.jsonl`, `OOS(2024+)`) 무변경
+
+---
+
 ## [2026-12-20] 작업자: AI Agent — 쉬운 용어 기반 전체 엔진 아키텍처 HTML 시각화 생성
 
 ### 변경 파일

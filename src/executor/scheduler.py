@@ -17,8 +17,13 @@ from datetime import UTC, date, datetime
 
 import pandas as pd
 
-from src.broker.base import BrokerAdapter, OrderResult, OrderSide
-from src.executor.circuit_breaker import CircuitBreaker
+from src.broker.base import BrokerAdapter, OrderResult, OrderSide, OrderStatusKind
+from src.executor.circuit_breaker import (
+    AccountState,
+    BrokerHealth,
+    CircuitBreaker,
+    HaltingReason,
+)
 from src.portfolio.manager import PortfolioManager
 from src.rule_engine.entry import evaluate_entry
 from src.rule_engine.exit import Position as RulePosition
@@ -86,6 +91,8 @@ class ExecutionScheduler:
         self._breaker = breaker
         self._queue = SignalQueue()
         self._execution_log: list[OrderResult] = []
+        self._rejected_log: list[OrderResult] = []
+        self._attempts: dict[tuple[str, OrderSide], int] = {}
 
     # ── Signal evaluation (15:30 KST) ──────────────────────────────────
 
@@ -111,6 +118,7 @@ class ExecutionScheduler:
             Number of signals queued.
         """
         self._queue.clear()
+        self._attempts.clear()
         sectors = sectors or {}
         today_codes = universe.get(target_date, [])
         queued = 0
@@ -121,6 +129,7 @@ class ExecutionScheduler:
             df = _get_price_df(prices, pos.code, target_date)
             if df is None or len(df) < 60:
                 continue
+            # 주의: 실제 진입일 영속 저장소는 Phase 2(SQLite order_store.py)에서 연결 예정.
             rule_pos = RulePosition(pos.code, datetime.now(UTC).date(), pos.avg_price, pos.quantity)
             exit_signal = evaluate_exit(rule_pos, df)
             if exit_signal is not None:
@@ -163,26 +172,62 @@ class ExecutionScheduler:
 
     # ── Signal execution (09:00 KST next day) ──────────────────────────
 
-    async def execute_queued(self) -> list[OrderResult]:
-        """Execute all queued signals against the broker.
+    async def execute_queued(
+        self,
+        *,
+        account_state: AccountState | None = None,
+        broker_health: BrokerHealth | None = None,
+        max_attempts: int = 3,
+    ) -> list[OrderResult]:
+        """대기 신호를 매도 우선으로 실행한다 (서킷브레이커 check/trip 및 거부/재시도 분리)."""
+        if (
+            self._breaker is not None
+            and account_state is not None
+            and broker_health is not None
+        ):
+            halt = self._breaker.check(account_state, broker_health)
+            if halt != HaltingReason.NONE:
+                self._breaker.trip(halt, on_date=account_state.date)
 
-        Sells are executed first (to free up cash), then buys.
-
-        Returns:
-            List of OrderResult for all executed signals.
-        """
         results: list[OrderResult] = []
+        failed_statuses = (OrderStatusKind.REJECTED, OrderStatusKind.CANCELLED)
 
-        # Execute sells first
+        def _handle_result(sig_code: str, sig_side: OrderSide, result: OrderResult | None) -> None:
+            attempt_key = (sig_code, sig_side)
+            if result is None:
+                tries = self._attempts.get(attempt_key, 0) + 1
+                self._attempts[attempt_key] = tries
+                if tries >= max_attempts:
+                    logger.warning(
+                        "Dropping signal %s (%s) after %d unsuccessful attempts",
+                        sig_code,
+                        sig_side.value,
+                        tries,
+                    )
+                    self._queue.remove(sig_code)
+                    self._attempts.pop(attempt_key, None)
+                return
+            self._queue.remove(sig_code)
+            self._attempts.pop(attempt_key, None)
+            if result.status in failed_statuses:
+                logger.warning(
+                    "Order rejected/cancelled for %s: %s (%s)",
+                    sig_code,
+                    result.status.value,
+                    result.message,
+                )
+                self._rejected_log.append(result)
+                return
+            results.append(result)
+
+        # 매도 먼저 실행 (현금 확보)
         for sig in self._queue.all():
             if sig.side != OrderSide.SELL:
                 continue
             result = await self._portfolio.exit(sig.code)
-            if result is not None:
-                results.append(result)
-                self._queue.remove(sig.code)
+            _handle_result(sig.code, sig.side, result)
 
-        # Execute buys
+        # 매수 실행
         for sig in self._queue.all():
             if sig.side != OrderSide.BUY:
                 continue
@@ -193,10 +238,12 @@ class ExecutionScheduler:
                     self._breaker.last_reason.name,
                 )
                 self._queue.remove(sig.code)
+                self._attempts.pop((sig.code, sig.side), None)
                 continue
             if sig.price is None or sig.price <= 0:
                 logger.warning("skip %s: non-positive price", sig.code)
                 self._queue.remove(sig.code)
+                self._attempts.pop((sig.code, sig.side), None)
                 continue
             sector = sig.sector or "Unknown"
             result = await self._portfolio.enter(
@@ -205,9 +252,7 @@ class ExecutionScheduler:
                 entry_price=sig.price,
                 stop_loss=sig.stop_loss,
             )
-            if result is not None:
-                results.append(result)
-                self._queue.remove(sig.code)
+            _handle_result(sig.code, sig.side, result)
 
         self._execution_log.extend(results)
         if results:
@@ -226,6 +271,10 @@ class ExecutionScheduler:
     @property
     def execution_log(self) -> list[OrderResult]:
         return self._execution_log
+
+    @property
+    def rejected_log(self) -> list[OrderResult]:
+        return self._rejected_log
 
 
 def _get_price_df(

@@ -61,7 +61,18 @@ class TestDailyLossCheck:
         )
         health = BrokerHealth()
         # -300_000 / 10M = -3% < -2% → DAILY_LOSS_LIMIT
-        assert HaltingReason.DAILY_LOSS_LIMIT in (cb.check(acct, health), HaltingReason.NONE)
+        assert cb.check(acct, health) == HaltingReason.DAILY_LOSS_LIMIT
+
+    def test_unrealized_loss_triggers_daily_limit(self) -> None:
+        cb = CircuitBreaker()
+        acct = AccountState(
+            date=date.today(),
+            capital=10_000_000,
+            daily_pnl=0,
+            unrealized_pnl=-250_000,
+            total_realized_loss=0,
+        )
+        assert cb.check(acct, BrokerHealth()) == HaltingReason.DAILY_LOSS_LIMIT
 
 
 class TestSyncFailureCheck:
@@ -120,6 +131,49 @@ class TestTripAndReset:
         cb.trip(HaltingReason.TOTAL_LOSS_LIMIT)
         cb.reset()
         assert cb.triggered is True  # Should not reset
+
+    def test_persist_rollover_and_operator_reset(self, tmp_path) -> None:
+        state_file = tmp_path / "cb.json"
+        cb = CircuitBreaker(state_path=state_file)
+        cb.trip(HaltingReason.DAILY_LOSS_LIMIT, on_date=date(2026, 12, 20))
+        reloaded = CircuitBreaker(state_path=state_file)
+        assert reloaded.triggered is True
+        reloaded.rollover_day(date(2026, 12, 21))
+        assert reloaded.triggered is False
+
+        reloaded.trip(HaltingReason.TOTAL_LOSS_LIMIT, on_date=date(2026, 12, 21))
+        reloaded2 = CircuitBreaker(state_path=state_file)
+        reloaded2.rollover_day(date(2026, 12, 22))
+        assert reloaded2.triggered is True  # Tier 3는 날짜 변경으로 자동 해제 금지
+        assert reloaded2.operator_reset(approved=False) is False
+        assert reloaded2.triggered is True
+        assert reloaded2.operator_reset(approved=True) is True
+        assert reloaded2.triggered is False
+
+    def test_tier3_cannot_be_downgraded_and_priority_order(self) -> None:
+        cb = CircuitBreaker()
+        acct = AccountState(
+            date=date(2026, 12, 21),
+            capital=1_000_000,
+            daily_pnl=-100_000,
+            total_realized_loss=-60_000,
+        )
+        health = BrokerHealth(balance_sync_failures=3)
+        assert cb.check(acct, health) == HaltingReason.TOTAL_LOSS_LIMIT
+        cb.trip(HaltingReason.TOTAL_LOSS_LIMIT, on_date=date(2026, 12, 21))
+        cb.trip(HaltingReason.DAILY_LOSS_LIMIT, on_date=date(2026, 12, 22))
+        cb.trip(HaltingReason.BALANCE_SYNC_FAILURE, on_date=date(2026, 12, 22))
+        assert cb.last_reason == HaltingReason.TOTAL_LOSS_LIMIT
+        cb.rollover_day(date(2026, 12, 23))
+        assert cb.triggered is True
+
+    @pytest.mark.parametrize("payload", ["{not-json", "null", "[]", '{"state_date": 123}'])
+    def test_corrupt_state_file_fails_closed(self, tmp_path, payload: str) -> None:
+        state_file = tmp_path / "corrupt_cb.json"
+        state_file.write_text(payload, encoding="utf-8")
+        cb = CircuitBreaker(state_path=state_file)
+        assert cb.triggered is True
+        assert cb.last_reason == HaltingReason.TOTAL_LOSS_LIMIT
 
 
 class TestBrokerHealth:

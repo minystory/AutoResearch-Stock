@@ -9,7 +9,7 @@ allow it.
 from __future__ import annotations
 
 import logging
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 import httpx
@@ -21,6 +21,11 @@ if TYPE_CHECKING:
     from src.executor.idempotency import IdempotencyGuard
 
 logger = logging.getLogger("autoresearchstock.portfolio")
+KST = timezone(timedelta(hours=9))
+
+
+def _today_kst() -> date:
+    return datetime.now(KST).date()
 
 
 class PortfolioManager:
@@ -39,12 +44,14 @@ class PortfolioManager:
         max_positions: int = 5,
         max_sector_pct: float = 0.3,
         position_size_pct: float = 0.2,
+        risk_per_trade_pct: float = 0.01,
         guard: IdempotencyGuard | None = None,
     ) -> None:
         self._broker = broker
         self._max_positions = max_positions
         self._max_sector_pct = max_sector_pct
         self._position_size_pct = position_size_pct
+        self._risk_per_trade_pct = risk_per_trade_pct
         self._guard = guard
 
         # code → sector mapping
@@ -85,34 +92,29 @@ class PortfolioManager:
     async def calculate_size(
         self, entry_price: int, stop_loss: int, atr: int | None = None
     ) -> int:
-        """Calculate position size using volatility-adjusted sizing.
-
-        Size = equity * position_size_pct / entry_price
-        Limited by the number of shares that fit within risk budget.
-
-        Args:
-            entry_price: Planned buy price (per share).
-            stop_loss: Stop-loss price (per share).
-            atr: Optional ATR for volatility-based sizing.
-
-        Returns:
-            Number of shares to buy.
-        """
+        """포지션 비중·위험 예산·주문가능현금 중 최솟값으로 주문 수량을 계산한다."""
+        if entry_price <= 0:
+            return 0
         balance = await self._broker.get_balance()
-        equity = balance.total_krw
-        if equity <= 0:
+        equity = balance.total_value_krw or balance.total_krw
+        available_cash = balance.available_krw
+        if equity <= 0 or available_cash < entry_price:
             return 0
 
         budget = int(equity * self._position_size_pct)
+        budget_qty = budget // entry_price
+        cash_qty = available_cash // entry_price
+
         risk_per_share = entry_price - stop_loss
         if risk_per_share <= 0:
-            risk_per_share = int(entry_price * 0.02)
-
+            risk_per_share = max(1, int(entry_price * 0.02))
         if atr is not None and atr > 0:
             risk_per_share = max(risk_per_share, atr)
+        risk_budget = int(equity * self._risk_per_trade_pct)
+        risk_qty = risk_budget // risk_per_share
 
-        qty = budget // entry_price
-        return max(qty, 1)
+        # 예산/현금 부족 시 1주 강제 매수를 하지 않고 0을 반환한다.
+        return max(0, min(budget_qty, cash_qty, risk_qty))
 
     async def enter(
         self,
@@ -142,21 +144,20 @@ class PortfolioManager:
 
         key = None
         if self._guard is not None:
-            key = self._guard.make_key(date.today(), code, OrderSide.BUY)
+            key = self._guard.make_key(_today_kst(), code, OrderSide.BUY)
             if self._guard.is_duplicate(key):
                 logger.info("Entry blocked for %s: duplicate order", code)
                 return None
 
-        self._sectors[code] = sector
         result = await self._broker.place_buy_order(code, qty, entry_price)
-        if (
-            key is not None
-            and result is not None
-            and self._guard is not None
-            and result.status
-            not in (OrderStatusKind.REJECTED, OrderStatusKind.CANCELLED)
+        if result is not None and result.status not in (
+            OrderStatusKind.REJECTED,
+            OrderStatusKind.CANCELLED,
         ):
-            self._guard.record(key, result.order_id)
+            # 주문 성공 후에만 섹터 매핑과 멱등 키를 기록한다.
+            self._sectors[code] = sector
+            if key is not None and self._guard is not None:
+                self._guard.record(key, result.order_id)
         return result
 
     async def exit(self, code: str) -> OrderResult | None:
@@ -173,30 +174,29 @@ class PortfolioManager:
 
         key = None
         if self._guard is not None:
-            key = self._guard.make_key(date.today(), code, OrderSide.SELL)
+            key = self._guard.make_key(_today_kst(), code, OrderSide.SELL)
             if self._guard.is_duplicate(key):
                 logger.info("Exit blocked for %s: duplicate order", code)
                 return None
 
-        self._sectors.pop(code, None)
         result = await self._broker.place_sell_order(
             code, pos.quantity, pos.current_price or pos.avg_price
         )
-        if (
-            key is not None
-            and result is not None
-            and self._guard is not None
-            and result.status
-            not in (OrderStatusKind.REJECTED, OrderStatusKind.CANCELLED)
+        if result is not None and result.status not in (
+            OrderStatusKind.REJECTED,
+            OrderStatusKind.CANCELLED,
         ):
-            self._guard.record(key, result.order_id)
+            # 주문 성공 후에만 섹터 매핑 해제 및 멱등 키 기록을 수행한다.
+            self._sectors.pop(code, None)
+            if key is not None and self._guard is not None:
+                self._guard.record(key, result.order_id)
         return result
 
     async def _sector_exposure(self, sector: str) -> float:
         """Compute current equity exposure to a sector (0.0-1.0)."""
         positions = await self._broker.get_positions()
         balance = await self._broker.get_balance()
-        equity = balance.total_krw
+        equity = balance.total_value_krw or balance.total_krw
         if equity <= 0:
             return 0.0
 

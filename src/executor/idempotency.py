@@ -64,6 +64,7 @@ class IdempotencyGuard:
     """
 
     db_path: Path | None = None
+    fail_closed: bool = False
     _processed: dict[str, str] = field(default_factory=dict)
     _order_ids: set[str] = field(default_factory=set)
 
@@ -72,6 +73,8 @@ class IdempotencyGuard:
             try:
                 self._init_db()
             except (OSError, sqlite3.Error):
+                if self.fail_closed:
+                    raise
                 logger.exception(
                     "idempotency sqlite init failed for %s — memory-only",
                     self.db_path,
@@ -103,6 +106,11 @@ class IdempotencyGuard:
                         "SELECT order_id FROM processed WHERE key = ?", (hashed,)
                     ).fetchone()
             except (OSError, sqlite3.Error):
+                if self.fail_closed:
+                    logger.exception(
+                        "idempotency sqlite lookup failed — blocking order (fail-closed)"
+                    )
+                    return True
                 logger.exception(
                     "idempotency sqlite lookup failed — dict fallback"
                 )
@@ -120,9 +128,15 @@ class IdempotencyGuard:
     def record(self, key: OrderKey, order_id: str) -> None:
         """Record a successfully processed order key."""
         hashed = key.to_hash()
+        if self.db_path is not None and self.fail_closed:
+            with self._connect() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO processed(key, order_id) VALUES (?, ?)",
+                    (hashed, order_id),
+                )
         self._processed[hashed] = order_id
         self._order_ids.add(order_id)
-        if self.db_path is not None:
+        if self.db_path is not None and not self.fail_closed:
             try:
                 with self._connect() as conn:
                     conn.execute(
@@ -138,9 +152,12 @@ class IdempotencyGuard:
 
     def clear(self) -> None:
         """Clear all stored keys (use with caution)."""
+        if self.db_path is not None and self.fail_closed:
+            with self._connect() as conn:
+                conn.execute("DELETE FROM processed")
         self._processed.clear()
         self._order_ids.clear()
-        if self.db_path is not None:
+        if self.db_path is not None and not self.fail_closed:
             try:
                 with self._connect() as conn:
                     conn.execute("DELETE FROM processed")
@@ -153,10 +170,16 @@ class IdempotencyGuard:
         """Remove oldest 20% of keys to prevent unbounded growth."""
         remove_count = MAX_KEYS // 5
         keys_to_remove = list(self._processed.keys())[:remove_count]
+        if self.db_path is not None and keys_to_remove and self.fail_closed:
+            with self._connect() as conn:
+                conn.executemany(
+                    "DELETE FROM processed WHERE key = ?",
+                    [(k,) for k in keys_to_remove],
+                )
         for k in keys_to_remove:
             order_id = self._processed.pop(k, "")
             self._order_ids.discard(order_id)
-        if self.db_path is not None and keys_to_remove:
+        if self.db_path is not None and keys_to_remove and not self.fail_closed:
             try:
                 with self._connect() as conn:
                     conn.executemany(
