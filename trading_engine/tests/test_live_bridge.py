@@ -1,0 +1,194 @@
+"""Phase 3 LiveExecutionBridge 단위 테스트 (덕 타이핑 Protocol, 지정가/정수 절사, 역매핑)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+from enum import Enum
+
+import pytest
+
+from trading_engine.common import Side
+from trading_engine.execution.execution_models import OrderIntent
+from trading_engine.execution.live_bridge import (
+    LiveExecutionBridge,
+    LiveOrderStatus,
+    compute_limit_price,
+    floor_share_quantity,
+)
+
+
+class _FakeStatus(Enum):
+    PENDING = "PENDING"
+    PARTIAL = "PARTIAL"
+    FILLED = "FILLED"
+    CANCELLED = "CANCELLED"
+    REJECTED = "REJECTED"
+
+
+@dataclass(frozen=True)
+class _FakeResult:
+    order_id: str
+    code: str
+    quantity: int
+    price: int | None
+    status: _FakeStatus
+    message: str = ""
+
+
+@dataclass(frozen=True)
+class _FakeOrder:
+    order_id: str
+    code: str
+    quantity: int
+    filled_quantity: int
+    price: int | None
+    status: _FakeStatus
+
+
+class _FakeLiveBroker:
+    def __init__(
+        self,
+        *,
+        result_status: _FakeStatus = _FakeStatus.PENDING,
+        orders: list[_FakeOrder] | None = None,
+    ) -> None:
+        self._result_status = result_status
+        self._orders = orders or []
+        self.calls: list[tuple[str, str, int, int | None]] = []
+
+    async def place_buy_order(
+        self, code: str, qty: int, price: int | None = None
+    ) -> _FakeResult:
+        self.calls.append(("BUY", code, qty, price))
+        return _FakeResult("brk-1", code, qty, price, self._result_status, "ok")
+
+    async def place_sell_order(
+        self, code: str, qty: int, price: int | None = None
+    ) -> _FakeResult:
+        self.calls.append(("SELL", code, qty, price))
+        return _FakeResult("brk-2", code, qty, price, self._result_status, "ok")
+
+    async def cancel_order(self, _order_id: str) -> bool:
+        return True
+
+    async def get_order_status(self, _order_id: str) -> _FakeStatus:
+        return self._result_status
+
+    async def get_today_orders(self) -> list[_FakeOrder]:
+        return list(self._orders)
+
+
+def _dummy_tick_rounder(price: int, side: Side) -> int:
+    step = 100
+    if side == Side.BUY:
+        return (price // step) * step
+    return ((price + step - 1) // step) * step
+
+
+def test_floor_share_quantity_and_limit_price() -> None:
+    assert floor_share_quantity(Decimal("12.99")) == 12
+    assert floor_share_quantity(Decimal("0.9")) == 0
+    with pytest.raises(ValueError, match="non-negative"):
+        floor_share_quantity(Decimal("-1"))
+
+    # BUY: 70,000 * 1.005 = 70,350 → 100원 호가 내림 = 70,300
+    assert (
+        compute_limit_price(
+            Decimal("70000"),
+            Side.BUY,
+            slippage_cap_pct=Decimal("0.005"),
+            tick_rounder=_dummy_tick_rounder,
+        )
+        == 70_300
+    )
+    # SELL: 70,000 * 0.995 = 69,650 → 100원 호가 올림 = 69,700
+    assert (
+        compute_limit_price(
+            Decimal("70000"),
+            Side.SELL,
+            slippage_cap_pct=Decimal("0.005"),
+            tick_rounder=_dummy_tick_rounder,
+        )
+        == 69_700
+    )
+    with pytest.raises(ValueError, match="positive"):
+        compute_limit_price(Decimal("0"), Side.BUY)
+
+
+@pytest.mark.asyncio
+async def test_bridge_submit_intent_rounding_residual_and_zero_qty() -> None:
+    broker = _FakeLiveBroker(result_status=_FakeStatus.FILLED)
+    bridge = LiveExecutionBridge(
+        broker,
+        slippage_cap_pct=Decimal("0.005"),
+        tick_rounder=_dummy_tick_rounder,
+    )
+    ts = datetime(2026, 12, 21, 9, 0, tzinfo=UTC)
+
+    # 12.4주 → 12주 제출, 잔여 0.4주 * 70,000 = 28,000원
+    intent = OrderIntent(order_id="int-1", symbol="005930", side=Side.BUY, quantity=Decimal("12.4"))
+    outcome = await bridge.submit_intent(intent, Decimal("70000"), timestamp=ts)
+    assert outcome.status == LiveOrderStatus.FILLED
+    assert outcome.submitted_qty == 12
+    assert outcome.limit_price == 70_300
+    assert outcome.residual_value == Decimal("28000.0")
+    assert outcome.fill is not None
+    assert outcome.fill.quantity == Decimal("12")
+    assert outcome.fill.price == Decimal("70300")
+    assert outcome.fill.gross_value == Decimal("843600")
+    assert broker.calls == [("BUY", "005930", 12, 70_300)]
+
+    # 0.7주 → 0주 절사로 브로커 호출 스킵
+    zero_intent = OrderIntent(
+        order_id="int-0", symbol="005930", side=Side.BUY, quantity=Decimal("0.7")
+    )
+    zero_outcome = await bridge.submit_intent(zero_intent, Decimal("70000"), timestamp=ts)
+    assert zero_outcome.status == LiveOrderStatus.SKIPPED_ZERO_QTY
+    assert zero_outcome.fill is None
+    assert len(broker.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_bridge_sync_partial_cancelled_and_rejected() -> None:
+    ts = datetime(2026, 12, 21, 9, 5, tzinfo=UTC)
+    broker = _FakeLiveBroker(
+        orders=[
+            _FakeOrder("brk-p", "000660", 10, 4, 180_000, _FakeStatus.PARTIAL),
+            _FakeOrder("brk-c", "005380", 5, 0, 200_000, _FakeStatus.CANCELLED),
+        ]
+    )
+    bridge = LiveExecutionBridge(broker)
+
+    partial_status, partial_fill = await bridge.sync_order_fill(
+        intent_order_id="int-p",
+        broker_order_id="brk-p",
+        side=Side.BUY,
+        fallback_price=Decimal("180000"),
+        timestamp=ts,
+    )
+    assert partial_status == LiveOrderStatus.PARTIAL
+    assert partial_fill is not None
+    assert partial_fill.quantity == Decimal("4")
+    assert partial_fill.gross_value == Decimal("720000")
+
+    cancel_status, cancel_fill = await bridge.sync_order_fill(
+        intent_order_id="int-c",
+        broker_order_id="brk-c",
+        side=Side.SELL,
+        fallback_price=Decimal("200000"),
+        timestamp=ts,
+    )
+    assert cancel_status == LiveOrderStatus.CANCELLED
+    assert cancel_fill is None
+
+    missing_status, missing_fill = await bridge.sync_order_fill(
+        intent_order_id="int-m",
+        broker_order_id="brk-missing",
+        side=Side.BUY,
+        fallback_price=Decimal("10000"),
+        timestamp=ts,
+    )
+    assert missing_status == LiveOrderStatus.REJECTED
+    assert missing_fill is None

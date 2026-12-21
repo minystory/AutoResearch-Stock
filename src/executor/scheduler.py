@@ -24,6 +24,7 @@ from src.executor.circuit_breaker import (
     CircuitBreaker,
     HaltingReason,
 )
+from src.executor.order_store import OrderStore
 from src.portfolio.manager import PortfolioManager
 from src.rule_engine.entry import evaluate_entry
 from src.rule_engine.exit import Position as RulePosition
@@ -85,10 +86,12 @@ class ExecutionScheduler:
         broker: BrokerAdapter,
         *,
         breaker: CircuitBreaker | None = None,
+        order_store: OrderStore | None = None,
     ) -> None:
         self._portfolio = portfolio
         self._broker = broker
         self._breaker = breaker
+        self._order_store = order_store
         self._queue = SignalQueue()
         self._execution_log: list[OrderResult] = []
         self._rejected_log: list[OrderResult] = []
@@ -129,8 +132,14 @@ class ExecutionScheduler:
             df = _get_price_df(prices, pos.code, target_date)
             if df is None or len(df) < 60:
                 continue
-            # 주의: 실제 진입일 영속 저장소는 Phase 2(SQLite order_store.py)에서 연결 예정.
-            rule_pos = RulePosition(pos.code, datetime.now(UTC).date(), pos.avg_price, pos.quantity)
+            # OrderStore가 연결된 경우 영속 저장된 실제 진입일(entry_date)을 사용한다.
+            meta = (
+                self._order_store.get_position_meta(pos.code)
+                if self._order_store is not None
+                else None
+            )
+            entry_dt = meta.entry_date if meta is not None else datetime.now(UTC).date()
+            rule_pos = RulePosition(pos.code, entry_dt, pos.avg_price, pos.quantity)
             exit_signal = evaluate_exit(rule_pos, df)
             if exit_signal is not None:
                 signal = Signal(

@@ -2,6 +2,27 @@
 
 ---
 
+## [2026-12-21] 작업자: AI Agent — 자동 트레이딩 안전화 Phase 2 구현 및 게이트 리뷰 승인
+
+### 변경 파일
+- `src/executor/order_store.py` (신규) — SQLite 영속 신호 큐·주문 상태 머신(`PENDING → SUBMITTED → PARTIAL → FILLED / CANCELLED / FAILED`)·보유 종목 진입일(`entry_date`) 저장소(`contextlib.closing` 커넥션 해제, `BEGIN IMMEDIATE`, `quantity > 0`, 종결 상태 재전이·불완전 `FILLED` 차단)
+- `src/executor/reconciler.py` (신규) — D+2 결제 예수금·보유 수량·미체결/부분체결 주문 대사기(불일치/동기화 실패 시 `allow_new_buy=False`, 선택적 `CircuitBreaker` 발동, 주입된 `Notifier` 콜백 경보)
+- `src/executor/kill_switch.py` (신규) — 환경변수(`KILL_SWITCH`) + 파일 플래그(`.halt_trading`, PID+UUID 원자적 생성) 긴급 정지 장치(`approved=True` 해제, `enforce()`로 `PENDING`/`PARTIAL` 일괄 취소)
+- `src/executor/scheduler.py` — 선택적 `order_store: OrderStore | None = None` 연결로 `RulePosition`에 영속 `entry_date` 반영(기본 `None` 하위 호환)
+- `tests/test_phase2_execution_safety.py` (신규) — Phase 2 단위·회귀 테스트
+
+### 작업 내용 (What)
+- 승인된 `automated_trading_readiness_plan.md` (v2) **Phase 2만** 구현했다(Phase 3 미착수).
+- 독립 게이트 리뷰(`AGENT_GUIDELINES.md §7-5`, `49918a92`): **APPROVED** (`CRITICAL: 0 | HIGH: 0 | MEDIUM: 2 | LOW: 3`) → 지적된 비차단 `MEDIUM 2 / LOW 3`(Windows SQLite 커넥션 누수 방지, `BEGIN IMMEDIATE`, 종결 상태 재전이/`quantity > 0`/`FILLED` 수량 검증, `kill_switch` UUID 임시 파일명)까지 즉시 반영·재검증 완료.
+
+### 사이드 이펙트 검토
+- [x] `pytest` 13개 스위트(`--no-cov`): **170 passed** (`9.16s`), 리뷰 보완 후 재검증 **19 passed** (`0.93s`)
+- [x] `mypy` (Phase 2 5개 파일): **Success: no issues found in 5 source files**
+- [x] `ruff check --no-cache` (`order_store.py`, `reconciler.py`, `kill_switch.py`, `test_phase2_execution_safety.py`): **All checks passed!**
+- [x] 보호 파일(`src/core/settings.py`, `src/main.py`, `pyproject.toml`, `trading_engine/scripts/paper_trade.py`, `trading_engine/scripts/scheduler.py`, `docs/research/experiment_ledger.jsonl`, `OOS(2024+)`) 무변경
+
+---
+
 ## [2026-12-21] 작업자: AI Agent — 자동 트레이딩 안전화 Phase 1 구현 및 게이트 리뷰 보완
 
 ### 변경 파일
