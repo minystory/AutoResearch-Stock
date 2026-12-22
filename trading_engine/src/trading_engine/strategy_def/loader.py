@@ -132,6 +132,8 @@ _CCI_TUNING_KEYS = frozenset(
         "min_hold_bars_for_tp",
         "time_stop_bars",
         "stop_lockout_bars",
+        "tp1_sell_ratio",
+        "trail_atr_mult",
     }
 )
 _SIZING_KEYS = frozenset(
@@ -377,6 +379,8 @@ def _parse_cci_tuning(payload: Mapping[str, Any]) -> CciTuningParameters:
         stop_lockout_bars=_require_int(
             "cci_tuning.stop_lockout_bars", cci_raw.get("stop_lockout_bars", 5)
         ),
+        tp1_sell_ratio=_opt_float("cci_tuning.tp1_sell_ratio", cci_raw.get("tp1_sell_ratio")),
+        trail_atr_mult=_opt_float("cci_tuning.trail_atr_mult", cci_raw.get("trail_atr_mult")),
     )
 
 
@@ -533,6 +537,18 @@ def _validate_cci_tuning(defn: StrategyDefinition) -> None:
             and c.cci_entry_max <= c.cci_confirm
         ):
             raise ValueError("cci_entry_max는 cci_confirm보다 커야 합니다.")
+    _validate_tp1_and_trail(c)
+
+
+def _validate_tp1_and_trail(c: CciTuningParameters) -> None:
+    if c.tp1_sell_ratio is not None and not (0.0 < c.tp1_sell_ratio <= 1.0):
+        raise ValueError(f"tp1_sell_ratio는 (0, 1] 범위여야 합니다: {c.tp1_sell_ratio}")
+    if c.trail_atr_mult is not None and c.trail_atr_mult <= 0.0:
+        raise ValueError(f"trail_atr_mult는 양수여야 합니다: {c.trail_atr_mult}")
+    if c.trail_atr_mult is not None and (c.tp1_sell_ratio is None or c.tp1_sell_ratio == 1.0):
+        raise ValueError(
+            "trail_atr_mult 사용 시 tp1_sell_ratio는 (0, 1) 범위로 설정되어야 합니다."
+        )
 
 
 def _validate_sizing(defn: StrategyDefinition) -> None:

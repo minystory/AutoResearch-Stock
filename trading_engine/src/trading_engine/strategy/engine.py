@@ -64,6 +64,7 @@ class StrategyEngine:
                     timestamp=now,
                     action=SignalAction.SELL,
                     reason=exit_decision.reason,
+                    sell_ratio=exit_decision.sell_ratio,
                 )
             self._log(now, context.symbol, "HOLD", "position_active")
             return Signal(

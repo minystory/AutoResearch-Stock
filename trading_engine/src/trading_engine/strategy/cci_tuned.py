@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
+from datetime import datetime
 
 from trading_engine.strategy.candidate import CandidateDetector
 from trading_engine.strategy.context import StrategyContext
@@ -147,12 +149,22 @@ class CciTunedEntryPolicy(EntryPolicy):
         return EntryDecision(approved=True, reason=candidate.reason, confidence=0.7)
 
 
+@dataclass
+class _PositionTrailState:
+    """종목 포지션별 TP1 래치 및 트레일링 스탑 상태."""
+
+    entry_key: datetime | float
+    peak_close: float
+    tp1_taken: bool = False
+    trail_level: float | None = None
+
+
 class CciTunedExitPolicy(ExitPolicy):
     """진입-청산 일관성을 보장하는 4단계 청산 정책.
 
     1) ATR 손절
     2) 진입 유예(min_hold_before_trend_exit) 이후 추세 붕괴(CCI_slow 이탈 또는 MA20 이탈)
-    3) 단기 CCI 과열(평균회귀 익절)
+    3) 단기 CCI 과열(평균회귀 익절 또는 TP1 부분 익절 + 잔량 트레일링 스탑)
     4) 시간 손절
     """
 
@@ -164,6 +176,31 @@ class CciTunedExitPolicy(ExitPolicy):
     ) -> None:
         self._p = params or CciTuningParameters()
         self._min_stop_pct = max(0.0, min_stop_pct)
+        self._trail_states: dict[str, _PositionTrailState] = {}
+
+    def _get_or_init_trail_state(self, context: StrategyContext) -> _PositionTrailState:
+        """진입 식별자 기반 상태를 반환한다. 식별자가 변경되면 기존 상태를 교체(GC)한다."""
+        entry_key: datetime | float = (
+            context.entry_timestamp
+            if context.entry_timestamp is not None
+            else context.entry_price
+        )
+        state = self._trail_states.get(context.symbol)
+        if state is None or state.entry_key != entry_key:
+            init_peak = max(context.entry_price, context.current_price)
+            state = _PositionTrailState(entry_key=entry_key, peak_close=init_peak)
+            self._trail_states[context.symbol] = state
+        elif context.current_price > 0.0:
+            state.peak_close = max(state.peak_close, context.current_price)
+        return state
+
+    def _resolve_trail_atr(self, f: dict[str, object]) -> float | None:
+        """트레일링 스탑용 raw ATR 비율 (진입 고정 ATR 우선, 없으면 당일 ATR)."""
+        entry_atr = _to_finite_float(f.get("entry_atr_pct"))
+        if entry_atr is not None and entry_atr > 0.0:
+            return entry_atr
+        cur_atr = _to_finite_float(f.get("atr_pct"))
+        return cur_atr if cur_atr is not None and cur_atr > 0.0 else None
 
     def _resolve_stop_limit(self, f: dict[str, object]) -> tuple[float | None, str]:
         """진입 고정 ATR(우선) 또는 당일 ATR 기반 손절폭·라벨을 계산한다."""
@@ -193,8 +230,14 @@ class CciTunedExitPolicy(ExitPolicy):
         )
         return stop_limit, label
 
-    def evaluate(self, context: StrategyContext) -> ExitDecision:
+    def evaluate(self, context: StrategyContext) -> ExitDecision:  # noqa: PLR0911, PLR0912
         f = context.features or {}
+        tp1_ratio = self._p.tp1_sell_ratio
+        trail_mult = self._p.trail_atr_mult
+        trail_enabled = tp1_ratio is not None or trail_mult is not None
+        state: _PositionTrailState | None = (
+            self._get_or_init_trail_state(context) if trail_enabled else None
+        )
 
         # 1) 진입 고정 ATR(우선) 또는 당일 ATR 기반 손절 + min_stop_pct 하한 + 결측 fail-safe
         if context.entry_price > 0.0 and context.current_price > 0.0:
@@ -225,17 +268,57 @@ class CciTunedExitPolicy(ExitPolicy):
                         reason=f"trend_break: close_ma20={close_ma20:.3f}",
                     )
 
-        # 3) 단기 CCI 과열(평균회귀 목표 달성)
+        # 3) 단기 CCI 과열(평균회귀 목표 달성) 또는 TP1 부분 익절 + 잔량 트레일링 스탑
         cur_fast = _to_finite_float(f.get("cci_fast", f.get(f"cci_{self._p.cci_fast_period}")))
-        if (
-            context.bars_since_entry >= self._p.min_hold_bars_for_tp
-            and cur_fast is not None
-            and cur_fast > self._p.cci_exit
-        ):
-            return ExitDecision(
-                should_exit=True,
-                reason=f"cci_overbought: {cur_fast:.1f}",
-            )
+        if tp1_ratio is None or tp1_ratio == 1.0:
+            if (
+                context.bars_since_entry >= self._p.min_hold_bars_for_tp
+                and cur_fast is not None
+                and cur_fast > self._p.cci_exit
+            ):
+                return ExitDecision(
+                    should_exit=True,
+                    reason=f"cci_overbought: {cur_fast:.1f}",
+                )
+        elif state is not None and context.entry_price > 0.0 and context.current_price > 0.0:
+            if not state.tp1_taken:
+                if (
+                    context.bars_since_entry >= self._p.min_hold_bars_for_tp
+                    and cur_fast is not None
+                    and cur_fast > self._p.cci_exit
+                ):
+                    state.tp1_taken = True
+                    return ExitDecision(
+                        should_exit=True,
+                        reason=f"tp1_partial: {cur_fast:.1f}",
+                        sell_ratio=tp1_ratio,
+                    )
+            elif trail_mult is not None:
+                atr_ref = self._resolve_trail_atr(f)
+                if atr_ref is not None:
+                    cand = state.peak_close - trail_mult * atr_ref * context.entry_price
+                    state.trail_level = (
+                        cand if state.trail_level is None else max(state.trail_level, cand)
+                    )
+                    if context.current_price <= state.trail_level:
+                        return ExitDecision(
+                            should_exit=True,
+                            reason=(
+                                f"trailing_stop: px={context.current_price:.0f}"
+                                f"<=lvl={state.trail_level:.0f}"
+                            ),
+                        )
+            elif (
+                context.bars_since_entry >= self._p.min_hold_bars_for_tp
+                and cur_fast is not None
+                and cur_fast > self._p.cci_exit
+            ):
+                # TP1 단독 설정(trail_atr_mult=None) fallback: 다음 과열에서 잔량 전량 청산
+                return ExitDecision(
+                    should_exit=True,
+                    reason=f"cci_overbought: {cur_fast:.1f}",
+                    sell_ratio=1.0,
+                )
 
         # 4) 시간 손절
         if context.bars_since_entry >= self._p.time_stop_bars:

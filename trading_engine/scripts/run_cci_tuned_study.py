@@ -53,6 +53,7 @@ from trading_engine.strategy.universe_selector import (  # noqa: E402
 from trading_engine.strategy_def.loader import (  # noqa: E402
     load_strategy_definition,
     strategy_definition_fingerprint,
+    validate_strategy_definition,
 )
 from trading_engine.strategy_def.schemas import (  # noqa: E402
     StrategyDefinition,
@@ -273,6 +274,20 @@ def _quantile_summary(vals: list[float]) -> dict[str, float]:
     }
 
 
+def _should_lockout_on_close(trade: Trade, stop_lockout_bars: int) -> bool:
+    """청산 시 락아웃 발동 여부 (roundtrip_net_pnl 우선, 없으면 leg net_pnl)."""
+    if stop_lockout_bars <= 0:
+        return False
+    reason = trade.exit_reason or ""
+    pnl_val = trade.roundtrip_net_pnl if trade.roundtrip_net_pnl is not None else trade.net_pnl
+    return (
+        pnl_val < 0
+        or "atr_stop" in reason
+        or "hard_stop" in reason
+        or "trend_break" in reason
+    )
+
+
 def _build_entry_diagnostics(
     panel: StockPanel,
     trades: list[Trade],
@@ -288,6 +303,8 @@ def _build_entry_diagnostics(
     gap_le2_rets: list[float] = []
     hold_bars_all: list[int] = []
     exit_groups: dict[str, dict[str, list[float]]] = {}
+    tp1_keys: set[tuple[str, datetime]] = set()
+    pnl_by_entry_key: dict[tuple[str, datetime], float] = {}
 
     for tr in trades:
         cost_basis = float(tr.entry_price * tr.entry_quantity)
@@ -301,9 +318,15 @@ def _build_entry_diagnostics(
                 hold_bars_all.append(hold)
 
         reason_key = (tr.exit_reason or "unknown").split(":")[0]
-        grp = exit_groups.setdefault(reason_key, {"rets": [], "holds": []})
+        grp = exit_groups.setdefault(reason_key, {"rets": [], "holds": [], "pnls": []})
         grp["rets"].append(ret_pct)
         grp["holds"].append(float(hold))
+        grp["pnls"].append(float(tr.net_pnl))
+
+        entry_key = (tr.symbol, tr.entry_timestamp)
+        pnl_by_entry_key[entry_key] = pnl_by_entry_key.get(entry_key, 0.0) + float(tr.net_pnl)
+        if reason_key == "tp1_partial":
+            tp1_keys.add(entry_key)
 
         fill_idx = panel.ts_to_idx.get(tr.symbol, {}).get(tr.entry_timestamp)
         if fill_idx is None or fill_idx < 1:
@@ -338,9 +361,13 @@ def _build_entry_diagnostics(
             "win_pct": round(sum(1 for r in v["rets"] if r > 0) / len(v["rets"]) * 100.0, 1),
             "avg_ret_pct": round(sum(v["rets"]) / len(v["rets"]), 2),
             "avg_hold_bars": round(sum(v["holds"]) / len(v["holds"]), 1),
+            "net_pnl_sum": round(sum(v["pnls"]), 2),
         }
         for k, v in sorted(exit_groups.items())
     }
+    tp1_cohort_net_pnl_sum = round(
+        sum(pnl_by_entry_key[k] for k in tp1_keys), 2
+    )
     cci_gt_0_pct = (
         round(sum(1 for v in entry_cci_vals if v > 0.0) / len(entry_cci_vals) * 100.0, 1)
         if entry_cci_vals
@@ -360,6 +387,7 @@ def _build_entry_diagnostics(
         "hold_le_1bar_pct": hold_1d_pct,
         "gap_skipped_count": gap_skipped_count,
         "exit_reasons": exit_summary,
+        "tp1_cohort_net_pnl_sum": tp1_cohort_net_pnl_sum,
     }
 
 
@@ -469,15 +497,7 @@ def run_strategy_backtest(
         return CoreRegimeGate(regime_snapshots.get(ts.date()))
 
     def on_trade_closed(trade: Trade) -> None:
-        if c.stop_lockout_bars <= 0:
-            return
-        reason = trade.exit_reason or ""
-        if (
-            trade.net_pnl < 0
-            or "atr_stop" in reason
-            or "hard_stop" in reason
-            or "trend_break" in reason
-        ):
+        if _should_lockout_on_close(trade, c.stop_lockout_bars):
             exit_i = bar_index_by_ts.get(trade.exit_timestamp) if trade.exit_timestamp else None
             if exit_i is not None:
                 lockout_until_idx[trade.symbol] = exit_i + c.stop_lockout_bars
@@ -591,6 +611,7 @@ def run_strategy_backtest(
             features=features,
             entry_price=float(pos.average_entry_price) if pos is not None else 0.0,
             current_price=float(arr["close"][idx]),
+            entry_timestamp=pos.entry_timestamp if pos is not None else None,
         )
         return strategy.on_bar(ctx)
 
@@ -954,6 +975,18 @@ def main(argv: list[str] | None = None) -> None:
         help="당일 확정 전체 보통주 close>MA60 비율(breadth_60)을 3축 레짐에 연결",
     )
     parser.add_argument(
+        "--tp1-sell-ratio",
+        type=float,
+        default=None,
+        help="IS-Val winner용 TP1 1차 부분 익절 비율 (0, 1] (기본 None=비활성)",
+    )
+    parser.add_argument(
+        "--trail-atr-mult",
+        type=float,
+        default=None,
+        help="IS-Val winner용 TP1 이후 잔량 트레일링 ATR 배수 (>0, 기본 None=비활성)",
+    )
+    parser.add_argument(
         "--out",
         type=Path,
         default=_REPO_ROOT / "trading_engine" / "reports" / "cci_tuned_is_study_20261220.json",
@@ -1042,6 +1075,16 @@ def main(argv: list[str] | None = None) -> None:
     ]
     for top_name in top_names:
         winner = spec_map[top_name]
+        if args.tp1_sell_ratio is not None or args.trail_atr_mult is not None:
+            winner = replace(
+                winner,
+                cci_tuning=replace(
+                    winner.cci_tuning,
+                    tp1_sell_ratio=args.tp1_sell_ratio,
+                    trail_atr_mult=args.trail_atr_mult,
+                ),
+            )
+            validate_strategy_definition(winner)
         for p_label, p_def in (("inst20b", inst_def), ("bal10b", bal_def), ("ret5b", ret_def)):
             merged = replace(
                 p_def,
@@ -1055,6 +1098,7 @@ def main(argv: list[str] | None = None) -> None:
                 cci_tuning=winner.cci_tuning,
                 sizing=winner.sizing,
             )
+            validate_strategy_definition(merged)
             val_rows.append(
                 run_strategy_backtest(
                     f"{top_name}-{p_label}", panel, val_timeline, merged, regime_snapshots

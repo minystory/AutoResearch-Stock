@@ -27,3 +27,4 @@ class StrategyContext:
     features: dict = field(default_factory=dict)
     entry_price: float = 0.0
     current_price: float = 0.0
+    entry_timestamp: datetime | None = None

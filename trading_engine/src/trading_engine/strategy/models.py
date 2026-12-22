@@ -47,6 +47,7 @@ class Signal:
     confidence: float = 0.0
     target_weight: float | None = None
     metadata: dict = field(default_factory=dict)
+    sell_ratio: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -74,6 +75,7 @@ class ExitDecision:
     should_exit: bool
     reason: str = ""
     urgency: ExitUrgency = ExitUrgency.NORMAL
+    sell_ratio: float = 1.0
 
 
 @dataclass(frozen=True)

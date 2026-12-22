@@ -10,6 +10,7 @@ Event-driven 9-stage loop:
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -76,6 +77,7 @@ class Trade:
     exit_price: Money | None = None
     exit_reason: str | None = None
     net_pnl: Money = Decimal("0")
+    roundtrip_net_pnl: Money | None = None
 
 
 @dataclass
@@ -209,13 +211,24 @@ class BacktestEngine:
                         if pos is None:
                             continue
                         reason = getattr(signal, "reason", "") or "signal_exit"
+                        raw_ratio = getattr(signal, "sell_ratio", 1.0)
+                        sell_qty = pos.quantity
+                        if (
+                            isinstance(raw_ratio, (int, float))
+                            and not isinstance(raw_ratio, bool)
+                            and math.isfinite(raw_ratio)
+                            and 0.0 < float(raw_ratio) < 1.0
+                        ):
+                            floored = int(pos.quantity * Decimal(str(raw_ratio)))
+                            if 1 <= floored < pos.quantity:
+                                sell_qty = Decimal(floored)
                         self._pending_exit_reasons[symbol] = str(reason)
                         pending_orders.append(
                             OrderIntent(
                                 order_id=f"{symbol}-S-{ts.isoformat()}",
                                 symbol=symbol,
                                 side=Side.SELL,
-                                quantity=pos.quantity,
+                                quantity=sell_qty,
                             )
                         )
                         pending_sell_symbols.add(symbol)
@@ -411,26 +424,56 @@ class BacktestEngine:
                         meta["entry_price"] = pos.average_entry_price if pos else fill.price
                         meta["buy_fee"] = meta["buy_fee"] + fill.fee
                 else:
+                    pos_before = self._portfolio.get_position(fill.symbol)
+                    pre_qty = pos_before.quantity if pos_before is not None else fill.quantity
                     res = self._portfolio.apply_sell(fill)
-                    meta = self._open_trade_meta.pop(fill.symbol, None)
-                    buy_fee = meta["buy_fee"] if meta is not None else Decimal("0")
-                    entry_ts = meta["entry_timestamp"] if meta is not None else fill.timestamp
-                    entry_px = meta["entry_price"] if meta is not None else fill.price
                     exit_reason = self._pending_exit_reasons.pop(fill.symbol, "signal_exit")
-                    trade = Trade(
-                        trade_id=fill.order_id,
-                        symbol=fill.symbol,
-                        entry_timestamp=entry_ts,
-                        entry_price=entry_px,
-                        entry_quantity=fill.quantity,
-                        exit_timestamp=fill.timestamp,
-                        exit_price=fill.price,
-                        exit_reason=exit_reason,
-                        net_pnl=res.realized_pnl - buy_fee,
-                    )
-                    self._trades.append(trade)
-                    if on_trade_closed is not None:
-                        on_trade_closed(trade)
+                    meta = self._open_trade_meta.get(fill.symbol)
+                    is_partial = fill.quantity < pre_qty and meta is not None
+                    if is_partial and meta is not None:
+                        share = meta["buy_fee"] * fill.quantity / pre_qty
+                        leg_pnl = res.realized_pnl - share
+                        meta["buy_fee"] = meta["buy_fee"] - share
+                        meta["leg_pnl_sum"] = meta.get("leg_pnl_sum", Decimal("0")) + leg_pnl
+                        trade = Trade(
+                            trade_id=fill.order_id,
+                            symbol=fill.symbol,
+                            entry_timestamp=meta["entry_timestamp"],
+                            entry_price=meta["entry_price"],
+                            entry_quantity=fill.quantity,
+                            exit_timestamp=fill.timestamp,
+                            exit_price=fill.price,
+                            exit_reason=exit_reason,
+                            net_pnl=leg_pnl,
+                            roundtrip_net_pnl=None,
+                        )
+                        self._trades.append(trade)
+                    else:
+                        meta = self._open_trade_meta.pop(fill.symbol, None)
+                        buy_fee = meta["buy_fee"] if meta is not None else Decimal("0")
+                        entry_ts = meta["entry_timestamp"] if meta is not None else fill.timestamp
+                        entry_px = meta["entry_price"] if meta is not None else fill.price
+                        leg_pnl = res.realized_pnl - buy_fee
+                        roundtrip_pnl = (
+                            meta.get("leg_pnl_sum", Decimal("0")) + leg_pnl
+                            if meta is not None
+                            else None
+                        )
+                        trade = Trade(
+                            trade_id=fill.order_id,
+                            symbol=fill.symbol,
+                            entry_timestamp=entry_ts,
+                            entry_price=entry_px,
+                            entry_quantity=fill.quantity,
+                            exit_timestamp=fill.timestamp,
+                            exit_price=fill.price,
+                            exit_reason=exit_reason,
+                            net_pnl=leg_pnl,
+                            roundtrip_net_pnl=roundtrip_pnl,
+                        )
+                        self._trades.append(trade)
+                        if on_trade_closed is not None:
+                            on_trade_closed(trade)
             except (InsufficientCashError, PositionNotFoundError, ExcessiveSellError) as e:
                 logger.warning("order skipped: %s %s (%s)", order.order_id, order.symbol, e)
         return gap_skipped

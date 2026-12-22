@@ -105,6 +105,8 @@ class CciTuningParameters:
     min_hold_bars_for_tp: int = 0
     time_stop_bars: int = 20
     stop_lockout_bars: int = 5
+    tp1_sell_ratio: float | None = None
+    trail_atr_mult: float | None = None
 
 
 @dataclass
