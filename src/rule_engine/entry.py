@@ -1,15 +1,15 @@
 """
-AutoResearchStock — Entry rule engine: 8 buy conditions for CCI(9) swing trading.
+AutoResearchStock — Entry rule engine (LEGACY_RULE_ENGINE — deprecated, ADR-040).
+
+DEPRECATED: 백테스트 정본은 `trading_engine/`(V2)입니다. 실전 단일화(SSOT)
+전환 완료 전까지 레거시 호환 목적으로만 유지합니다.
 
 Every condition is a pure function returning bool. The final entry decision
 uses logical AND across all enabled conditions.
-
-Entry decision flow:
-  1. For each condition, evaluate (all must be True to generate BUY signal)
-  2. If all 8 conditions are met → BUY
-  3. Otherwise → HOLD
 """
 from __future__ import annotations
+
+import warnings
 
 import pandas as pd
 
@@ -43,14 +43,21 @@ def evaluate_entry(features: pd.DataFrame, cci_period: int = 9) -> str:
             _condition_bb_support(features),
         ]
     elif cci_cross_up:
-        # Cross-up entry: require trend confirmation
+        # Cross-up entry: require trend confirmation.
+        # _condition_bb_support(close <= bb_middle == ma20)는
+        # _condition_price_above_ma20(close > ma20)와 수학적 모순이므로 제거한다.
+        warnings.warn(
+            "LEGACY_RULE_ENGINE: src.rule_engine.entry.evaluate_entry is deprecated; "
+            "migrate to trading_engine V2 (ADR-040).",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         conditions = [
             _condition_price_above_ma20(features),
             _condition_volume_confirmation(features),
             _condition_rsi_above_30(features),
             _condition_adx_trending(features),
             _condition_macd_momentum(features),
-            _condition_bb_support(features),
         ]
     else:
         return "HOLD"

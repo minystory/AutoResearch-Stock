@@ -244,3 +244,99 @@ class TestSchedulerTrailingIntegration:
         )
         queued2 = await sched2.evaluate_and_queue({"005930": df}, {}, target_dt)
         assert queued2 == 0
+
+    def test_bug2_tp1_taken_skips_trend_exhaust_below_100(self) -> None:
+        """버그 2 재현: tp1_taken=True + trail 활성 시 CCI9 100 하향돌파가 TREND_EXHAUST로 잔량을 청산하면 안 된다."""
+        closes = [10000.0] * 60 + [10200.0, 10600.0, 11000.0, 10950.0, 10900.0]
+        df = _make_ohlcv(closes, spread=100.0)
+        entry_dt = df.index[-5].date()
+        pos = RulePosition("005930", entry_dt, 10000, 5, current_price=10900)
+        st = PositionTrailState(
+            peak_close=11000.0,
+            tp1_taken=True,
+            trail_level=10400.0,
+            entry_atr_pct=0.03,
+        )
+        # prev_cci >= 100 > curr_cci 조건인지 확인하고, 트레일링 레벨(10400) 위이므로 HOLD여야 함
+        sig, _ = evaluate_exit_with_trail(
+            pos,
+            df,
+            st,
+            tp1_sell_ratio=0.5,
+            trail_atr_mult=2.0,
+            days_held=5,
+        )
+        assert sig is None
+
+    def test_bug2_tp1_require_net_profit_guard_exits_full(self) -> None:
+        """버그 2 보강: tp1_require_net_profit=True이고 순손익<=0이면 TP1_PARTIAL 대신 전량 청산."""
+        closes = [10000.0] * 60 + [10010.0, 10020.0, 10030.0, 10040.0, 10050.0]
+        df = _make_ohlcv(closes, spread=50.0)
+        entry_dt = df.index[-5].date()
+        pos = RulePosition("005930", entry_dt, 10000, 10, current_price=10050)
+        sig, next_st = evaluate_exit_with_trail(
+            pos,
+            df,
+            PositionTrailState(),
+            tp1_sell_ratio=0.5,
+            trail_atr_mult=2.0,
+            tp1_require_net_profit=True,
+            tp1_cost_buffer_pct=0.008,
+            days_held=5,
+        )
+        assert sig is not None
+        assert sig.sell_ratio == 1.0
+        assert sig.reason != ExitReason.TP1_PARTIAL
+        assert next_st.tp1_taken is False
+
+    @pytest.mark.asyncio
+    async def test_bug3_rejected_tp1_does_not_persist_latch(self, tmp_path: Path) -> None:
+        """버그 3 재현: TP1_PARTIAL 주문이 REJECTED/CANCELLED 되면 tp1_taken=False 유지."""
+        db = tmp_path / "sched_reject.db"
+        store = OrderStore(db)
+        closes = [10000.0] * 60 + [10200.0, 10500.0, 10800.0, 11200.0, 11500.0]
+        df = _make_ohlcv(closes, spread=100.0)
+        entry_dt = df.index[-5].date()
+        target_dt = df.index[-1].date()
+
+        store.set_position_meta(
+            PositionMeta(
+                code="005930",
+                entry_date=entry_dt,
+                sector="IT",
+                avg_price=10000,
+                quantity=10,
+            )
+        )
+        broker = AsyncMock()
+        broker.get_positions.return_value = [
+            Position(code="005930", name="삼성전자", quantity=10, avg_price=10000, current_price=11500)
+        ]
+        broker.place_sell_order.return_value = OrderResult(
+            order_id="TP1-REJ",
+            code="005930",
+            side=OrderSide.SELL,
+            quantity=5,
+            price=11500,
+            status=OrderStatusKind.REJECTED,
+            message="rejected",
+        )
+        pm = PortfolioManager(broker)
+        sched = ExecutionScheduler(
+            pm,
+            broker,
+            order_store=store,
+            tp1_sell_ratio=0.5,
+            trail_atr_mult=2.0,
+        )
+        queued = await sched.evaluate_and_queue({"005930": df}, {}, target_dt)
+        assert queued == 1
+        meta_before_exec = store.get_position_meta("005930")
+        assert meta_before_exec is not None
+        assert meta_before_exec.tp1_taken is False
+
+        res = await sched.execute_queued()
+        assert res == []
+        meta_after_reject = store.get_position_meta("005930")
+        assert meta_after_reject is not None
+        assert meta_after_reject.tp1_taken is False

@@ -128,6 +128,8 @@ def evaluate_exit_with_trail(  # noqa: PLR0911, PLR0913
     *,
     tp1_sell_ratio: float,
     trail_atr_mult: float | None = None,
+    tp1_require_net_profit: bool = False,
+    tp1_cost_buffer_pct: float = 0.008,
     cci_exit: float = 100.0,
     min_hold_bars_for_tp: int = 1,
     hold_limit: int = 20,
@@ -183,6 +185,10 @@ def evaluate_exit_with_trail(  # noqa: PLR0911, PLR0913
         cci_ok = not pd.isna(latest_cci) and float(latest_cci) > cci_exit
         if not next_state.tp1_taken:
             if days_held >= min_hold_bars_for_tp and cci_ok:
+                if tp1_require_net_profit:
+                    est_net_pnl = current_price / entry_price - 1.0 - tp1_cost_buffer_pct
+                    if est_net_pnl <= 0.0:
+                        return ExitSignal(ExitReason.TAKE_PROFIT, current_price, sell_ratio=1.0), next_state
                 next_state = PositionTrailState(
                     peak_close=peak_close,
                     tp1_taken=True,
@@ -215,10 +221,11 @@ def evaluate_exit_with_trail(  # noqa: PLR0911, PLR0913
     if ts is not None:
         return ts, next_state
 
-    # Priority 4: Trend exhaustion
-    te = _check_trend_exhaust(features, cci_period, entry_type, adx_at_entry, days_held)
-    if te is not None:
-        return te, next_state
+    # Priority 4: Trend exhaustion (tp1_taken + trail 활성 시 잔량 조기 청산 방지 — 버그 2)
+    if not (next_state.tp1_taken and trail_atr_mult is not None and trail_atr_mult > 0.0):
+        te = _check_trend_exhaust(features, cci_period, entry_type, adx_at_entry, days_held)
+        if te is not None:
+            return te, next_state
 
     return None, next_state
 

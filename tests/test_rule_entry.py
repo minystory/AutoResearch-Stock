@@ -139,3 +139,23 @@ class TestEvaluateEntry:
         """Given valid data, return type is str from {"BUY", "HOLD"}."""
         result = evaluate_entry(trend_df)
         assert result in ("BUY", "HOLD")
+
+    def test_bug1_cci_cross_up_not_dead_code(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """버그 1 재현: cci_cross_up 분기에서 close > ma20와 close <= bb_middle 모순 제거 확인."""
+        import src.rule_engine.entry as entry_mod
+
+        df = pd.DataFrame({
+            "open": [100.0] * 60,
+            "high": [102.0] * 60,
+            "low": [98.0] * 60,
+            "close": [100.0] * 59 + [105.0],
+            "volume": [1000.0] * 60,
+        })
+        monkeypatch.setattr(entry_mod, "_condition_cci_oversold", lambda *a, **kw: False)
+        monkeypatch.setattr(entry_mod, "_condition_cci_cross_up", lambda *a, **kw: True)
+        monkeypatch.setattr(entry_mod, "_condition_volume_confirmation", lambda *a, **kw: True)
+        monkeypatch.setattr(entry_mod, "_condition_rsi_above_30", lambda *a, **kw: True)
+        monkeypatch.setattr(entry_mod, "_condition_adx_trending", lambda *a, **kw: True)
+        monkeypatch.setattr(entry_mod, "_condition_macd_momentum", lambda *a, **kw: True)
+        # close(105) > ma20(100.25) AND bb_middle == ma20(100.25)이므로 기존 코드는 항상 HOLD 반환
+        assert evaluate_entry(df) == "BUY"

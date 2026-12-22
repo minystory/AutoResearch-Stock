@@ -2,6 +2,23 @@
 
 ---
 
+## [2026-12-22] 작업자: AI Agent — `src/rule_engine/` 치명적 버그 3건 수정(TDD) 및 V2 단일화(SSOT) 설계서 작성
+
+### 변경 파일
+- `src/rule_engine/entry.py` — **버그 1 수정**: `cci_cross_up` 분기에서 `close > ma20`과 수학적 모순인 `_condition_bb_support`(`close <= bb_middle == ma20`) 제거, `LEGACY_RULE_ENGINE` `DeprecationWarning` 명시
+- `src/rule_engine/exit.py` — **버그 2 수정**: `evaluate_exit_with_trail()`에서 `tp1_taken=True` + `trail_atr_mult` 활성 시 Priority 4 `_check_trend_exhaust()` 스킵(잔량 조기 청산 방지), `tp1_require_net_profit`·`tp1_cost_buffer_pct` 가드 추가
+- `src/executor/scheduler.py` — **버그 3 수정**: `Signal.is_tp1_partial` 추가, `evaluate_and_queue()`에서는 `tp1_taken` 이전 값 유지, `execute_queued()`에서 `REJECTED`/`CANCELLED`가 아닌 경우에만 `tp1_taken=True` 영속 커밋
+- `tests/test_rule_entry.py`, `tests/test_scheduler_trailing_tp1.py` — 버그 1·2·3 Strict TDD(RED → GREEN) 회귀 테스트 4건 추가
+- `docs/superpowers/specs/2026-12-22-live-engine-ssot-unification.md` (신규) — `ExecutionScheduler` ↔ `trading_engine/` 단일화(SSOT) 의존성 그래프, `src/rule_engine/` Deprecation 단계, 60거래일 `0-diff` 패리티 테스트, `KIS_ACCOUNT_TYPE == "real"` fail-closed 차단 가드 설계 초안
+
+### 사이드 이펙트 검토
+- [x] `pytest tests/test_scheduler_trailing_tp1.py tests/test_rule_exit.py tests/test_rule_entry.py tests/test_phase2_execution_safety.py tests/test_stop_retry.py -q --no-cov`: **38 passed** (`1.12s`)
+- [x] `mypy src/rule_engine/entry.py src/rule_engine/exit.py src/executor/scheduler.py --ignore-missing-imports`: **Success: no issues found in 3 source files**
+- [x] `ruff check --no-cache src/rule_engine/entry.py`: 신규/수정 라인 오류 0건 *(기저 `PLR2004` 매직넘버 6건만 잔존)*
+- [x] 보호 파일(`experiment_ledger.jsonl`, `cci_tuned_fr_b60_defensive.json`) 및 `OOS(2024+)` 무변경
+
+---
+
 ## [2026-12-22] 작업자: AI Agent — 실전/페이퍼 스케줄러 TP1 + 트레일링 스탑 연동 (`S-01~S-05` 반영)
 
 ### 변경 파일

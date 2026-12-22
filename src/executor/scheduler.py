@@ -28,8 +28,13 @@ from src.executor.order_store import OrderStore
 from src.executor.stop_retry import cancel_and_reprice_sell
 from src.portfolio.manager import PortfolioManager
 from src.rule_engine.entry import evaluate_entry
-from src.rule_engine.exit import Position as RulePosition
-from src.rule_engine.exit import PositionTrailState, evaluate_exit, evaluate_exit_with_trail
+from src.rule_engine.exit import (
+    ExitReason,
+    Position as RulePosition,
+    PositionTrailState,
+    evaluate_exit,
+    evaluate_exit_with_trail,
+)
 
 logger = logging.getLogger("autoresearchstock.executor")
 
@@ -45,6 +50,7 @@ class Signal:
     stop_loss: int = 0
     created_at: date = field(default_factory=lambda: datetime.now(UTC).date())
     sell_ratio: float = 1.0
+    is_tp1_partial: bool = False
 
 
 class SignalQueue:
@@ -195,10 +201,11 @@ class ExecutionScheduler:
                     trading_bars_time_stop=True,
                 )
                 if self._order_store is not None:
+                    # tp1_taken=True 영속 커밋은 execute_queued() 체결 확인 이후에 수행 (버그 3)
                     updated = self._order_store.update_position_trail_state(
                         pos.code,
                         peak_close=next_state.peak_close,
-                        tp1_taken=next_state.tp1_taken,
+                        tp1_taken=init_state.tp1_taken,
                         trail_level=next_state.trail_level,
                         entry_atr_pct=next_state.entry_atr_pct,
                     )
@@ -222,6 +229,7 @@ class ExecutionScheduler:
                     price=exit_signal.exit_price,
                     sector=sectors.get(pos.code, ""),
                     sell_ratio=exit_signal.sell_ratio,
+                    is_tp1_partial=(exit_signal.reason == ExitReason.TP1_PARTIAL),
                 )
                 self._queue.add(signal)
                 queued += 1
@@ -342,6 +350,21 @@ class ExecutionScheduler:
                         price=retry_res.last_price,
                         status=OrderStatusKind.FILLED if retry_res.filled else result.status,
                         message=retry_res.reason,
+                    )
+            if (
+                sig.is_tp1_partial
+                and self._order_store is not None
+                and result is not None
+                and result.status not in failed_statuses
+            ):
+                meta = self._order_store.get_position_meta(sig.code)
+                if meta is not None:
+                    self._order_store.update_position_trail_state(
+                        sig.code,
+                        peak_close=meta.peak_close,
+                        tp1_taken=True,
+                        trail_level=meta.trail_level,
+                        entry_atr_pct=meta.entry_atr_pct,
                     )
             _handle_result(sig.code, sig.side, result)
 
