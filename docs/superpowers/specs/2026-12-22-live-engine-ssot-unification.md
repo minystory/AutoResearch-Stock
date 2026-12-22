@@ -1,105 +1,148 @@
-# 실전 스케줄러(`src/`) ↔ V2 백테스트 엔진(`trading_engine/`) 단일화(SSOT) 설계서
+# 실전 스케줄러(`src/`) ↔ V2 백테스트 엔진(`trading_engine/`) 단일화(SSOT) 설계서 v2.0
 
-- **상태**: 설계 초안 (Phase 2 코드 구현은 사용자 승인 후 착수)
+- **상태**: v2.0 개정 완료 (코드 구현은 사용자 리뷰 승인 후 착수)
 - **작성일**: `2026-12-22 KST`
-- **근거**: ADR-040 (`trading_engine/` V2 정본), Phase 1 긴급 버그 수정(`entry.py` 모순 제거, `exit.py` `TREND_EXHAUST` 스킵, `scheduler.py` `tp1_taken` 체결 확인 커밋)
-- **거버넌스**: `experiment_ledger.jsonl`, `OOS(2024+)`, 동결 프리셋(`cci_tuned_fr_b60_defensive.json`) 무변경
+- **근거**: ADR-040 (`trading_engine/` V2 정본), Phase 1 긴급 버그 수정 마감(`entry.py` 모순 제거·진입부 `DeprecationWarning`, `exit.py` `TREND_EXHAUST` 스킵·`TP1_BAILOUT`, `scheduler.py` `FILLED`/`PARTIAL` 엄격 커밋)
+- **거버넌스**: `experiment_ledger.jsonl`(`n_trials=53`), `OOS(2024+)`, 동결 프리셋(`cci_tuned_fr_b60_defensive.json`) 무변경
 
 ---
 
-## 1. 목적 및 목표 의존성 그래프
+## 0. v1 → v2.0 개정 반영 확인표
 
-현재 실전/페이퍼 스케줄러(`src/executor/scheduler.py`)는 구형 `src/rule_engine/{entry,exit}.py`를 호출하여 V2 백테스트 정본(`trading_engine/`)과 매수·레짐·손절·사이징 규칙이 불일치합니다. Phase 2의 목표는 **실전·페이퍼·백테스트가 단일 전략 정의 JSON(`StrategyDefinition`)과 단일 엔진(`StrategyEngine`)을 공유하는 SSOT 구조**로 전환하는 것입니다.
+| # | 심각도 | 결함 | v2.0 반영 위치 |
+|---:|:--|:--|:--|
+| 1 | **CRITICAL** | 기존 `trading_engine/src/trading_engine/execution/live_bridge.py` (`LiveExecutionBridge`)와 이름·책임 충돌 | §1 (`V2StrategyAdapter` 분리 및 역할 경계 명시) |
+| 2 | **HIGH** | `V2StrategyAdapter`와 `src/portfolio/manager.py::calculate_size()` 간 이중 사이징 | §1 (단일 수량 결정권 원칙) |
+| 3 | **HIGH** | `Day 20 / Day 40` 재시작 시 5거래일 락아웃 및 인메모리 신호 큐 유실 | §2 (`stop_lockout` SQLite 테이블 + 영속 신호 큐/주문 상태 머신) |
+| 4 | **HIGH** | `CRISIS` 강제청산, `Reconciler`, `KillSwitch`, `MarketDataFeed` 계약 누락 | §1·§3 (실행 루프 및 `MarketDataFeed` Protocol 명시) |
+| 5 | **HIGH** | 단일 env 체크만 존재, SSOT 연결 시 Stage 2 미통과 전략의 실계좌 노출 위험 | §5 (`is_paper` 이중 fail-closed + `PAPER_ONLY`/`Stage 2 PASS` 화이트리스트) |
+| 6 | **MEDIUM** | 실데이터 60일 슬라이스에서 희귀 분기 미발생 시 테스트 공백 | §4 (`test_v2_ssot_parity.py` Track P1 + Track P2 합성 시나리오) |
+
+---
+
+## 1. 목표 아키텍처 및 컴포넌트 책임 분리
 
 ```mermaid
 flowchart TD
-    CFG["StrategyDefinition JSON<br/>(cci_tuned_fr_b60_*.json)"] --> LOADER["trading_engine.strategy_def.loader<br/>load_strategy_definition()"]
-    LOADER --> BRIDGE["LiveExecutionBridge (신규)<br/>src/executor/live_bridge.py"]
+    KILL["0. KillSwitch 체크<br/>.halt_trading / KILL_SWITCH"] -->|"활성"| HALT["전 주문 중단 (Fail-Closed)"]
+    KILL -->|"정상"| RECON["1. Reconciler 장부 대조<br/>불일치 시 allow_new_buy=False"]
+    RECON --> FEED["2. MarketDataFeed (Protocol)<br/>로컬 OHLCV_DB / 배치 캐시<br/>2,800+종목 <= D 확정치"]
+    FEED --> ADAPTER["3. V2StrategyAdapter (신규)<br/>src/executor/v2_strategy_adapter.py"]
 
-    subgraph V2["trading_engine / 정본 로직 (SSOT)"]
+    subgraph V2_DECISION["결정 계층 (trading_engine/ SSOT)"]
         REGIME["CoreRegimeEngine<br/>+ causal breadth_60"]
-        FEAT["FeatureEngine<br/>(WARMUP_BARS=120)"]
+        FEAT["FeatureEngine (WARMUP=120)"]
         UNI["CciTunedUniverseSelector<br/>+ CandidateRanker"]
-        STRAT["StrategyEngine<br/>(CciTunedCandidate / Entry / Exit)"]
-        RISK["RiskManager<br/>(ATR Risk Budget)"]
+        STRAT["StrategyEngine<br/>(CciTuned Candidate/Entry/Exit)"]
+        RISK["trading_engine.RiskManager<br/>★ 유일한 수량 결정권자 ★"]
+        ADAPTER --> REGIME
+        ADAPTER --> FEAT
+        ADAPTER --> UNI
+        ADAPTER --> STRAT
+        ADAPTER --> RISK
     end
 
-    BRIDGE --> REGIME
-    BRIDGE --> FEAT
-    BRIDGE --> UNI
-    BRIDGE --> STRAT
-    BRIDGE --> RISK
+    REGIME -->|"CRISIS (forced_reduce_pct>=1.0)"| CRISIS_Q["보유 전량 crisis_liquidation 큐잉<br/>신규 매수 스킵"]
+    ADAPTER -->|"OrderIntent list"| STORE["4. OrderStore (SQLite 영속)<br/>signal_queue / orders / position_meta / stop_lockout"]
+    CRISIS_Q --> STORE
 
-    SCHED["ExecutionScheduler<br/>src/executor/scheduler.py"] --> BRIDGE
-    SCHED --> STORE["OrderStore (SQLite)<br/>entry_date / peak_close / tp1_taken / trail_level"]
-    SCHED --> PM["PortfolioManager<br/>(부분 매도·섹터 유지·멱등 가드)"]
-    PM --> BROKER["BrokerAdapter (KIS / Paper)"]
-
-    GUARD{"KIS_ACCOUNT_TYPE == 'real'<br/>& legacy_mode?"} -- "YES" --> FAIL["RuntimeError (Fail-Closed)"]
-    GUARD -- "NO" --> SCHED
+    STORE --> EXEC_BRIDGE["5. LiveExecutionBridge (기존 재사용)<br/>trading_engine/.../execution/live_bridge.py<br/>submit_intent / sync_order_fill / cancel_order"]
+    EXEC_BRIDGE --> BROKER["BrokerAdapter (KIS / Paper)"]
+    BROKER -->|"FILLED / PARTIAL 확정 시"| COMMIT["position_meta.tp1_taken=True<br/>전량 청산 시 stop_lockout 기록"]
+    COMMIT --> STORE
 ```
 
-### 핵심 어댑터 책임 (`LiveExecutionBridge`)
-1. **데이터 변환**: `prices: dict[str, pd.DataFrame]` + `target_date` → `FeatureEngine` 계산 및 `StrategyContext` 조립(`entry_timestamp`, `entry_atr_pct`, `bars_since_entry`).
-2. **레짐/유니버스 평가**: `CoreRegimeEngine` 스냅샷(및 영속 상태 `core_regime.save_regime_state`) + `CciTunedUniverseSelector` + `CandidateRanker`로 당일 후보 확정.
-3. **시그널·수량 산출**: `StrategyEngine.on_bar()` 결과(`BUY` / `SELL` / `HOLD`, `sell_ratio`, `reason`)와 ATR 리스크 예산 기반 정수 주문 수량 산출.
-4. **상태 영속화 연동**: `OrderStore`의 `position_meta`에서 `entry_atr_pct`·`peak_close`·`tp1_taken`·`trail_level`을 복원·주입합니다. `tp1_taken=True` 커밋은 Phase 1의 `not failed_statuses`에서 더 강화하여 **주문 상태 머신 `FILLED` 또는 `PARTIAL`(`filled_quantity > 0`) 확정 시점에만** 수행합니다 (`RV-03`).
-5. **패키징/import 계약 (`RV-02`)**: `trading_engine/`은 별도 패키지 루트(`trading_engine/src`)이므로 Docker 이미지/실행 환경에서 `pyproject.toml` editable install(`pip install -e trading_engine`) 또는 명시적 `PYTHONPATH=/app:/app/trading_engine/src`를 고정해 `ModuleNotFoundError`를 방지합니다.
+### 역할 경계 (충돌 제거 및 단일 사이징)
+- **`src/executor/v2_strategy_adapter.py` (`V2StrategyAdapter`, 신규)**:
+  - `StrategyDefinition` JSON 로드 → `FeatureEngine` → `CoreRegimeEngine`(상태 영속: `core_regime.save_regime_state`) → `CciTunedUniverseSelector` → `CandidateRanker` → `StrategyEngine` → `trading_engine.RiskManager` → **`list[OrderIntent]`** 산출.
+  - **단일 수량 결정권**: V2 SSOT 모드에서 주문 수량(`OrderIntent.quantity`)은 오직 `V2StrategyAdapter` + `trading_engine.RiskManager`가 결정합니다. `src/portfolio/manager.py`의 `calculate_size()`는 V2 SSOT 모드에서 **호출 금지**(`submit_intent` 경유 집행만 담당).
+- **`trading_engine/src/trading_engine/execution/live_bridge.py` (`LiveExecutionBridge`, 기존 재사용)**:
+  - 이미 VTS Stage 2를 통과한 집행 브리지로서 `OrderIntent`를 KIS 지정가/호가/체결 동기화(`submit_intent`, `sync_order_fill`, `cancel_order`)로 변환하는 집행 책임만 보유.
+- **패키징/import 계약**: `trading_engine/`은 별도 패키지 루트(`trading_engine/src`)이므로 Docker/실행 환경에서 `pip install -e trading_engine` 또는 `PYTHONPATH=/app:/app/trading_engine/src`를 고정합니다.
 
 ---
 
-## 2. `src/rule_engine/` 폐기(Deprecation) 단계 및 테스트 마이그레이션
+## 2. 재시작 불변성(`Day 20 / Day 40`) SQLite 영속 스키마
 
-| 단계 | 범위 | 조치 | 완료 기준 |
-|:--|:--|:--|:--|
-| **Stage 2-A** (완료/현행) | `src/rule_engine/entry.py` | `LEGACY_RULE_ENGINE` `DeprecationWarning` 명시, `cci_cross_up` 모순 제거 | Phase 1 테스트 통과 |
-| **Stage 2-B** | `src/executor/scheduler.py` + `live_bridge.py` | opt-in `strategy_definition_path` 주입 경로 추가 (기본값은 레거시 유지하되 **실계좌 차단 가드** 적용) | 패리티 테스트 0-diff 통과 |
-| **Stage 2-C** | `tests/` 마이그레이션 | `test_rule_entry.py`, `test_rule_exit.py`는 레거시 회귀용 `@pytest.mark.legacy` 분리, 신규 `test_live_bridge_parity.py` 추가 | 전체 스위트 통과 |
-| **Stage 2-D** | `src/rule_engine/` 삭제 또는 `legacy/` 격리 | 모든 스케줄러/페이퍼/엔트리포인트가 `LiveExecutionBridge` 사용 완료 시 폐기 | grep 참조 0건 |
+15:45 평가 ~ 익일 09:00 체결 사이 또는 보유 중 컨테이너 재시작 시에도 상태가 유실되지 않도록 `OrderStore`를 아래와 같이 확장합니다.
 
-- **기존 레거시 백테스트/WFO 스크립트 영향**: `src/rule_engine/exit.py`의 `evaluate_exit()` 기본 시그니처(`trading_bars_time_stop=False`)를 참조하는 레거시 스크립트가 남아 있는 동안은 삭제하지 않고 `legacy` 마킹만 유지합니다.
-
----
-
-## 3. 실전 승격 전 필수 패리티 테스트 (60거래일 `0-diff`)
-
-실전 투입 또는 페이퍼 트레이더 전환 전, 아래 **자동화 패리티 테스트**(`tests/test_live_bridge_parity.py`) 통과를 의무화합니다.
-
-1. **입력 데이터**: `IS` 구간 내 고정 60거래일 슬라이스 + 대표 보통주 30종목(`krx_stocks_v3` 캐시, `OOS 2024+` 미사용) + 동결 프리셋 JSON.
-2. **동일 조건 강제**:
-   - 수수료·세금·슬리피지: 동일 `CostModel` 요율(또는 0비용 시그널 패리티 → 비용 포함 체결 패리티 2단계).
-   - 초기 자본(`50M`), `slot_count=5`, `max_daily_new_positions=2`, `CoreRegimeConfig(enable_fast_reclaim=True)`.
-3. **비교 항목 (허용 오차 `0`)**:
-   - 일별 `MarketState` / `allow_new_entry` / `forced_reduce_pct`
-   - 일별 `BUY`/`SELL` 시그널 `(date, symbol, side, reason_key)`
-   - 주문 수량 `quantity` (부분 매도 `sell_ratio` floor 결과 포함)
-   - `TP1` 발동일·래치 상태 및 최종 청산 사유(`atr_stop`, `cci_trend_break`, `tp1_partial`, `trailing_stop`, `time_stop`)
-4. **재시작 불변성 테스트**: 60거래일 중간(예: Day 20, Day 40)에 `OrderStore` SQLite만 남기고 `ExecutionScheduler`·`LiveExecutionBridge` 인스턴스를 재생성해도 **무중단 실행과 0-diff**임을 단언.
+1. **`stop_lockout` 테이블 (신규)**:
+   ```sql
+   CREATE TABLE IF NOT EXISTS stop_lockout (
+       code TEXT PRIMARY KEY,
+       lockout_until_date TEXT NOT NULL,  -- 거래일 캘린더 기준 5거래일 후 날짜(ISO)
+       reason TEXT NOT NULL,
+       updated_at TEXT NOT NULL
+   );
+   ```
+   - 전량 청산(`atr_stop`, `hard_stop`, `trend_break`, 또는 `roundtrip_net_pnl < 0`) 확정 시 `stop_lockout`에 기록.
+   - `V2StrategyAdapter`가 유니버스 필터링 시 `OrderStore.list_active_lockouts(target_date)`로 조회하여 재시작 후에도 5거래일 락아웃을 유지.
+2. **영속 신호 큐 및 주문 상태 머신**:
+   - `ExecutionScheduler`의 인메모리 `self._queue` 대신 `OrderStore.signal_queue`(`upsert_signal` / `list_signals` / `remove_signal`)를 정본으로 사용.
+   - `orders` 상태 머신(`PENDING → SUBMITTED → PARTIAL → FILLED / CANCELLED / FAILED`)을 통해 `tp1_taken=True` 영속 커밋은 **`FILLED` 또는 `PARTIAL`(`filled_quantity > 0`) 확정 시점에만** 수행.
 
 ---
 
-## 4. 실계좌 실행 차단 가드 (Fail-Closed Safety Guard)
+## 3. 운영 컴포넌트 및 `MarketDataFeed` Protocol
 
-`src/rule_engine/` 레거시 경로가 실계좌(`KIS_ACCOUNT_TYPE == "real"`)에서 실행되는 사고를 원천 차단합니다.
+### 실행 순서 (일일 사이클)
+1. **`KillSwitch`** ([kill_switch.py](file:///D:/Agent%20Project/AutoResearchStock/src/executor/kill_switch.py)): `.halt_trading` 파일 또는 `KILL_SWITCH` 환경변수 감지 시 모든 신규/청산 자동 주문 중단(fail-closed).
+2. **`Reconciler`** ([reconciler.py](file:///D:/Agent%20Project/AutoResearchStock/src/executor/reconciler.py)): 브로커 잔고/보유 포지션과 `OrderStore` 장부 대조. 불일치 발견 시 `allow_new_buy = False` 강제(청산만 허용).
+3. **`core_regime.guard_stale_snapshot()`**: 기준 지수(`102110`) 데이터 결측·지연·미래일 감지 시 `UNKNOWN` fail-closed.
+4. **`CRISIS` 분기**: `regime.forced_reduce_pct >= 1.0`이면 보유 전량 `crisis_liquidation`을 영속 큐에 등록하고 당일 신규 매수 스킵.
 
-- **위치**: `ExecutionScheduler.__init__()` 및 페이퍼/실전 실행 엔트리포인트(`scripts/run_paper_trading.py` 등). 정본 설정값은 `src/core/settings.py`의 `settings.kis_account_type` (`alias="KIS_ACCOUNT_TYPE"`, `RV-02`)을 참조합니다.
-- **규칙**:
-  ```python
-  if settings.kis_account_type.strip().lower() == "real" and not using_v2_ssot_bridge:
-      raise RuntimeError(
-          "SAFETY BLOCK: Legacy src/rule_engine/ is forbidden when KIS_ACCOUNT_TYPE=real. "
-          "Configure trading_engine V2 LiveExecutionBridge (ADR-040) and pass parity checks first."
-      )
-  ```
-- **추가 방어 조건**:
-  - `KIS_ACCOUNT_TYPE=real` + `tp1_sell_ratio` 활성 시 `order_store is None`이면 경고 대신 **`RuntimeError` fail-closed 거부**.
-  - `core_regime.guard_stale_snapshot()` 실패(지연/결측/미래일) 시 당일 신규 매수 전면 차단(`UNKNOWN`).
+### `MarketDataFeed` Protocol (KIS API 일 20,000회 상한 보호)
+```python
+class MarketDataFeed(Protocol):
+    """매일 15:45 시점 2,800+종목 <= D 확정 일봉을 로컬 배치 저장소에서 공급."""
+    def load_daily_bars(
+        self,
+        *,
+        as_of: date,
+        warmup_bars: int = 120,
+    ) -> dict[str, pd.DataFrame]: ...
+
+    def load_benchmark_bars(self, *, as_of: date, symbol: str = "102110") -> pd.DataFrame: ...
+```
+- **구현 원칙**: `breadth_60` 및 유니버스 2,800+종목 조회를 KIS 개별 종목 API 루프로 호출하지 않고, 장 마감 배치 수집된 **로컬 `OHLCV_DB` 또는 공유 캐시**에서 1회 배치 쿼리로 로드(`ADR-038` 준수).
 
 ---
 
-## 5. 다음 단계 (승인 후 진행)
+## 4. 2트랙 패리티 테스트 (`tests/test_v2_ssot_parity.py`)
 
-1. 본 설계서 승인 및 `2차 리뷰`
-2. `src/executor/live_bridge.py` 구현 + 실계좌 차단 가드 추가
-3. `tests/test_live_bridge_parity.py` (60거래일 `0-diff` + 재시작 불변성) 통과
-4. 페이퍼 트레이더(`s003-paper-trader` 후속) 전환 검증
+| 트랙 | 데이터/구성 | 검증 항목 (허용 오차 `0`) |
+|:--|:--|:--|
+| **Track P1** (실데이터) | `IS` 구간 고정 60거래일 슬라이스 + 보통주 30종목(`krx_stocks_v3`, `OOS 2024+` 미사용) | 일별 피처·`MarketState`·유니버스·랭킹·`OrderIntent.quantity` 종단 `0-diff` |
+| **Track P2** (합성 시나리오) | 결정론적 OHLCV 합성 픽스처 | `atr_stop`, `cci_trend_break`, `tp1_partial`, `tp1_bailout`, `trailing_stop`, `time_stop`, `crisis_liquidation`, `5일 락아웃`, **`Day 20/40 프로세스 재시작` (`OrderStore` SQLite만 보존 후 인스턴스 재생성)** 전 분기 `0-diff` |
+
+---
+
+## 5. 이중 실계좌 차단 및 전략 승격 화이트리스트
+
+**"SSOT 브리지 연결" ≠ "실계좌 허용"** 원칙을 코드로 강제합니다.
+
+```python
+_is_real_account = (
+    settings.kis_account_type.strip().lower() == "real"
+    or not getattr(broker, "is_paper", False)
+)
+if _is_real_account:
+    if not using_v2_ssot_bridge:
+        raise RuntimeError("SAFETY BLOCK: Legacy src/rule_engine/ forbidden on real account.")
+    if not (allow_real_trading and strategy_fingerprint in STAGE2_PASSED_WHITELIST):
+        raise RuntimeError(
+            f"SAFETY BLOCK: Strategy {strategy_fingerprint[:12]} is PAPER_ONLY "
+            "(Stage 2 PASS + explicit allow_real_trading=True required)."
+        )
+```
+- `FR+B60` 등 Stage 2 미통과 전략은 SSOT 전환 후에도 **`PAPER_ONLY` 강제**.
+- 실계좌 + `tp1_sell_ratio` 활성 시 `order_store is None`이면 경고 대신 **`RuntimeError` fail-closed**.
+
+---
+
+## 6. `src/rule_engine/` 폐기 단계
+
+1. **Stage 2-A (완료)**: `entry.py` 모순 제거·함수 진입부 `DeprecationWarning`, `exit.py` `TREND_EXHAUST` 스킵·`TP1_BAILOUT`, `scheduler.py` `FILLED`/`PARTIAL` 엄격 커밋.
+2. **Stage 2-B**: `src/executor/v2_strategy_adapter.py` 구현 + `stop_lockout`/영속 큐 + 이중 실계좌 차단 가드.
+3. **Stage 2-C**: `tests/test_v2_ssot_parity.py` (Track P1 + P2) 통과 및 레거시 테스트 `@pytest.mark.legacy` 분리.
+4. **Stage 2-D**: 모든 엔트리포인트 전환 완료 및 참조 0건 확인 후 `src/rule_engine/` 격리/폐기.

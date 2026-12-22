@@ -2,6 +2,26 @@
 
 ---
 
+## [2026-12-22] 작업자: AI Agent — Track 1 마감(Phase 1 TDD + 설계서 v2.0) & Track 2 0-Trial Step0 (A/B) 완료
+
+### Track 1 (Phase 1 최종 마감 + Phase 2 설계서 v2.0)
+- `src/executor/scheduler.py` — `tp1_taken=True` 커밋 조건을 `result.status in (OrderStatusKind.FILLED, OrderStatusKind.PARTIAL)`로 엄격화(`PENDING` 오커밋 차단), `tp1_require_net_profit`·`tp1_cost_buffer_pct` 배선 추가
+- `src/rule_engine/exit.py` — `ExitReason.TP1_BAILOUT = "tp1_bailout"` 추가(기존 인덱스 호환 유지), `est_net_pnl <= 0.0` 전량 탈출 시 `TP1_BAILOUT` 반환
+- `src/rule_engine/entry.py` — `DeprecationWarning`을 `evaluate_entry()` 진입부(`len(features) >= 60` 이후 공통)로 통일, docstring 정정
+- `tests/test_scheduler_trailing_tp1.py`, `tests/test_rule_entry.py` — `PENDING` 직접/재호가 종료, `TP1_BAILOUT`, `ExecutionScheduler` 배선, `prev_cci >= 100 > curr_cci` 사전 `assert`, `cci_oversold` 경고 RED→GREEN 추가
+- `docs/superpowers/specs/2026-12-22-live-engine-ssot-unification.md` — v2.0 개정 (`V2StrategyAdapter` 충돌 제거, 단일 사이징, `stop_lockout` SQLite/영속 큐, `CRISIS`/`Reconciler`/`KillSwitch`/`MarketDataFeed` Protocol, `is_paper` 이중 차단·화이트리스트, `test_v2_ssot_parity.py` P1+P2)
+
+### Track 2 (0-Trial 읽기 전용 · IS 전용 Step0)
+- `scripts/step0_alpha_a_low_turnover_mom_flow.py` → `docs/research/step0-alpha-a-mom-flow-20261222.{md,json}` — `prefix_invariance_ok=True`, 판정 **`NOGO`** (`Mom_6_1` IC `-0.0327 / t=-2.11`, `Flow20` IC `-0.0275 / t=-2.71`, `IS-Train 1x +4.40% / 2x -7.59%`, `IS-Val 1x -21.04% / 2x -26.11%`)
+- `scripts/step0_alpha_b_trend_only_cci9.py` → `docs/research/step0-alpha-b-trend-cci9-20261222.{md,json}` — `prefix_invariance_ok=True`, 판정 **`NOGO`** (`NORMAL_TREND` 156일, `cci9_cross_minus100` 50건, 0신호 연도 `[2016, 2018, 2022]`, `t+20` 초과수익 `-1.17%`, `IS-Val n=5, -2.42%`)
+
+### 사이드 이펙트 검토
+- [x] `pytest tests/test_scheduler_trailing_tp1.py tests/test_rule_exit.py tests/test_rule_entry.py tests/test_phase2_execution_safety.py tests/test_stop_retry.py -q --no-cov`: **42 passed** (`1.33s`)
+- [x] `mypy src/rule_engine/entry.py src/rule_engine/exit.py src/executor/scheduler.py --ignore-missing-imports`: **Success: no issues found in 3 source files**
+- [x] 보호 파일(`docs/research/experiment_ledger.jsonl` `n_trials=53`, `cci_tuned_fr_b60_defensive.json`, `src/regime/core_regime.py`) **0줄 변경**, `OOS(2024+)` 미로드, 외부 API **0건**
+
+---
+
 ## [2026-12-22] 작업자: AI Agent — `src/rule_engine/` 치명적 버그 3건 수정(TDD) 및 V2 단일화(SSOT) 설계서 작성
 
 ### 변경 파일

@@ -33,6 +33,7 @@ class ExitReason(Enum):
     PORTFOLIO_STOP = "portfolio_stop"
     TP1_PARTIAL = "tp1_partial"
     TRAILING_STOP = "trailing_stop"
+    TP1_BAILOUT = "tp1_bailout"
 
 
 @dataclass(frozen=True)
@@ -188,7 +189,7 @@ def evaluate_exit_with_trail(  # noqa: PLR0911, PLR0913
                 if tp1_require_net_profit:
                     est_net_pnl = current_price / entry_price - 1.0 - tp1_cost_buffer_pct
                     if est_net_pnl <= 0.0:
-                        return ExitSignal(ExitReason.TAKE_PROFIT, current_price, sell_ratio=1.0), next_state
+                        return ExitSignal(ExitReason.TP1_BAILOUT, current_price, sell_ratio=1.0), next_state
                 next_state = PositionTrailState(
                     peak_close=peak_close,
                     tp1_taken=True,

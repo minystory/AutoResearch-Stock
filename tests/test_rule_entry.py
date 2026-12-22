@@ -159,3 +159,18 @@ class TestEvaluateEntry:
         monkeypatch.setattr(entry_mod, "_condition_macd_momentum", lambda *a, **kw: True)
         # close(105) > ma20(100.25) AND bb_middle == ma20(100.25)이므로 기존 코드는 항상 HOLD 반환
         assert evaluate_entry(df) == "BUY"
+
+    def test_deprecation_warning_on_oversold_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """DeprecationWarning이 evaluate_entry() 진입부 공통에서 발생하는지 확인."""
+        import src.rule_engine.entry as entry_mod
+
+        df = pd.DataFrame({
+            "open": [100.0] * 60,
+            "high": [102.0] * 60,
+            "low": [98.0] * 60,
+            "close": [100.0] * 60,
+            "volume": [1000.0] * 60,
+        })
+        monkeypatch.setattr(entry_mod, "_condition_cci_oversold", lambda *_, **__: True)
+        with pytest.warns(DeprecationWarning, match="LEGACY_RULE_ENGINE"):
+            evaluate_entry(df)

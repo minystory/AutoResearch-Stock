@@ -247,8 +247,13 @@ class TestSchedulerTrailingIntegration:
 
     def test_bug2_tp1_taken_skips_trend_exhaust_below_100(self) -> None:
         """버그 2 재현: tp1_taken=True + trail 활성 시 CCI9 100 하향돌파가 TREND_EXHAUST로 잔량을 청산하면 안 된다."""
+        from src.indicators.technical import cci as calc_cci
+
         closes = [10000.0] * 60 + [10200.0, 10600.0, 11000.0, 10950.0, 10900.0]
         df = _make_ohlcv(closes, spread=100.0)
+        cci_vals = calc_cci(df, period=9)
+        assert float(cci_vals.iloc[-2]) >= 100.0 > float(cci_vals.iloc[-1])
+
         entry_dt = df.index[-5].date()
         pos = RulePosition("005930", entry_dt, 10000, 5, current_price=10900)
         st = PositionTrailState(
@@ -269,7 +274,7 @@ class TestSchedulerTrailingIntegration:
         assert sig is None
 
     def test_bug2_tp1_require_net_profit_guard_exits_full(self) -> None:
-        """버그 2 보강: tp1_require_net_profit=True이고 순손익<=0이면 TP1_PARTIAL 대신 전량 청산."""
+        """버그 2 보강: tp1_require_net_profit=True이고 순손익<=0이면 TP1_BAILOUT 전량 청산."""
         closes = [10000.0] * 60 + [10010.0, 10020.0, 10030.0, 10040.0, 10050.0]
         df = _make_ohlcv(closes, spread=50.0)
         entry_dt = df.index[-5].date()
@@ -286,7 +291,7 @@ class TestSchedulerTrailingIntegration:
         )
         assert sig is not None
         assert sig.sell_ratio == 1.0
-        assert sig.reason != ExitReason.TP1_PARTIAL
+        assert sig.reason == ExitReason.TP1_BAILOUT
         assert next_st.tp1_taken is False
 
     @pytest.mark.asyncio
@@ -340,3 +345,126 @@ class TestSchedulerTrailingIntegration:
         meta_after_reject = store.get_position_meta("005930")
         assert meta_after_reject is not None
         assert meta_after_reject.tp1_taken is False
+
+    @pytest.mark.asyncio
+    async def test_pending_tp1_does_not_persist_latch(self, tmp_path: Path) -> None:
+        """PENDING(미체결) 반환 시에도 tp1_taken=False 유지 (버그 3 완결)."""
+        db = tmp_path / "sched_pending.db"
+        store = OrderStore(db)
+        closes = [10000.0] * 60 + [10200.0, 10500.0, 10800.0, 11200.0, 11500.0]
+        df = _make_ohlcv(closes, spread=100.0)
+        store.set_position_meta(
+            PositionMeta(
+                code="005930",
+                entry_date=df.index[-5].date(),
+                sector="IT",
+                avg_price=10000,
+                quantity=10,
+            )
+        )
+        broker = AsyncMock()
+        broker.get_positions.return_value = [
+            Position(code="005930", name="삼성전자", quantity=10, avg_price=10000, current_price=11500)
+        ]
+        broker.place_sell_order.return_value = OrderResult(
+            order_id="TP1-PEND",
+            code="005930",
+            side=OrderSide.SELL,
+            quantity=5,
+            price=11500,
+            status=OrderStatusKind.PENDING,
+        )
+        pm = PortfolioManager(broker)
+        sched = ExecutionScheduler(
+            pm, broker, order_store=store, tp1_sell_ratio=0.5, trail_atr_mult=2.0
+        )
+        assert await sched.evaluate_and_queue({"005930": df}, {}, df.index[-1].date()) == 1
+        await sched.execute_queued()
+        meta_after = store.get_position_meta("005930")
+        assert meta_after is not None and meta_after.tp1_taken is False
+
+    @pytest.mark.asyncio
+    async def test_pending_after_stop_reprice_does_not_persist_latch(self, tmp_path: Path) -> None:
+        """enable_stop_reprice=True 후 최종 미체결(PENDING) 종료 시 tp1_taken=False 유지."""
+        from unittest.mock import patch
+
+        from src.executor.stop_retry import StopRetryResult
+
+        db = tmp_path / "sched_reprice_pending.db"
+        store = OrderStore(db)
+        closes = [10000.0] * 60 + [10200.0, 10500.0, 10800.0, 11200.0, 11500.0]
+        df = _make_ohlcv(closes, spread=100.0)
+        store.set_position_meta(
+            PositionMeta(
+                code="005930",
+                entry_date=df.index[-5].date(),
+                sector="IT",
+                avg_price=10000,
+                quantity=10,
+            )
+        )
+        broker = AsyncMock()
+        broker.get_positions.return_value = [
+            Position(code="005930", name="삼성전자", quantity=10, avg_price=10000, current_price=11500)
+        ]
+        broker.place_sell_order.return_value = OrderResult(
+            order_id="TP1-PEND2",
+            code="005930",
+            side=OrderSide.SELL,
+            quantity=5,
+            price=11500,
+            status=OrderStatusKind.PENDING,
+        )
+        pm = PortfolioManager(broker)
+        sched = ExecutionScheduler(
+            pm, broker, order_store=store, tp1_sell_ratio=0.5, trail_atr_mult=2.0
+        )
+        assert await sched.evaluate_and_queue({"005930": df}, {}, df.index[-1].date()) == 1
+        fake_retry = StopRetryResult(
+            filled=False,
+            final_order_id="TP1-PEND2-R3",
+            remaining_qty=5,
+            attempts=3,
+            last_price=11300,
+            reason="max_reprices_exhausted",
+        )
+        with patch("src.executor.scheduler.cancel_and_reprice_sell", AsyncMock(return_value=fake_retry)):
+            await sched.execute_queued(enable_stop_reprice=True)
+        meta_after = store.get_position_meta("005930")
+        assert meta_after is not None and meta_after.tp1_taken is False
+
+    @pytest.mark.asyncio
+    async def test_scheduler_wires_tp1_require_net_profit(self, tmp_path: Path) -> None:
+        """ExecutionScheduler가 tp1_require_net_profit=True를 evaluate_exit_with_trail에 전달."""
+        db = tmp_path / "sched_bail.db"
+        store = OrderStore(db)
+        closes = [10000.0] * 60 + [10010.0, 10020.0, 10030.0, 10040.0, 10050.0]
+        df = _make_ohlcv(closes, spread=50.0)
+        store.set_position_meta(
+            PositionMeta(
+                code="005930",
+                entry_date=df.index[-5].date(),
+                sector="IT",
+                avg_price=10000,
+                quantity=10,
+            )
+        )
+        broker = AsyncMock()
+        broker.get_positions.return_value = [
+            Position(code="005930", name="삼성전자", quantity=10, avg_price=10000, current_price=10050)
+        ]
+        pm = PortfolioManager(broker)
+        sched = ExecutionScheduler(
+            pm,
+            broker,
+            order_store=store,
+            tp1_sell_ratio=0.5,
+            trail_atr_mult=2.0,
+            tp1_require_net_profit=True,
+            tp1_cost_buffer_pct=0.008,
+        )
+        assert await sched.evaluate_and_queue({"005930": df}, {}, df.index[-1].date()) == 1
+        sig = sched.queue.get("005930")
+        assert sig is not None
+        assert sig.sell_ratio == 1.0
+        assert sig.is_tp1_partial is False

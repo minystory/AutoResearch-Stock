@@ -98,6 +98,8 @@ class ExecutionScheduler:
         stop_loss_pct: float = 0.03,
         tp1_sell_ratio: float | None = None,
         trail_atr_mult: float | None = None,
+        tp1_require_net_profit: bool = False,
+        tp1_cost_buffer_pct: float = 0.008,
     ) -> None:
         if not (0.0 < stop_loss_pct < 1.0):
             raise ValueError(f"stop_loss_pct must be in (0, 1): {stop_loss_pct}")
@@ -121,6 +123,8 @@ class ExecutionScheduler:
         self._stop_loss_pct = stop_loss_pct
         self._tp1_sell_ratio = tp1_sell_ratio
         self._trail_atr_mult = trail_atr_mult
+        self._tp1_require_net_profit = tp1_require_net_profit
+        self._tp1_cost_buffer_pct = tp1_cost_buffer_pct
         self._queue = SignalQueue()
         self._execution_log: list[OrderResult] = []
         self._rejected_log: list[OrderResult] = []
@@ -196,6 +200,8 @@ class ExecutionScheduler:
                     init_state,
                     tp1_sell_ratio=self._tp1_sell_ratio,
                     trail_atr_mult=self._trail_atr_mult,
+                    tp1_require_net_profit=self._tp1_require_net_profit,
+                    tp1_cost_buffer_pct=self._tp1_cost_buffer_pct,
                     sl_pct=self._stop_loss_pct,
                     days_held=bars_held,
                     trading_bars_time_stop=True,
@@ -355,7 +361,7 @@ class ExecutionScheduler:
                 sig.is_tp1_partial
                 and self._order_store is not None
                 and result is not None
-                and result.status not in failed_statuses
+                and result.status in (OrderStatusKind.FILLED, OrderStatusKind.PARTIAL)
             ):
                 meta = self._order_store.get_position_meta(sig.code)
                 if meta is not None:

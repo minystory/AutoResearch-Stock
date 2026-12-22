@@ -17,18 +17,23 @@ from src.indicators.technical import adx, bb, cci, ma, macd, rsi
 
 
 def evaluate_entry(features: pd.DataFrame, cci_period: int = 9) -> str:
-    """Evaluate all 8 buy conditions on a feature DataFrame.
+    """Evaluate legacy entry buy conditions on a feature DataFrame (deprecated, ADR-040).
 
     Args:
-        features: DataFrame with a single row (latest day) containing
-            all required indicator columns. Must have at least 60 rows
-            of history to compute all indicators.
+        features: DataFrame containing at least 60 rows of OHLCV history.
 
     Returns:
-        "BUY" if all 8 conditions are True, "HOLD" otherwise.
+        "BUY" if all conditions for the matched branch are True, "HOLD" otherwise.
     """
     if len(features) < 60:
         return "HOLD"
+
+    warnings.warn(
+        "LEGACY_RULE_ENGINE: src.rule_engine.entry.evaluate_entry is deprecated; "
+        "migrate to trading_engine V2 (ADR-040).",
+        DeprecationWarning,
+        stacklevel=2,
+    )
 
     cci_oversold = _condition_cci_oversold(features, cci_period)
     cci_cross_up = _condition_cci_cross_up(features, cci_period)
@@ -46,12 +51,6 @@ def evaluate_entry(features: pd.DataFrame, cci_period: int = 9) -> str:
         # Cross-up entry: require trend confirmation.
         # _condition_bb_support(close <= bb_middle == ma20)는
         # _condition_price_above_ma20(close > ma20)와 수학적 모순이므로 제거한다.
-        warnings.warn(
-            "LEGACY_RULE_ENGINE: src.rule_engine.entry.evaluate_entry is deprecated; "
-            "migrate to trading_engine V2 (ADR-040).",
-            DeprecationWarning,
-            stacklevel=2,
-        )
         conditions = [
             _condition_price_above_ma20(features),
             _condition_volume_confirmation(features),
