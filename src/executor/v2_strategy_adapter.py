@@ -19,7 +19,11 @@ from typing import Protocol
 import pandas as pd
 from trading_engine.common import Side
 from trading_engine.execution.execution_models import OrderIntent
-from trading_engine.execution.live_bridge import LiveExecutionBridge, LiveOrderOutcome, LiveOrderStatus
+from trading_engine.execution.live_bridge import (
+    LiveExecutionBridge,
+    LiveOrderOutcome,
+    LiveOrderStatus,
+)
 from trading_engine.risk.risk_manager import RiskManager
 from trading_engine.risk.risk_models import (
     MarketSnapshot,

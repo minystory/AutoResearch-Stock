@@ -134,7 +134,7 @@ class MarketState:
 # ── ATR Adaptive Parameters (§Layer 2) ──────────────────────────────
 
 
-def adapt_parameters(state: MarketState) -> dict:
+def adapt_parameters(state: MarketState) -> dict[str, object]:
     """Compute strategy parameters from continuous market state.
 
     Uses smooth interpolation — no hard thresholds, no jumps.

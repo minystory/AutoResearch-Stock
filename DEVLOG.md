@@ -2,6 +2,22 @@
 
 ---
 
+## [2026-12-23] 작업자: AI Agent — 기저 테스트/`mypy` 경고 정리 및 `Mom6-1/Flow20` 역방향(`-IC`) 0-Trial 진단
+
+### 변경 파일
+- `tests/test_rule_exit.py` — `test_time_stop_triggers_after_hold_limit` 비결정적 `np.random.normal` 제거(안정화)
+- `src/research/agent.py`, `src/regime/state.py` — 기저 `dict` `type-arg` 3건 해결(`dict[str, object]`)
+- `src/executor/v2_strategy_adapter.py`, `tests/test_v2_ssot_parity.py` — `ruff --fix` import 정렬 (`2 fixed`)
+- `scripts/step0_alpha_reversal_ic_check.py` (신규) → `docs/research/step0-alpha-reversal-ic-20261223.{md,json}` — `0-trial` 역방향(`-IC`) 다중 호라이즌(`H5/10/20/40`) 및 Long-only 슬리브 진단
+
+### 검증 및 결과
+- [x] `pytest tests/test_rule_exit.py -q --no-cov`: **10 passed** (`0.46s`)
+- [x] `mypy src/research/agent.py src/regime/state.py src/executor/v2_strategy_adapter.py src/executor/scheduler.py src/executor/order_store.py --ignore-missing-imports`: **Success: no issues found in 5 source files**
+- [x] `step0_alpha_reversal_ic_check.py`: **`NOGO`** — 역방향 `-IC`는 통계적으로 유의(`H20 +0.0407 / t=+2.98`, `H40 +0.0486 / t=+2.96`)하나 `H20` 5분위 스프레드(`+0.26%`)가 KRX 왕복 비용(`~0.65%`)에 미달해 Long-only 20d 슬리브가 `IS-Train 2x -2.99%`, `IS-Val 1x -18.93% / 2x -23.29%` 기록
+- [x] 보호 파일(`experiment_ledger.jsonl` `n_trials=53`, `cci_tuned_fr_b60_defensive.json`, `src/regime/core_regime.py`) **0줄 변경**, `OOS(2024+)` 미로드
+
+---
+
 ## [2026-12-23] 작업자: AI Agent — Stage 2-D 실전 경계 정적 가드 및 `src/rule_engine/` 연구 레거시 동결
 
 ### 변경 파일

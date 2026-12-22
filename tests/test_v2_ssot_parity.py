@@ -22,7 +22,10 @@ from trading_engine.execution.live_bridge import LiveExecutionBridge, LiveOrderS
 from trading_engine.strategy.cci_tuned import create_cci_tuned
 from trading_engine.strategy.context import StrategyContext
 from trading_engine.strategy.models import MarketState, SignalAction
-from trading_engine.strategy_def.loader import load_strategy_definition, strategy_definition_from_dict
+from trading_engine.strategy_def.loader import (
+    load_strategy_definition,
+    strategy_definition_from_dict,
+)
 
 from src.broker.base import OrderResult, OrderSide, OrderStatusKind
 from src.executor.order_store import OrderStore, PositionMeta, StoredOrderState

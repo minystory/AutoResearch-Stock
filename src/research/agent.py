@@ -100,7 +100,7 @@ class ResearchAgent:
             ResearchReport with Markdown content.
         """
         user_prompt = _build_user_prompt(date, universe)
-        messages: list[dict] = [
+        messages: list[dict[str, object]] = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_prompt},
         ]
@@ -153,7 +153,7 @@ class ResearchAgent:
         )
 
 
-def _tool_schema(tool: Tool) -> dict:
+def _tool_schema(tool: Tool) -> dict[str, object]:
     """Convert a Tool to OpenAI function-calling schema."""
     return {
         "type": "function",

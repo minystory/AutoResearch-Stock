@@ -95,7 +95,7 @@ class TestEvaluateExit:
     def test_time_stop_triggers_after_hold_limit(self) -> None:
         """Given position held longer than hold_limit, returns TIME_STOP."""
         dates = pd.date_range(end=date.today(), periods=200, freq="D")
-        close = np.full(200, 10000.0) + np.random.normal(0, 10, 200)
+        close = np.full(200, 10000.0)
         df = pd.DataFrame(
             {"close": close, "high": close + 20, "low": close - 20},
             index=dates,
