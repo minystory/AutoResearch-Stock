@@ -107,6 +107,10 @@ class CciTuningParameters:
     stop_lockout_bars: int = 5
     tp1_sell_ratio: float | None = None
     trail_atr_mult: float | None = None
+    tp1_require_net_profit: bool = False
+    tp1_cost_buffer_pct: float = 0.008
+    trail_breakeven_floor: bool = False
+    time_stop_only_before_tp1: bool = False
 
 
 @dataclass

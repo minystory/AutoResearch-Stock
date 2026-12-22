@@ -24,6 +24,7 @@ from trading_engine.strategy_def.schemas import (
 _SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.]+)?$")
 _MIN_HISTORY_BARS = 20
 _MAX_RISK_PER_TRADE = 0.20
+_MAX_TP1_COST_BUFFER = 0.20
 _FACTOR_WEIGHTS_LEN = 4
 
 _VALID_UNIVERSE_MODES = frozenset({"fixed", "cci9_pullback", "cci_tuned"})
@@ -134,6 +135,10 @@ _CCI_TUNING_KEYS = frozenset(
         "stop_lockout_bars",
         "tp1_sell_ratio",
         "trail_atr_mult",
+        "tp1_require_net_profit",
+        "tp1_cost_buffer_pct",
+        "trail_breakeven_floor",
+        "time_stop_only_before_tp1",
     }
 )
 _SIZING_KEYS = frozenset(
@@ -381,6 +386,22 @@ def _parse_cci_tuning(payload: Mapping[str, Any]) -> CciTuningParameters:
         ),
         tp1_sell_ratio=_opt_float("cci_tuning.tp1_sell_ratio", cci_raw.get("tp1_sell_ratio")),
         trail_atr_mult=_opt_float("cci_tuning.trail_atr_mult", cci_raw.get("trail_atr_mult")),
+        tp1_require_net_profit=_require_bool(
+            "cci_tuning.tp1_require_net_profit",
+            cci_raw.get("tp1_require_net_profit", False),
+        ),
+        tp1_cost_buffer_pct=_finite_float(
+            "cci_tuning.tp1_cost_buffer_pct",
+            cci_raw.get("tp1_cost_buffer_pct", 0.008),
+        ),
+        trail_breakeven_floor=_require_bool(
+            "cci_tuning.trail_breakeven_floor",
+            cci_raw.get("trail_breakeven_floor", False),
+        ),
+        time_stop_only_before_tp1=_require_bool(
+            "cci_tuning.time_stop_only_before_tp1",
+            cci_raw.get("time_stop_only_before_tp1", False),
+        ),
     )
 
 
@@ -548,6 +569,10 @@ def _validate_tp1_and_trail(c: CciTuningParameters) -> None:
     if c.trail_atr_mult is not None and (c.tp1_sell_ratio is None or c.tp1_sell_ratio == 1.0):
         raise ValueError(
             "trail_atr_mult 사용 시 tp1_sell_ratio는 (0, 1) 범위로 설정되어야 합니다."
+        )
+    if not (0.0 <= c.tp1_cost_buffer_pct < _MAX_TP1_COST_BUFFER):
+        raise ValueError(
+            f"tp1_cost_buffer_pct는 [0, 0.20) 범위여야 합니다: {c.tp1_cost_buffer_pct}"
         )
 
 

@@ -287,6 +287,21 @@ class CciTunedExitPolicy(ExitPolicy):
                     and cur_fast is not None
                     and cur_fast > self._p.cci_exit
                 ):
+                    if self._p.tp1_require_net_profit:
+                        est_net_pnl = (
+                            context.current_price / context.entry_price
+                            - 1.0
+                            - self._p.tp1_cost_buffer_pct
+                        )
+                        if est_net_pnl <= 0.0:
+                            return ExitDecision(
+                                should_exit=True,
+                                reason=(
+                                    f"cci_overbought_bailout: cci={cur_fast:.1f},"
+                                    f" est_net={est_net_pnl:.2%}"
+                                ),
+                                sell_ratio=1.0,
+                            )
                     state.tp1_taken = True
                     return ExitDecision(
                         should_exit=True,
@@ -297,6 +312,9 @@ class CciTunedExitPolicy(ExitPolicy):
                 atr_ref = self._resolve_trail_atr(f)
                 if atr_ref is not None:
                     cand = state.peak_close - trail_mult * atr_ref * context.entry_price
+                    if self._p.trail_breakeven_floor:
+                        floor_px = context.entry_price * (1.0 + self._p.tp1_cost_buffer_pct)
+                        cand = max(cand, floor_px)
                     state.trail_level = (
                         cand if state.trail_level is None else max(state.trail_level, cand)
                     )
@@ -320,8 +338,11 @@ class CciTunedExitPolicy(ExitPolicy):
                     sell_ratio=1.0,
                 )
 
-        # 4) 시간 손절
-        if context.bars_since_entry >= self._p.time_stop_bars:
+        # 4) 시간 손절 (time_stop_only_before_tp1=True면 TP1 이후 추세 잔량 보호)
+        skip_time_stop = (
+            self._p.time_stop_only_before_tp1 and state is not None and state.tp1_taken
+        )
+        if not skip_time_stop and context.bars_since_entry >= self._p.time_stop_bars:
             return ExitDecision(
                 should_exit=True,
                 reason=f"time_stop: bars={context.bars_since_entry}",

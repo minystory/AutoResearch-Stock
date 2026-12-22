@@ -133,6 +133,7 @@ class BacktestEngine:
         enable_daily_loss_guard: bool = False,
         max_missing_bars_for_delist: int | None = None,
         delist_recovery_ratio: Decimal = Decimal("0"),
+        gap_emergency_stop_pct: Decimal | None = None,
     ) -> BacktestResult:
         if max_open_gap_pct is not None and max_open_gap_pct < Decimal("0"):
             raise ValueError(f"max_open_gap_pct는 0 이상이어야 합니다: {max_open_gap_pct}")
@@ -143,6 +144,12 @@ class BacktestEngine:
         if delist_recovery_ratio < Decimal("0") or delist_recovery_ratio > Decimal("1"):
             raise ValueError(
                 f"delist_recovery_ratio는 [0, 1] 범위여야 합니다: {delist_recovery_ratio}"
+            )
+        if gap_emergency_stop_pct is not None and not (
+            Decimal("0") < gap_emergency_stop_pct < Decimal("1")
+        ):
+            raise ValueError(
+                f"gap_emergency_stop_pct는 (0, 1) 범위여야 합니다: {gap_emergency_stop_pct}"
             )
         pending_orders: list[OrderIntent] = []
         pending_buy_symbols: set[str] = set()
@@ -177,6 +184,15 @@ class BacktestEngine:
                 )
                 pending_orders.clear()
                 pending_buy_symbols.clear()
+
+                # 1a. Open Phase 갭하락 비상 손절 (전일 이전 진입 보유분만, 인과적 시가 체결)
+                if gap_emergency_stop_pct is not None:
+                    self._handle_gap_emergency_stops(
+                        ts=ts,
+                        get_bar=get_bar,
+                        stop_pct=gap_emergency_stop_pct,
+                        on_trade_closed=on_trade_closed,
+                    )
 
                 # 1b. 장기 거래정지/상장폐지 포지션 강제 정리 가드
                 if max_missing_bars_for_delist is not None:
@@ -477,6 +493,65 @@ class BacktestEngine:
             except (InsufficientCashError, PositionNotFoundError, ExcessiveSellError) as e:
                 logger.warning("order skipped: %s %s (%s)", order.order_id, order.symbol, e)
         return gap_skipped
+
+    def _handle_gap_emergency_stops(
+        self,
+        *,
+        ts: datetime,
+        get_bar: Callable[[str, datetime], ExecutionBar],
+        stop_pct: Decimal,
+        on_trade_closed: Callable[[Trade], None] | None,
+    ) -> int:
+        """전일 이전 진입 포지션이 당일 시가에서 -stop_pct 이하로 갭하락 시 시가 즉시 청산."""
+        triggered = 0
+        for pos in self._portfolio.get_positions():
+            if pos.entry_timestamp is None or pos.entry_timestamp >= ts:
+                continue
+            bar = get_bar(pos.symbol, ts)
+            if bar.open <= 0 or pos.average_entry_price <= 0:
+                continue
+            stop_px = pos.average_entry_price * (Decimal("1") - stop_pct)
+            if bar.open > stop_px:
+                continue
+            order = OrderIntent(
+                order_id=f"{pos.symbol}-GAPSTOP-{ts.isoformat()}",
+                symbol=pos.symbol,
+                side=Side.SELL,
+                quantity=pos.quantity,
+            )
+            status, fill, reason = self._execution.execute(order, bar)
+            if status != ExecutionStatus.FILLED or fill is None:
+                logger.debug("gap_emergency_stop skipped: %s (%s)", pos.symbol, reason)
+                continue
+            res = self._portfolio.apply_sell(fill)
+            meta = self._open_trade_meta.pop(pos.symbol, None)
+            self._pending_exit_reasons.pop(pos.symbol, None)
+            buy_fee = meta["buy_fee"] if meta is not None else Decimal("0")
+            entry_ts = meta["entry_timestamp"] if meta is not None else fill.timestamp
+            entry_px = meta["entry_price"] if meta is not None else pos.average_entry_price
+            leg_pnl = res.realized_pnl - buy_fee
+            roundtrip_pnl = (
+                meta.get("leg_pnl_sum", Decimal("0")) + leg_pnl
+                if meta is not None
+                else None
+            )
+            trade = Trade(
+                trade_id=fill.order_id,
+                symbol=fill.symbol,
+                entry_timestamp=entry_ts,
+                entry_price=entry_px,
+                entry_quantity=fill.quantity,
+                exit_timestamp=fill.timestamp,
+                exit_price=fill.price,
+                exit_reason=f"gap_emergency_stop: open={bar.open}<=stop={stop_px:.2f}",
+                net_pnl=leg_pnl,
+                roundtrip_net_pnl=roundtrip_pnl,
+            )
+            self._trades.append(trade)
+            if on_trade_closed is not None:
+                on_trade_closed(trade)
+            triggered += 1
+        return triggered
 
     def _handle_delisted_positions(  # noqa: PLR0913
         self,

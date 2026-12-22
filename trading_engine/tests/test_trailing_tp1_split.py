@@ -461,3 +461,163 @@ class TestRunnerHelpers:
             roundtrip_net_pnl=Decimal("-1000"),
         )
         assert runner._should_lockout_on_close(loss_rt_trail, 5) is True
+
+
+class TestPatchesABC:
+    def test_patch_a_bailout_when_est_net_nonpositive(self) -> None:
+        params = CciTuningParameters(
+            tp1_sell_ratio=0.5,
+            trail_atr_mult=2.0,
+            min_hold_bars_for_tp=1,
+            tp1_require_net_profit=True,
+            tp1_cost_buffer_pct=0.008,
+        )
+        policy = CciTunedExitPolicy(params)
+        t0 = datetime(2022, 1, 3)
+
+        # +0.5% - 0.8% = -0.3% <= 0 -> cci_overbought_bailout 전량 청산
+        ctx_loss = StrategyContext(
+            timestamp=t0 + timedelta(days=1),
+            symbol="005930",
+            position_held=True,
+            bars_since_entry=1,
+            entry_price=10000.0,
+            current_price=10050.0,
+            entry_timestamp=t0,
+            features={"cci_fast": 120.0, "cci_slow": 10.0, "entry_atr_pct": 0.03},
+        )
+        dec_bail = policy.evaluate(ctx_loss)
+        assert dec_bail.should_exit is True
+        assert dec_bail.sell_ratio == 1.0
+        assert dec_bail.reason.startswith("cci_overbought_bailout:")
+
+        # +2.0% - 0.8% = +1.2% > 0 -> tp1_partial 50%
+        ctx_win = StrategyContext(
+            timestamp=t0 + timedelta(days=2),
+            symbol="005930",
+            position_held=True,
+            bars_since_entry=2,
+            entry_price=10000.0,
+            current_price=10200.0,
+            entry_timestamp=t0,
+            features={"cci_fast": 120.0, "cci_slow": 10.0, "entry_atr_pct": 0.03},
+        )
+        dec_tp1 = policy.evaluate(ctx_win)
+        assert dec_tp1.should_exit is True
+        assert dec_tp1.sell_ratio == 0.5
+        assert dec_tp1.reason.startswith("tp1_partial:")
+
+    def test_patch_b_breakeven_floor_and_time_stop_skip_after_tp1(self) -> None:
+        params = CciTuningParameters(
+            tp1_sell_ratio=0.5,
+            trail_atr_mult=2.0,
+            min_hold_bars_for_tp=1,
+            time_stop_bars=20,
+            tp1_cost_buffer_pct=0.008,
+            trail_breakeven_floor=True,
+            time_stop_only_before_tp1=True,
+        )
+        policy = CciTunedExitPolicy(params)
+        t0 = datetime(2022, 1, 3)
+
+        # TP1 발동 @ 10,200 (peak=10,200, atr=0.03, k=2 -> peak - 600 = 9,600)
+        # 본절 하한 floor = 10,000 * 1.008 = 10,080
+        d1 = policy.evaluate(
+            StrategyContext(
+                timestamp=t0 + timedelta(days=1),
+                symbol="005930",
+                position_held=True,
+                bars_since_entry=1,
+                entry_price=10000.0,
+                current_price=10200.0,
+                entry_timestamp=t0,
+                features={"cci_fast": 120.0, "cci_slow": 10.0, "entry_atr_pct": 0.03},
+            )
+        )
+        assert d1.reason.startswith("tp1_partial:")
+
+        # 25봉 경과해도 time_stop 스킵, 종가 10,150 > floor 10,080 -> 보유
+        d2 = policy.evaluate(
+            StrategyContext(
+                timestamp=t0 + timedelta(days=25),
+                symbol="005930",
+                position_held=True,
+                bars_since_entry=25,
+                entry_price=10000.0,
+                current_price=10150.0,
+                entry_timestamp=t0,
+                features={"cci_fast": 50.0, "cci_slow": 10.0, "entry_atr_pct": 0.03},
+            )
+        )
+        assert d2.should_exit is False
+        assert policy._trail_states["005930"].trail_level == pytest.approx(10080.0)
+
+        # 종가 10,080 이하 -> 본절 하한 trailing_stop 청산
+        d3 = policy.evaluate(
+            StrategyContext(
+                timestamp=t0 + timedelta(days=26),
+                symbol="005930",
+                position_held=True,
+                bars_since_entry=26,
+                entry_price=10000.0,
+                current_price=10080.0,
+                entry_timestamp=t0,
+                features={"cci_fast": 50.0, "cci_slow": 10.0, "entry_atr_pct": 0.03},
+            )
+        )
+        assert d3.should_exit is True
+        assert d3.reason.startswith("trailing_stop:")
+
+    def test_patch_c_gap_emergency_stop_executes_at_open(self) -> None:
+        cost_model = CostModel(
+            fee_rate=Decimal("0"),
+            slippage_rate=Decimal("0"),
+            sell_tax_by_year={2022: Decimal("0")},
+        )
+        timeline = [datetime(2022, 1, 3) + timedelta(days=i) for i in range(4)]
+        opens = {
+            timeline[0]: Decimal("10000"),
+            timeline[1]: Decimal("10000"),  # 진입 10주@10,000
+            timeline[2]: Decimal("8900"),   # 시가 -11% 갭하락 -> 비상 청산
+            timeline[3]: Decimal("8500"),
+        }
+        closed: list[Trade] = []
+
+        def get_bar(symbol: str, ts: datetime) -> ExecutionBar:
+            op = opens[ts]
+            return ExecutionBar(symbol, ts, op, op, op, op, Decimal("100000"))
+
+        def get_signal(symbol: str, ts: datetime) -> Signal | None:
+            if ts == timeline[0]:
+                return Signal(symbol, ts, SignalAction.BUY, "entry")
+            return None
+
+        engine = BacktestEngine(
+            config=BacktestConfig(
+                initial_capital=Decimal("1000000"),
+                start_date=timeline[0],
+                end_date=timeline[-1],
+                symbols=["005930"],
+            ),
+            portfolio=PortfolioManager(Decimal("1000000")),
+            execution=ExecutionSimulator(cost_model=cost_model),
+        )
+        result = engine.run(
+            timeline=timeline,
+            get_bar=get_bar,
+            get_signal=get_signal,
+            on_trade_closed=closed.append,
+            gap_emergency_stop_pct=Decimal("0.10"),
+        )
+        assert len(result.trades) == 1
+        assert len(closed) == 1
+        assert result.trades[0].exit_reason is not None
+        assert result.trades[0].exit_reason.startswith("gap_emergency_stop:")
+        assert result.trades[0].exit_price == Decimal("8900")
+        assert result.trades[0].net_pnl == Decimal("-11000")
+
+    def test_loader_rejects_invalid_cost_buffer(self) -> None:
+        with pytest.raises(ValueError):
+            strategy_definition_from_dict(_base_strategy_dict(tp1_cost_buffer_pct=-0.01))
+        with pytest.raises(ValueError):
+            strategy_definition_from_dict(_base_strategy_dict(tp1_cost_buffer_pct=0.25))
