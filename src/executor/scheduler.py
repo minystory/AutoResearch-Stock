@@ -29,7 +29,7 @@ from src.executor.stop_retry import cancel_and_reprice_sell
 from src.portfolio.manager import PortfolioManager
 from src.rule_engine.entry import evaluate_entry
 from src.rule_engine.exit import Position as RulePosition
-from src.rule_engine.exit import evaluate_exit
+from src.rule_engine.exit import PositionTrailState, evaluate_exit, evaluate_exit_with_trail
 
 logger = logging.getLogger("autoresearchstock.executor")
 
@@ -44,6 +44,7 @@ class Signal:
     sector: str = ""
     stop_loss: int = 0
     created_at: date = field(default_factory=lambda: datetime.now(UTC).date())
+    sell_ratio: float = 1.0
 
 
 class SignalQueue:
@@ -89,14 +90,31 @@ class ExecutionScheduler:
         breaker: CircuitBreaker | None = None,
         order_store: OrderStore | None = None,
         stop_loss_pct: float = 0.03,
+        tp1_sell_ratio: float | None = None,
+        trail_atr_mult: float | None = None,
     ) -> None:
         if not (0.0 < stop_loss_pct < 1.0):
             raise ValueError(f"stop_loss_pct must be in (0, 1): {stop_loss_pct}")
+        if tp1_sell_ratio is not None and not (0.0 < tp1_sell_ratio <= 1.0):
+            raise ValueError(f"tp1_sell_ratio must be in (0, 1]: {tp1_sell_ratio}")
+        if trail_atr_mult is not None and trail_atr_mult <= 0.0:
+            raise ValueError(f"trail_atr_mult must be positive: {trail_atr_mult}")
+        if trail_atr_mult is not None and (tp1_sell_ratio is None or tp1_sell_ratio == 1.0):
+            raise ValueError(
+                "trail_atr_mult requires tp1_sell_ratio in (0, 1)"
+            )
+        if tp1_sell_ratio is not None and tp1_sell_ratio < 1.0 and order_store is None:
+            logger.warning(
+                "tp1_sell_ratio=%.2f enabled without order_store; TP1/trail state will not persist across restarts",
+                tp1_sell_ratio,
+            )
         self._portfolio = portfolio
         self._broker = broker
         self._breaker = breaker
         self._order_store = order_store
         self._stop_loss_pct = stop_loss_pct
+        self._tp1_sell_ratio = tp1_sell_ratio
+        self._trail_atr_mult = trail_atr_mult
         self._queue = SignalQueue()
         self._execution_log: list[OrderResult] = []
         self._rejected_log: list[OrderResult] = []
@@ -155,23 +173,64 @@ class ExecutionScheduler:
             else:
                 bars_held = 0
             rule_pos = RulePosition(pos.code, entry_dt, pos.avg_price, pos.quantity)
-            exit_signal = evaluate_exit(
-                rule_pos,
-                df,
-                sl_pct=self._stop_loss_pct,
-                days_held=bars_held,
-                trading_bars_time_stop=True,
-            )
+            if self._tp1_sell_ratio is not None and self._tp1_sell_ratio < 1.0:
+                init_state = (
+                    PositionTrailState(
+                        peak_close=meta.peak_close,
+                        tp1_taken=meta.tp1_taken,
+                        trail_level=meta.trail_level,
+                        entry_atr_pct=meta.entry_atr_pct,
+                    )
+                    if meta is not None
+                    else PositionTrailState()
+                )
+                exit_signal, next_state = evaluate_exit_with_trail(
+                    rule_pos,
+                    df,
+                    init_state,
+                    tp1_sell_ratio=self._tp1_sell_ratio,
+                    trail_atr_mult=self._trail_atr_mult,
+                    sl_pct=self._stop_loss_pct,
+                    days_held=bars_held,
+                    trading_bars_time_stop=True,
+                )
+                if self._order_store is not None:
+                    updated = self._order_store.update_position_trail_state(
+                        pos.code,
+                        peak_close=next_state.peak_close,
+                        tp1_taken=next_state.tp1_taken,
+                        trail_level=next_state.trail_level,
+                        entry_atr_pct=next_state.entry_atr_pct,
+                    )
+                    if not updated:
+                        logger.warning(
+                            "Skipped trail state UPDATE for %s: position_meta row not found",
+                            pos.code,
+                        )
+            else:
+                exit_signal = evaluate_exit(
+                    rule_pos,
+                    df,
+                    sl_pct=self._stop_loss_pct,
+                    days_held=bars_held,
+                    trading_bars_time_stop=True,
+                )
             if exit_signal is not None:
                 signal = Signal(
                     code=pos.code,
                     side=OrderSide.SELL,
                     price=exit_signal.exit_price,
                     sector=sectors.get(pos.code, ""),
+                    sell_ratio=exit_signal.sell_ratio,
                 )
                 self._queue.add(signal)
                 queued += 1
-                logger.info("Exit signal: %s @ %d", pos.code, exit_signal.exit_price)
+                logger.info(
+                    "Exit signal: %s @ %d (ratio=%.2f)",
+                    pos.code,
+                    exit_signal.exit_price,
+                    exit_signal.sell_ratio,
+                )
 
         # ── Generate entry signals from universe ──
         for code in today_codes:
@@ -257,7 +316,7 @@ class ExecutionScheduler:
         for sig in self._queue.all():
             if sig.side != OrderSide.SELL:
                 continue
-            result = await self._portfolio.exit(sig.code)
+            result = await self._portfolio.exit(sig.code, sell_ratio=sig.sell_ratio)
             if (
                 enable_stop_reprice
                 and result is not None

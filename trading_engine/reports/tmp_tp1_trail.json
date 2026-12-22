@@ -1,0 +1,2195 @@
+{
+  "generated_at_kst": "2026-12-20",
+  "oos_sealed": true,
+  "train_period": "2016-04-01 ~ 2020-12-31",
+  "val_period": "2021-01-01 ~ 2023-12-31",
+  "selected_from_train": [
+    "Abl4-Inv-hook",
+    "Abl4-Inv-sync9"
+  ],
+  "is_train": [
+    {
+      "name": "Bench-102110",
+      "total_return_pct": 78.84,
+      "cagr_pct": 13.03,
+      "max_drawdown_pct": 37.86,
+      "sharpe_ratio": 0.81,
+      "trades": 0,
+      "win_rate_pct": 0.0,
+      "profit_factor": 0.0,
+      "expectancy_pct": 0.0,
+      "avg_hold_bars": 0.0,
+      "top_symbol": "",
+      "top_symbol_pnl_share_pct": 0.0,
+      "invariants_ok": true
+    },
+    {
+      "name": "Baseline-5",
+      "strategy_id": "cci_tuned_balanced_10b",
+      "fingerprint": "bfd6041a670d",
+      "capital": 50000000,
+      "cost_mult": 1.0,
+      "total_return_pct": 3.91,
+      "cagr_pct": 0.81,
+      "max_drawdown_pct": 12.86,
+      "sharpe_ratio": 0.24,
+      "trades": 86,
+      "win_rate_pct": 38.4,
+      "profit_factor": 1.17,
+      "expectancy_pct": 0.33,
+      "avg_hold_bars": 7.6,
+      "top_symbol": "000660",
+      "top_symbol_pnl_share_pct": 113.8,
+      "avg_l1_universe": 5.0,
+      "avg_l2_cci_universe": 5.0,
+      "avg_ranked_universe": 5.0,
+      "avg_daily_buy_signals": 0.37,
+      "universe_stats": {
+        "universe_days": 1164,
+        "avg_daily_universe": 5.0,
+        "median_daily_universe": 5.0,
+        "min_daily_universe": 5,
+        "max_daily_universe": 5,
+        "zero_universe_days": 0,
+        "avg_daily_buy_signals": 0.37,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": -151.74,
+          "median": -115.81,
+          "p75": -100.14,
+          "max": -62.14
+        },
+        "entry_cci_gt_0_pct": 0.0,
+        "entry_open_gap_pct": {
+          "p25": -0.4,
+          "median": 0.12,
+          "p75": 0.69,
+          "max": 2.93
+        },
+        "gap_gt_2pct": {
+          "count": 1,
+          "win_pct": 100.0,
+          "avg_ret_pct": 11.65
+        },
+        "gap_le_2pct": {
+          "count": 85,
+          "win_pct": 37.6,
+          "avg_ret_pct": 0.2
+        },
+        "hold_le_1bar_pct": 10.5,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "cci_overbought": {
+            "count": 1,
+            "win_pct": 100.0,
+            "avg_ret_pct": 4.57,
+            "avg_hold_bars": 9.0,
+            "net_pnl_sum": 364720.86
+          },
+          "rsi_overbought": {
+            "count": 34,
+            "win_pct": 94.1,
+            "avg_ret_pct": 5.58,
+            "avg_hold_bars": 10.5,
+            "net_pnl_sum": 13838363.77
+          },
+          "stop_loss": {
+            "count": 51,
+            "win_pct": 0.0,
+            "avg_ret_pct": -3.24,
+            "avg_hold_bars": 5.6,
+            "net_pnl_sum": -12542889.37
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 0
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "CCI9-Orig-Dyn",
+      "strategy_id": "cci_tuned_balanced_10b",
+      "fingerprint": "bfd6041a670d",
+      "capital": 50000000,
+      "cost_mult": 1.0,
+      "total_return_pct": -82.46,
+      "cagr_pct": -30.69,
+      "max_drawdown_pct": 83.8,
+      "sharpe_ratio": -2.57,
+      "trades": 1200,
+      "win_rate_pct": 35.7,
+      "profit_factor": 0.62,
+      "expectancy_pct": -0.87,
+      "avg_hold_bars": 1.7,
+      "top_symbol": "131100",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 981.3,
+      "avg_l2_cci_universe": 58.5,
+      "avg_ranked_universe": 58.5,
+      "avg_daily_buy_signals": 4.52,
+      "universe_stats": {
+        "universe_days": 1164,
+        "avg_daily_universe": 58.51,
+        "median_daily_universe": 44.0,
+        "min_daily_universe": 0,
+        "max_daily_universe": 705,
+        "zero_universe_days": 5,
+        "avg_daily_buy_signals": 4.52,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": -56.73,
+          "median": -6.72,
+          "p75": 76.42,
+          "max": 300.0
+        },
+        "entry_cci_gt_0_pct": 47.6,
+        "entry_open_gap_pct": {
+          "p25": -0.46,
+          "median": 0.11,
+          "p75": 0.84,
+          "max": 17.11
+        },
+        "gap_gt_2pct": {
+          "count": 98,
+          "win_pct": 26.5,
+          "avg_ret_pct": -3.2
+        },
+        "gap_le_2pct": {
+          "count": 1102,
+          "win_pct": 36.5,
+          "avg_ret_pct": -0.66
+        },
+        "hold_le_1bar_pct": 71.2,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 14,
+            "win_pct": 0.0,
+            "avg_ret_pct": -11.97,
+            "avg_hold_bars": 2.1,
+            "net_pnl_sum": -4845506.67
+          },
+          "cci_overbought": {
+            "count": 506,
+            "win_pct": 66.2,
+            "avg_ret_pct": 2.19,
+            "avg_hold_bars": 1.6,
+            "net_pnl_sum": 34063126.77
+          },
+          "trend_break": {
+            "count": 680,
+            "win_pct": 13.7,
+            "avg_ret_pct": -2.92,
+            "avg_hold_bars": 1.7,
+            "net_pnl_sum": -70519359.96
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 0
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "Abl1-ExitAlign",
+      "strategy_id": "abl_exit_aligned",
+      "fingerprint": "97851d5b5193",
+      "capital": 50000000,
+      "cost_mult": 1.0,
+      "total_return_pct": -45.04,
+      "cagr_pct": -11.84,
+      "max_drawdown_pct": 51.26,
+      "sharpe_ratio": -0.67,
+      "trades": 651,
+      "win_rate_pct": 47.3,
+      "profit_factor": 0.85,
+      "expectancy_pct": -0.5,
+      "avg_hold_bars": 3.9,
+      "top_symbol": "024840",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 981.3,
+      "avg_l2_cci_universe": 195.1,
+      "avg_ranked_universe": 9.9,
+      "avg_daily_buy_signals": 1.49,
+      "universe_stats": {
+        "universe_days": 1164,
+        "avg_daily_universe": 9.94,
+        "median_daily_universe": 10.0,
+        "min_daily_universe": 0,
+        "max_daily_universe": 10,
+        "zero_universe_days": 2,
+        "avg_daily_buy_signals": 1.49,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": 16.76,
+          "median": 104.11,
+          "p75": 206.08,
+          "max": 300.0
+        },
+        "entry_cci_gt_0_pct": 79.3,
+        "entry_open_gap_pct": {
+          "p25": -0.62,
+          "median": 0.0,
+          "p75": 1.09,
+          "max": 23.58
+        },
+        "gap_gt_2pct": {
+          "count": 94,
+          "win_pct": 31.9,
+          "avg_ret_pct": -1.67
+        },
+        "gap_le_2pct": {
+          "count": 557,
+          "win_pct": 49.9,
+          "avg_ret_pct": -0.3
+        },
+        "hold_le_1bar_pct": 56.2,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 82,
+            "win_pct": 0.0,
+            "avg_ret_pct": -12.98,
+            "avg_hold_bars": 7.3,
+            "net_pnl_sum": -55859330.11
+          },
+          "cci_overbought": {
+            "count": 536,
+            "win_pct": 57.5,
+            "avg_ret_pct": 2.01,
+            "avg_hold_bars": 2.9,
+            "net_pnl_sum": 49425585.79
+          },
+          "cci_trend_break": {
+            "count": 30,
+            "win_pct": 0.0,
+            "avg_ret_pct": -9.06,
+            "avg_hold_bars": 10.4,
+            "net_pnl_sum": -12338225.68
+          },
+          "time_stop": {
+            "count": 3,
+            "win_pct": 0.0,
+            "avg_ret_pct": -21.87,
+            "avg_hold_bars": 21.0,
+            "net_pnl_sum": -2988229.79
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 0
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "Abl2-MultiScaleRank",
+      "strategy_id": "abl_multiscale_rank",
+      "fingerprint": "d7cf7256a4e4",
+      "capital": 50000000,
+      "cost_mult": 1.0,
+      "total_return_pct": -46.99,
+      "cagr_pct": -12.51,
+      "max_drawdown_pct": 58.42,
+      "sharpe_ratio": -0.73,
+      "trades": 650,
+      "win_rate_pct": 46.5,
+      "profit_factor": 0.84,
+      "expectancy_pct": -0.53,
+      "avg_hold_bars": 3.8,
+      "top_symbol": "024840",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 981.3,
+      "avg_l2_cci_universe": 96.0,
+      "avg_ranked_universe": 9.9,
+      "avg_daily_buy_signals": 1.35,
+      "universe_stats": {
+        "universe_days": 1164,
+        "avg_daily_universe": 9.89,
+        "median_daily_universe": 10.0,
+        "min_daily_universe": 0,
+        "max_daily_universe": 10,
+        "zero_universe_days": 4,
+        "avg_daily_buy_signals": 1.35,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": 19.37,
+          "median": 103.4,
+          "p75": 208.92,
+          "max": 300.0
+        },
+        "entry_cci_gt_0_pct": 80.0,
+        "entry_open_gap_pct": {
+          "p25": -0.52,
+          "median": 0.12,
+          "p75": 1.17,
+          "max": 23.58
+        },
+        "gap_gt_2pct": {
+          "count": 103,
+          "win_pct": 30.1,
+          "avg_ret_pct": -1.87
+        },
+        "gap_le_2pct": {
+          "count": 547,
+          "win_pct": 49.5,
+          "avg_ret_pct": -0.27
+        },
+        "hold_le_1bar_pct": 57.7,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 85,
+            "win_pct": 0.0,
+            "avg_ret_pct": -12.73,
+            "avg_hold_bars": 7.1,
+            "net_pnl_sum": -54021020.56
+          },
+          "cci_overbought": {
+            "count": 541,
+            "win_pct": 55.8,
+            "avg_ret_pct": 1.89,
+            "avg_hold_bars": 2.9,
+            "net_pnl_sum": 42932787.19
+          },
+          "cci_trend_break": {
+            "count": 21,
+            "win_pct": 0.0,
+            "avg_ret_pct": -10.24,
+            "avg_hold_bars": 11.6,
+            "net_pnl_sum": -8782439.72
+          },
+          "time_stop": {
+            "count": 3,
+            "win_pct": 0.0,
+            "avg_ret_pct": -21.87,
+            "avg_hold_bars": 21.0,
+            "net_pnl_sum": -2720946.86
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 0
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "Abl3-a2_confirm",
+      "strategy_id": "abl_timing_a2_confirm",
+      "fingerprint": "1279a0ab29c2",
+      "capital": 50000000,
+      "cost_mult": 1.0,
+      "total_return_pct": -42.89,
+      "cagr_pct": -11.13,
+      "max_drawdown_pct": 59.08,
+      "sharpe_ratio": -0.63,
+      "trades": 685,
+      "win_rate_pct": 44.4,
+      "profit_factor": 0.83,
+      "expectancy_pct": -0.51,
+      "avg_hold_bars": 3.1,
+      "top_symbol": "107590",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 981.3,
+      "avg_l2_cci_universe": 96.0,
+      "avg_ranked_universe": 9.9,
+      "avg_daily_buy_signals": 0.92,
+      "universe_stats": {
+        "universe_days": 1164,
+        "avg_daily_universe": 9.89,
+        "median_daily_universe": 10.0,
+        "min_daily_universe": 0,
+        "max_daily_universe": 10,
+        "zero_universe_days": 4,
+        "avg_daily_buy_signals": 0.92,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": 34.36,
+          "median": 114.05,
+          "p75": 212.14,
+          "max": 300.0
+        },
+        "entry_cci_gt_0_pct": 87.0,
+        "entry_open_gap_pct": {
+          "p25": -0.63,
+          "median": 0.19,
+          "p75": 1.21,
+          "max": 23.58
+        },
+        "gap_gt_2pct": {
+          "count": 111,
+          "win_pct": 32.4,
+          "avg_ret_pct": -0.98
+        },
+        "gap_le_2pct": {
+          "count": 574,
+          "win_pct": 46.7,
+          "avg_ret_pct": -0.42
+        },
+        "hold_le_1bar_pct": 65.7,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 81,
+            "win_pct": 0.0,
+            "avg_ret_pct": -12.15,
+            "avg_hold_bars": 7.0,
+            "net_pnl_sum": -47215557.04
+          },
+          "cci_overbought": {
+            "count": 595,
+            "win_pct": 51.1,
+            "avg_ret_pct": 1.25,
+            "avg_hold_bars": 2.4,
+            "net_pnl_sum": 30595981.78
+          },
+          "cci_trend_break": {
+            "count": 7,
+            "win_pct": 0.0,
+            "avg_ret_pct": -8.85,
+            "avg_hold_bars": 11.1,
+            "net_pnl_sum": -2308006.13
+          },
+          "time_stop": {
+            "count": 2,
+            "win_pct": 0.0,
+            "avg_ret_pct": -22.31,
+            "avg_hold_bars": 21.0,
+            "net_pnl_sum": -1935507.03
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 0
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "Abl3-hook_rebound",
+      "strategy_id": "abl_timing_hook_rebound",
+      "fingerprint": "fae67dde5cf0",
+      "capital": 50000000,
+      "cost_mult": 1.0,
+      "total_return_pct": -53.34,
+      "cagr_pct": -14.83,
+      "max_drawdown_pct": 54.78,
+      "sharpe_ratio": -0.85,
+      "trades": 813,
+      "win_rate_pct": 43.2,
+      "profit_factor": 0.79,
+      "expectancy_pct": -0.62,
+      "avg_hold_bars": 2.6,
+      "top_symbol": "107590",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 981.3,
+      "avg_l2_cci_universe": 113.3,
+      "avg_ranked_universe": 9.9,
+      "avg_daily_buy_signals": 1.27,
+      "universe_stats": {
+        "universe_days": 1164,
+        "avg_daily_universe": 9.9,
+        "median_daily_universe": 10.0,
+        "min_daily_universe": 0,
+        "max_daily_universe": 10,
+        "zero_universe_days": 3,
+        "avg_daily_buy_signals": 1.27,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": 55.68,
+          "median": 150.85,
+          "p75": 244.15,
+          "max": 300.0
+        },
+        "entry_cci_gt_0_pct": 90.0,
+        "entry_open_gap_pct": {
+          "p25": -0.59,
+          "median": 0.32,
+          "p75": 1.45,
+          "max": 27.53
+        },
+        "gap_gt_2pct": {
+          "count": 158,
+          "win_pct": 34.8,
+          "avg_ret_pct": -0.7
+        },
+        "gap_le_2pct": {
+          "count": 655,
+          "win_pct": 45.2,
+          "avg_ret_pct": -0.6
+        },
+        "hold_le_1bar_pct": 72.2,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 82,
+            "win_pct": 0.0,
+            "avg_ret_pct": -11.92,
+            "avg_hold_bars": 6.6,
+            "net_pnl_sum": -49599347.08
+          },
+          "cci_overbought": {
+            "count": 723,
+            "win_pct": 48.5,
+            "avg_ret_pct": 0.79,
+            "avg_hold_bars": 2.1,
+            "net_pnl_sum": 27617327.36
+          },
+          "cci_trend_break": {
+            "count": 6,
+            "win_pct": 0.0,
+            "avg_ret_pct": -8.94,
+            "avg_hold_bars": 10.7,
+            "net_pnl_sum": -2249077.19
+          },
+          "time_stop": {
+            "count": 2,
+            "win_pct": 0.0,
+            "avg_ret_pct": -22.31,
+            "avg_hold_bars": 21.0,
+            "net_pnl_sum": -2093075.41
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 0
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "Abl3-multi_sync_9",
+      "strategy_id": "abl_timing_multi_sync_9",
+      "fingerprint": "9a71aee57086",
+      "capital": 50000000,
+      "cost_mult": 1.0,
+      "total_return_pct": -55.07,
+      "cagr_pct": -15.51,
+      "max_drawdown_pct": 56.45,
+      "sharpe_ratio": -0.9,
+      "trades": 813,
+      "win_rate_pct": 43.2,
+      "profit_factor": 0.78,
+      "expectancy_pct": -0.65,
+      "avg_hold_bars": 2.6,
+      "top_symbol": "107590",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 981.3,
+      "avg_l2_cci_universe": 96.0,
+      "avg_ranked_universe": 9.9,
+      "avg_daily_buy_signals": 1.28,
+      "universe_stats": {
+        "universe_days": 1164,
+        "avg_daily_universe": 9.89,
+        "median_daily_universe": 10.0,
+        "min_daily_universe": 0,
+        "max_daily_universe": 10,
+        "zero_universe_days": 4,
+        "avg_daily_buy_signals": 1.28,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": 54.91,
+          "median": 150.85,
+          "p75": 244.38,
+          "max": 300.0
+        },
+        "entry_cci_gt_0_pct": 89.9,
+        "entry_open_gap_pct": {
+          "p25": -0.59,
+          "median": 0.32,
+          "p75": 1.45,
+          "max": 27.53
+        },
+        "gap_gt_2pct": {
+          "count": 158,
+          "win_pct": 34.8,
+          "avg_ret_pct": -0.7
+        },
+        "gap_le_2pct": {
+          "count": 655,
+          "win_pct": 45.2,
+          "avg_ret_pct": -0.64
+        },
+        "hold_le_1bar_pct": 72.3,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 83,
+            "win_pct": 0.0,
+            "avg_ret_pct": -12.05,
+            "avg_hold_bars": 6.5,
+            "net_pnl_sum": -49459837.32
+          },
+          "cci_overbought": {
+            "count": 722,
+            "win_pct": 48.6,
+            "avg_ret_pct": 0.79,
+            "avg_hold_bars": 2.1,
+            "net_pnl_sum": 26466094.63
+          },
+          "cci_trend_break": {
+            "count": 6,
+            "win_pct": 0.0,
+            "avg_ret_pct": -8.94,
+            "avg_hold_bars": 10.7,
+            "net_pnl_sum": -2191882.46
+          },
+          "time_stop": {
+            "count": 2,
+            "win_pct": 0.0,
+            "avg_ret_pct": -22.31,
+            "avg_hold_bars": 21.0,
+            "net_pnl_sum": -2015741.8
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 0
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "Abl3-multi_sync_14",
+      "strategy_id": "abl_timing_multi_sync_14",
+      "fingerprint": "e9ab33191283",
+      "capital": 50000000,
+      "cost_mult": 1.0,
+      "total_return_pct": -64.98,
+      "cagr_pct": -19.83,
+      "max_drawdown_pct": 69.15,
+      "sharpe_ratio": -1.32,
+      "trades": 751,
+      "win_rate_pct": 47.1,
+      "profit_factor": 0.74,
+      "expectancy_pct": -0.86,
+      "avg_hold_bars": 2.9,
+      "top_symbol": "107590",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 981.3,
+      "avg_l2_cci_universe": 63.4,
+      "avg_ranked_universe": 9.8,
+      "avg_daily_buy_signals": 1.17,
+      "universe_stats": {
+        "universe_days": 1164,
+        "avg_daily_universe": 9.82,
+        "median_daily_universe": 10.0,
+        "min_daily_universe": 0,
+        "max_daily_universe": 10,
+        "zero_universe_days": 5,
+        "avg_daily_buy_signals": 1.17,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": 38.81,
+          "median": 139.14,
+          "p75": 267.05,
+          "max": 466.67
+        },
+        "entry_cci_gt_0_pct": 87.0,
+        "entry_open_gap_pct": {
+          "p25": -0.6,
+          "median": 0.16,
+          "p75": 1.37,
+          "max": 29.86
+        },
+        "gap_gt_2pct": {
+          "count": 151,
+          "win_pct": 35.8,
+          "avg_ret_pct": -1.21
+        },
+        "gap_le_2pct": {
+          "count": 600,
+          "win_pct": 50.0,
+          "avg_ret_pct": -0.77
+        },
+        "hold_le_1bar_pct": 69.5,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 86,
+            "win_pct": 0.0,
+            "avg_ret_pct": -13.28,
+            "avg_hold_bars": 5.5,
+            "net_pnl_sum": -52157039.56
+          },
+          "cci_overbought": {
+            "count": 636,
+            "win_pct": 55.7,
+            "avg_ret_pct": 1.24,
+            "avg_hold_bars": 2.1,
+            "net_pnl_sum": 30715574.65
+          },
+          "cci_trend_break": {
+            "count": 25,
+            "win_pct": 0.0,
+            "avg_ret_pct": -9.68,
+            "avg_hold_bars": 9.8,
+            "net_pnl_sum": -9235101.93
+          },
+          "time_stop": {
+            "count": 4,
+            "win_pct": 0.0,
+            "avg_ret_pct": -11.84,
+            "avg_hold_bars": 21.0,
+            "net_pnl_sum": -1633588.31
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 0
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "Abl4-Inv-hook",
+      "strategy_id": "abl_investor_hook",
+      "fingerprint": "f4a4ce27b453",
+      "capital": 50000000,
+      "cost_mult": 1.0,
+      "total_return_pct": -38.04,
+      "cagr_pct": -9.59,
+      "max_drawdown_pct": 38.66,
+      "sharpe_ratio": -1.27,
+      "trades": 803,
+      "win_rate_pct": 45.1,
+      "profit_factor": 0.85,
+      "expectancy_pct": -0.44,
+      "avg_hold_bars": 2.5,
+      "top_symbol": "107590",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 981.3,
+      "avg_l2_cci_universe": 113.3,
+      "avg_ranked_universe": 9.9,
+      "avg_daily_buy_signals": 0.96,
+      "universe_stats": {
+        "universe_days": 1164,
+        "avg_daily_universe": 9.9,
+        "median_daily_universe": 10.0,
+        "min_daily_universe": 0,
+        "max_daily_universe": 10,
+        "zero_universe_days": 3,
+        "avg_daily_buy_signals": 0.96,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": 65.33,
+          "median": 165.4,
+          "p75": 251.65,
+          "max": 300.0
+        },
+        "entry_cci_gt_0_pct": 90.7,
+        "entry_open_gap_pct": {
+          "p25": -0.63,
+          "median": 0.27,
+          "p75": 1.44,
+          "max": 27.53
+        },
+        "gap_gt_2pct": {
+          "count": 158,
+          "win_pct": 38.6,
+          "avg_ret_pct": -0.03
+        },
+        "gap_le_2pct": {
+          "count": 645,
+          "win_pct": 46.7,
+          "avg_ret_pct": -0.55
+        },
+        "hold_le_1bar_pct": 74.0,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 79,
+            "win_pct": 0.0,
+            "avg_ret_pct": -11.82,
+            "avg_hold_bars": 6.3,
+            "net_pnl_sum": -31275826.25
+          },
+          "cci_overbought": {
+            "count": 716,
+            "win_pct": 50.6,
+            "avg_ret_pct": 0.94,
+            "avg_hold_bars": 2.0,
+            "net_pnl_sum": 13938416.22
+          },
+          "cci_trend_break": {
+            "count": 6,
+            "win_pct": 0.0,
+            "avg_ret_pct": -8.94,
+            "avg_hold_bars": 10.7,
+            "net_pnl_sum": -1353539.05
+          },
+          "time_stop": {
+            "count": 2,
+            "win_pct": 0.0,
+            "avg_ret_pct": -22.31,
+            "avg_hold_bars": 21.0,
+            "net_pnl_sum": -380762.61
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 0
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "Abl4-Inv-sync9",
+      "strategy_id": "abl_investor_sync9",
+      "fingerprint": "ea34cbeda4e7",
+      "capital": 50000000,
+      "cost_mult": 1.0,
+      "total_return_pct": -39.29,
+      "cagr_pct": -9.98,
+      "max_drawdown_pct": 39.9,
+      "sharpe_ratio": -1.32,
+      "trades": 803,
+      "win_rate_pct": 45.1,
+      "profit_factor": 0.84,
+      "expectancy_pct": -0.47,
+      "avg_hold_bars": 2.5,
+      "top_symbol": "107590",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 981.3,
+      "avg_l2_cci_universe": 96.0,
+      "avg_ranked_universe": 9.9,
+      "avg_daily_buy_signals": 0.96,
+      "universe_stats": {
+        "universe_days": 1164,
+        "avg_daily_universe": 9.89,
+        "median_daily_universe": 10.0,
+        "min_daily_universe": 0,
+        "max_daily_universe": 10,
+        "zero_universe_days": 4,
+        "avg_daily_buy_signals": 0.96,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": 64.74,
+          "median": 165.4,
+          "p75": 252.17,
+          "max": 300.0
+        },
+        "entry_cci_gt_0_pct": 90.5,
+        "entry_open_gap_pct": {
+          "p25": -0.63,
+          "median": 0.28,
+          "p75": 1.44,
+          "max": 27.53
+        },
+        "gap_gt_2pct": {
+          "count": 158,
+          "win_pct": 38.6,
+          "avg_ret_pct": -0.03
+        },
+        "gap_le_2pct": {
+          "count": 645,
+          "win_pct": 46.7,
+          "avg_ret_pct": -0.58
+        },
+        "hold_le_1bar_pct": 74.1,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 80,
+            "win_pct": 0.0,
+            "avg_ret_pct": -11.96,
+            "avg_hold_bars": 6.3,
+            "net_pnl_sum": -31548821.41
+          },
+          "cci_overbought": {
+            "count": 715,
+            "win_pct": 50.6,
+            "avg_ret_pct": 0.95,
+            "avg_hold_bars": 2.0,
+            "net_pnl_sum": 13555347.25
+          },
+          "cci_trend_break": {
+            "count": 6,
+            "win_pct": 0.0,
+            "avg_ret_pct": -8.94,
+            "avg_hold_bars": 10.7,
+            "net_pnl_sum": -1329479.86
+          },
+          "time_stop": {
+            "count": 2,
+            "win_pct": 0.0,
+            "avg_ret_pct": -22.31,
+            "avg_hold_bars": 21.0,
+            "net_pnl_sum": -372403.08
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 0
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "Abl4-Inv-sync14",
+      "strategy_id": "abl_investor_sync14",
+      "fingerprint": "05ee0196161e",
+      "capital": 50000000,
+      "cost_mult": 1.0,
+      "total_return_pct": -45.51,
+      "cagr_pct": -12.01,
+      "max_drawdown_pct": 47.88,
+      "sharpe_ratio": -1.61,
+      "trades": 735,
+      "win_rate_pct": 46.5,
+      "profit_factor": 0.73,
+      "expectancy_pct": -0.91,
+      "avg_hold_bars": 2.8,
+      "top_symbol": "107590",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 981.3,
+      "avg_l2_cci_universe": 63.4,
+      "avg_ranked_universe": 9.8,
+      "avg_daily_buy_signals": 0.93,
+      "universe_stats": {
+        "universe_days": 1164,
+        "avg_daily_universe": 9.82,
+        "median_daily_universe": 10.0,
+        "min_daily_universe": 0,
+        "max_daily_universe": 10,
+        "zero_universe_days": 5,
+        "avg_daily_buy_signals": 0.93,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": 39.75,
+          "median": 140.05,
+          "p75": 271.8,
+          "max": 466.67
+        },
+        "entry_cci_gt_0_pct": 86.5,
+        "entry_open_gap_pct": {
+          "p25": -0.6,
+          "median": 0.16,
+          "p75": 1.37,
+          "max": 27.53
+        },
+        "gap_gt_2pct": {
+          "count": 143,
+          "win_pct": 37.1,
+          "avg_ret_pct": -0.96
+        },
+        "gap_le_2pct": {
+          "count": 592,
+          "win_pct": 48.8,
+          "avg_ret_pct": -0.9
+        },
+        "hold_le_1bar_pct": 69.4,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 88,
+            "win_pct": 0.0,
+            "avg_ret_pct": -13.18,
+            "avg_hold_bars": 5.2,
+            "net_pnl_sum": -34809408.93
+          },
+          "cci_overbought": {
+            "count": 619,
+            "win_pct": 55.3,
+            "avg_ret_pct": 1.26,
+            "avg_hold_bars": 2.1,
+            "net_pnl_sum": 18128584.45
+          },
+          "cci_trend_break": {
+            "count": 24,
+            "win_pct": 0.0,
+            "avg_ret_pct": -10.17,
+            "avg_hold_bars": 10.2,
+            "net_pnl_sum": -5196621.88
+          },
+          "time_stop": {
+            "count": 4,
+            "win_pct": 0.0,
+            "avg_ret_pct": -11.84,
+            "avg_hold_bars": 21.0,
+            "net_pnl_sum": -703637.02
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 0
+      },
+      "invariants_ok": true
+    }
+  ],
+  "is_val": [
+    {
+      "name": "Bench-102110",
+      "total_return_pct": -4.29,
+      "cagr_pct": -1.46,
+      "max_drawdown_pct": 34.16,
+      "sharpe_ratio": -0.0,
+      "trades": 0,
+      "win_rate_pct": 0.0,
+      "profit_factor": 0.0,
+      "expectancy_pct": 0.0,
+      "avg_hold_bars": 0.0,
+      "top_symbol": "",
+      "top_symbol_pnl_share_pct": 0.0,
+      "invariants_ok": true
+    },
+    {
+      "name": "Baseline-5",
+      "strategy_id": "cci_tuned_balanced_10b",
+      "fingerprint": "bfd6041a670d",
+      "capital": 50000000,
+      "cost_mult": 1.0,
+      "total_return_pct": -4.82,
+      "cagr_pct": -1.64,
+      "max_drawdown_pct": 9.04,
+      "sharpe_ratio": -0.45,
+      "trades": 47,
+      "win_rate_pct": 34.0,
+      "profit_factor": 0.76,
+      "expectancy_pct": -0.6,
+      "avg_hold_bars": 7.9,
+      "top_symbol": "000270",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 5.0,
+      "avg_l2_cci_universe": 5.0,
+      "avg_ranked_universe": 5.0,
+      "avg_daily_buy_signals": 0.56,
+      "universe_stats": {
+        "universe_days": 739,
+        "avg_daily_universe": 5.0,
+        "median_daily_universe": 5.0,
+        "min_daily_universe": 5,
+        "max_daily_universe": 5,
+        "zero_universe_days": 0,
+        "avg_daily_buy_signals": 0.56,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": -169.19,
+          "median": -135.6,
+          "p75": -114.13,
+          "max": -68.24
+        },
+        "entry_cci_gt_0_pct": 0.0,
+        "entry_open_gap_pct": {
+          "p25": -0.62,
+          "median": 0.0,
+          "p75": 0.68,
+          "max": 2.0
+        },
+        "gap_gt_2pct": {
+          "count": 1,
+          "win_pct": 100.0,
+          "avg_ret_pct": 11.55
+        },
+        "gap_le_2pct": {
+          "count": 46,
+          "win_pct": 32.6,
+          "avg_ret_pct": -0.87
+        },
+        "hold_le_1bar_pct": 8.5,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "rsi_overbought": {
+            "count": 16,
+            "win_pct": 100.0,
+            "avg_ret_pct": 5.62,
+            "avg_hold_bars": 11.6,
+            "net_pnl_sum": 6174941.98
+          },
+          "stop_loss": {
+            "count": 31,
+            "win_pct": 0.0,
+            "avg_ret_pct": -3.82,
+            "avg_hold_bars": 6.0,
+            "net_pnl_sum": -8582618.18
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 0
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "CCI9-Orig-Dyn",
+      "strategy_id": "cci_tuned_balanced_10b",
+      "fingerprint": "bfd6041a670d",
+      "capital": 50000000,
+      "cost_mult": 1.0,
+      "total_return_pct": -31.16,
+      "cagr_pct": -11.78,
+      "max_drawdown_pct": 39.41,
+      "sharpe_ratio": -0.97,
+      "trades": 594,
+      "win_rate_pct": 35.9,
+      "profit_factor": 0.77,
+      "expectancy_pct": -0.48,
+      "avg_hold_bars": 1.6,
+      "top_symbol": "020120",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 1265.6,
+      "avg_l2_cci_universe": 70.1,
+      "avg_ranked_universe": 70.1,
+      "avg_daily_buy_signals": 4.09,
+      "universe_stats": {
+        "universe_days": 739,
+        "avg_daily_universe": 70.05,
+        "median_daily_universe": 56.0,
+        "min_daily_universe": 1,
+        "max_daily_universe": 487,
+        "zero_universe_days": 0,
+        "avg_daily_buy_signals": 4.09,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": -38.92,
+          "median": 11.39,
+          "p75": 84.55,
+          "max": 300.0
+        },
+        "entry_cci_gt_0_pct": 57.4,
+        "entry_open_gap_pct": {
+          "p25": -0.6,
+          "median": 0.09,
+          "p75": 0.92,
+          "max": 28.35
+        },
+        "gap_gt_2pct": {
+          "count": 56,
+          "win_pct": 37.5,
+          "avg_ret_pct": -0.2
+        },
+        "gap_le_2pct": {
+          "count": 538,
+          "win_pct": 35.7,
+          "avg_ret_pct": -0.51
+        },
+        "hold_le_1bar_pct": 72.2,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 4,
+            "win_pct": 0.0,
+            "avg_ret_pct": -13.55,
+            "avg_hold_bars": 2.0,
+            "net_pnl_sum": -3165218.94
+          },
+          "cci_overbought": {
+            "count": 266,
+            "win_pct": 65.4,
+            "avg_ret_pct": 2.55,
+            "avg_hold_bars": 1.6,
+            "net_pnl_sum": 43322934.2
+          },
+          "trend_break": {
+            "count": 324,
+            "win_pct": 12.0,
+            "avg_ret_pct": -2.81,
+            "avg_hold_bars": 1.6,
+            "net_pnl_sum": -58157854.84
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 0
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "Abl4-Inv-hook-inst20b",
+      "strategy_id": "abl_investor_hook_inst20b",
+      "fingerprint": "1034ce5fd18e",
+      "capital": 50000000,
+      "cost_mult": 1.0,
+      "total_return_pct": -3.72,
+      "cagr_pct": -1.27,
+      "max_drawdown_pct": 8.92,
+      "sharpe_ratio": -0.2,
+      "trades": 252,
+      "win_rate_pct": 40.1,
+      "profit_factor": 1.02,
+      "expectancy_pct": 0.09,
+      "avg_hold_bars": 6.7,
+      "top_symbol": "000060",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 944.7,
+      "avg_l2_cci_universe": 112.2,
+      "avg_ranked_universe": 10.0,
+      "avg_daily_buy_signals": 1.06,
+      "universe_stats": {
+        "universe_days": 739,
+        "avg_daily_universe": 9.96,
+        "median_daily_universe": 10.0,
+        "min_daily_universe": 1,
+        "max_daily_universe": 10,
+        "zero_universe_days": 0,
+        "avg_daily_buy_signals": 1.06,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": 87.48,
+          "median": 210.56,
+          "p75": 259.96,
+          "max": 300.0
+        },
+        "entry_cci_gt_0_pct": 93.7,
+        "entry_open_gap_pct": {
+          "p25": -0.78,
+          "median": 0.11,
+          "p75": 1.96,
+          "max": 16.96
+        },
+        "gap_gt_2pct": {
+          "count": 60,
+          "win_pct": 35.0,
+          "avg_ret_pct": -1.21
+        },
+        "gap_le_2pct": {
+          "count": 192,
+          "win_pct": 41.7,
+          "avg_ret_pct": 0.49
+        },
+        "hold_le_1bar_pct": 40.5,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 38,
+            "win_pct": 0.0,
+            "avg_ret_pct": -13.51,
+            "avg_hold_bars": 6.3,
+            "net_pnl_sum": -12181101.48
+          },
+          "cci_trend_break": {
+            "count": 1,
+            "win_pct": 0.0,
+            "avg_ret_pct": -3.78,
+            "avg_hold_bars": 12.0,
+            "net_pnl_sum": -85442.13
+          },
+          "time_stop": {
+            "count": 25,
+            "win_pct": 60.0,
+            "avg_ret_pct": 10.34,
+            "avg_hold_bars": 21.0,
+            "net_pnl_sum": 4777639.81
+          },
+          "tp1_partial": {
+            "count": 122,
+            "win_pct": 49.2,
+            "avg_ret_pct": 0.71,
+            "avg_hold_bars": 1.8,
+            "net_pnl_sum": 1418677.34
+          },
+          "trailing_stop": {
+            "count": 66,
+            "win_pct": 39.4,
+            "avg_ret_pct": 2.95,
+            "avg_hold_bars": 10.7,
+            "net_pnl_sum": 3992394.78
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 3331222.51
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "Abl4-Inv-hook-bal10b",
+      "strategy_id": "abl_investor_hook_bal10b",
+      "fingerprint": "2dfcaa1fdc98",
+      "capital": 50000000,
+      "cost_mult": 1.0,
+      "total_return_pct": 1.14,
+      "cagr_pct": 0.38,
+      "max_drawdown_pct": 9.6,
+      "sharpe_ratio": 0.09,
+      "trades": 246,
+      "win_rate_pct": 40.2,
+      "profit_factor": 1.06,
+      "expectancy_pct": 0.25,
+      "avg_hold_bars": 6.6,
+      "top_symbol": "000060",
+      "top_symbol_pnl_share_pct": 2701.9,
+      "avg_l1_universe": 1265.6,
+      "avg_l2_cci_universe": 137.1,
+      "avg_ranked_universe": 10.0,
+      "avg_daily_buy_signals": 1.17,
+      "universe_stats": {
+        "universe_days": 739,
+        "avg_daily_universe": 9.97,
+        "median_daily_universe": 10.0,
+        "min_daily_universe": 1,
+        "max_daily_universe": 10,
+        "zero_universe_days": 0,
+        "avg_daily_buy_signals": 1.17,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": 105.33,
+          "median": 220.6,
+          "p75": 277.24,
+          "max": 300.0
+        },
+        "entry_cci_gt_0_pct": 94.3,
+        "entry_open_gap_pct": {
+          "p25": -1.0,
+          "median": 0.0,
+          "p75": 1.36,
+          "max": 14.1
+        },
+        "gap_gt_2pct": {
+          "count": 49,
+          "win_pct": 32.7,
+          "avg_ret_pct": -2.09
+        },
+        "gap_le_2pct": {
+          "count": 197,
+          "win_pct": 42.1,
+          "avg_ret_pct": 0.83
+        },
+        "hold_le_1bar_pct": 42.3,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 41,
+            "win_pct": 0.0,
+            "avg_ret_pct": -13.18,
+            "avg_hold_bars": 6.3,
+            "net_pnl_sum": -13175104.68
+          },
+          "cci_trend_break": {
+            "count": 2,
+            "win_pct": 0.0,
+            "avg_ret_pct": -6.95,
+            "avg_hold_bars": 12.5,
+            "net_pnl_sum": -274296.03
+          },
+          "time_stop": {
+            "count": 21,
+            "win_pct": 61.9,
+            "avg_ret_pct": 9.05,
+            "avg_hold_bars": 21.0,
+            "net_pnl_sum": 3997960.63
+          },
+          "tp1_partial": {
+            "count": 119,
+            "win_pct": 48.7,
+            "avg_ret_pct": 0.66,
+            "avg_hold_bars": 1.5,
+            "net_pnl_sum": 1532755.39
+          },
+          "trailing_stop": {
+            "count": 63,
+            "win_pct": 44.4,
+            "avg_ret_pct": 5.51,
+            "avg_hold_bars": 11.6,
+            "net_pnl_sum": 7990053.98
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 5783493.44
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "Abl4-Inv-hook-ret5b",
+      "strategy_id": "abl_investor_hook_ret5b",
+      "fingerprint": "8137ab706df6",
+      "capital": 50000000,
+      "cost_mult": 1.0,
+      "total_return_pct": -4.72,
+      "cagr_pct": -1.61,
+      "max_drawdown_pct": 9.27,
+      "sharpe_ratio": -0.24,
+      "trades": 269,
+      "win_rate_pct": 36.1,
+      "profit_factor": 0.99,
+      "expectancy_pct": -0.05,
+      "avg_hold_bars": 6.1,
+      "top_symbol": "000060",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 1583.9,
+      "avg_l2_cci_universe": 157.7,
+      "avg_ranked_universe": 10.0,
+      "avg_daily_buy_signals": 1.23,
+      "universe_stats": {
+        "universe_days": 739,
+        "avg_daily_universe": 9.98,
+        "median_daily_universe": 10.0,
+        "min_daily_universe": 3,
+        "max_daily_universe": 10,
+        "zero_universe_days": 0,
+        "avg_daily_buy_signals": 1.23,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": 96.99,
+          "median": 206.92,
+          "p75": 266.94,
+          "max": 300.0
+        },
+        "entry_cci_gt_0_pct": 95.2,
+        "entry_open_gap_pct": {
+          "p25": -0.68,
+          "median": 0.1,
+          "p75": 2.25,
+          "max": 15.48
+        },
+        "gap_gt_2pct": {
+          "count": 69,
+          "win_pct": 26.1,
+          "avg_ret_pct": -4.03
+        },
+        "gap_le_2pct": {
+          "count": 200,
+          "win_pct": 39.5,
+          "avg_ret_pct": 1.32
+        },
+        "hold_le_1bar_pct": 43.5,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 54,
+            "win_pct": 0.0,
+            "avg_ret_pct": -13.19,
+            "avg_hold_bars": 5.5,
+            "net_pnl_sum": -16604947.32
+          },
+          "cci_trend_break": {
+            "count": 3,
+            "win_pct": 0.0,
+            "avg_ret_pct": -5.71,
+            "avg_hold_bars": 10.3,
+            "net_pnl_sum": -315030.26
+          },
+          "time_stop": {
+            "count": 18,
+            "win_pct": 55.6,
+            "avg_ret_pct": 11.57,
+            "avg_hold_bars": 21.0,
+            "net_pnl_sum": 2743575.08
+          },
+          "tp1_partial": {
+            "count": 128,
+            "win_pct": 43.8,
+            "avg_ret_pct": 0.47,
+            "avg_hold_bars": 1.5,
+            "net_pnl_sum": 1503196.03
+          },
+          "trailing_stop": {
+            "count": 66,
+            "win_pct": 47.0,
+            "avg_ret_pct": 6.76,
+            "avg_hold_bars": 11.1,
+            "net_pnl_sum": 9846666.2
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 5600221.08
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "Abl4-Inv-hook-bal-2x",
+      "strategy_id": "abl_investor_hook",
+      "fingerprint": "8fd69b557221",
+      "capital": 50000000,
+      "cost_mult": 2.0,
+      "total_return_pct": -8.92,
+      "cagr_pct": -3.09,
+      "max_drawdown_pct": 12.44,
+      "sharpe_ratio": -0.48,
+      "trades": 247,
+      "win_rate_pct": 37.7,
+      "profit_factor": 0.87,
+      "expectancy_pct": -0.57,
+      "avg_hold_bars": 6.6,
+      "top_symbol": "000060",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 1265.6,
+      "avg_l2_cci_universe": 137.1,
+      "avg_ranked_universe": 10.0,
+      "avg_daily_buy_signals": 1.17,
+      "universe_stats": {
+        "universe_days": 739,
+        "avg_daily_universe": 9.97,
+        "median_daily_universe": 10.0,
+        "min_daily_universe": 1,
+        "max_daily_universe": 10,
+        "zero_universe_days": 0,
+        "avg_daily_buy_signals": 1.17,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": 107.39,
+          "median": 221.95,
+          "p75": 278.14,
+          "max": 300.0
+        },
+        "entry_cci_gt_0_pct": 94.3,
+        "entry_open_gap_pct": {
+          "p25": -1.05,
+          "median": 0.0,
+          "p75": 1.35,
+          "max": 20.74
+        },
+        "gap_gt_2pct": {
+          "count": 48,
+          "win_pct": 31.2,
+          "avg_ret_pct": -3.01
+        },
+        "gap_le_2pct": {
+          "count": 199,
+          "win_pct": 39.2,
+          "avg_ret_pct": 0.02
+        },
+        "hold_le_1bar_pct": 42.5,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 41,
+            "win_pct": 0.0,
+            "avg_ret_pct": -13.96,
+            "avg_hold_bars": 6.1,
+            "net_pnl_sum": -13923308.79
+          },
+          "cci_trend_break": {
+            "count": 2,
+            "win_pct": 0.0,
+            "avg_ret_pct": -7.55,
+            "avg_hold_bars": 12.5,
+            "net_pnl_sum": -279216.46
+          },
+          "time_stop": {
+            "count": 21,
+            "win_pct": 61.9,
+            "avg_ret_pct": 8.35,
+            "avg_hold_bars": 21.0,
+            "net_pnl_sum": 3565730.65
+          },
+          "tp1_partial": {
+            "count": 119,
+            "win_pct": 43.7,
+            "avg_ret_pct": -0.1,
+            "avg_hold_bars": 1.5,
+            "net_pnl_sum": -495430.47
+          },
+          "trailing_stop": {
+            "count": 64,
+            "win_pct": 43.8,
+            "avg_ret_pct": 4.44,
+            "avg_hold_bars": 11.5,
+            "net_pnl_sum": 6247443.64
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 1942955.67
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "Abl4-Inv-hook-bal-10M",
+      "strategy_id": "abl_investor_hook",
+      "fingerprint": "8fd69b557221",
+      "capital": 10000000,
+      "cost_mult": 1.0,
+      "total_return_pct": -1.57,
+      "cagr_pct": -0.53,
+      "max_drawdown_pct": 9.88,
+      "sharpe_ratio": -0.06,
+      "trades": 247,
+      "win_rate_pct": 39.7,
+      "profit_factor": 1.01,
+      "expectancy_pct": 0.03,
+      "avg_hold_bars": 6.6,
+      "top_symbol": "000060",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 1265.6,
+      "avg_l2_cci_universe": 137.1,
+      "avg_ranked_universe": 10.0,
+      "avg_daily_buy_signals": 1.17,
+      "universe_stats": {
+        "universe_days": 739,
+        "avg_daily_universe": 9.97,
+        "median_daily_universe": 10.0,
+        "min_daily_universe": 1,
+        "max_daily_universe": 10,
+        "zero_universe_days": 0,
+        "avg_daily_buy_signals": 1.17,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": 115.88,
+          "median": 219.48,
+          "p75": 266.94,
+          "max": 300.0
+        },
+        "entry_cci_gt_0_pct": 95.1,
+        "entry_open_gap_pct": {
+          "p25": -0.89,
+          "median": 0.0,
+          "p75": 1.35,
+          "max": 14.1
+        },
+        "gap_gt_2pct": {
+          "count": 49,
+          "win_pct": 32.7,
+          "avg_ret_pct": -2.69
+        },
+        "gap_le_2pct": {
+          "count": 198,
+          "win_pct": 41.4,
+          "avg_ret_pct": 0.7
+        },
+        "hold_le_1bar_pct": 42.5,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 40,
+            "win_pct": 0.0,
+            "avg_ret_pct": -13.27,
+            "avg_hold_bars": 6.2,
+            "net_pnl_sum": -2555088.51
+          },
+          "cci_trend_break": {
+            "count": 3,
+            "win_pct": 0.0,
+            "avg_ret_pct": -7.77,
+            "avg_hold_bars": 11.3,
+            "net_pnl_sum": -120348.17
+          },
+          "time_stop": {
+            "count": 22,
+            "win_pct": 59.1,
+            "avg_ret_pct": 7.01,
+            "avg_hold_bars": 21.0,
+            "net_pnl_sum": 570959.87
+          },
+          "tp1_partial": {
+            "count": 119,
+            "win_pct": 46.2,
+            "avg_ret_pct": 0.19,
+            "avg_hold_bars": 1.4,
+            "net_pnl_sum": 133095.59
+          },
+          "trailing_stop": {
+            "count": 63,
+            "win_pct": 47.6,
+            "avg_ret_pct": 6.1,
+            "avg_hold_bars": 11.4,
+            "net_pnl_sum": 1706540.94
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 814427.41
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "Abl4-Inv-sync9-inst20b",
+      "strategy_id": "abl_investor_sync9_inst20b",
+      "fingerprint": "56f4f2eb8f9f",
+      "capital": 50000000,
+      "cost_mult": 1.0,
+      "total_return_pct": -5.91,
+      "cagr_pct": -2.02,
+      "max_drawdown_pct": 9.9,
+      "sharpe_ratio": -0.35,
+      "trades": 250,
+      "win_rate_pct": 39.6,
+      "profit_factor": 0.98,
+      "expectancy_pct": -0.08,
+      "avg_hold_bars": 6.8,
+      "top_symbol": "000060",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 944.7,
+      "avg_l2_cci_universe": 95.2,
+      "avg_ranked_universe": 9.9,
+      "avg_daily_buy_signals": 1.06,
+      "universe_stats": {
+        "universe_days": 739,
+        "avg_daily_universe": 9.95,
+        "median_daily_universe": 10.0,
+        "min_daily_universe": 1,
+        "max_daily_universe": 10,
+        "zero_universe_days": 0,
+        "avg_daily_buy_signals": 1.06,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": 84.56,
+          "median": 191.49,
+          "p75": 260.82,
+          "max": 300.0
+        },
+        "entry_cci_gt_0_pct": 95.2,
+        "entry_open_gap_pct": {
+          "p25": -0.75,
+          "median": 0.11,
+          "p75": 1.79,
+          "max": 16.96
+        },
+        "gap_gt_2pct": {
+          "count": 54,
+          "win_pct": 27.8,
+          "avg_ret_pct": -2.9
+        },
+        "gap_le_2pct": {
+          "count": 196,
+          "win_pct": 42.9,
+          "avg_ret_pct": 0.7
+        },
+        "hold_le_1bar_pct": 40.4,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 37,
+            "win_pct": 0.0,
+            "avg_ret_pct": -13.32,
+            "avg_hold_bars": 6.2,
+            "net_pnl_sum": -11826032.33
+          },
+          "cci_trend_break": {
+            "count": 1,
+            "win_pct": 0.0,
+            "avg_ret_pct": -3.78,
+            "avg_hold_bars": 12.0,
+            "net_pnl_sum": -85442.13
+          },
+          "time_stop": {
+            "count": 27,
+            "win_pct": 59.3,
+            "avg_ret_pct": 9.67,
+            "avg_hold_bars": 21.0,
+            "net_pnl_sum": 4483290.04
+          },
+          "tp1_partial": {
+            "count": 121,
+            "win_pct": 49.6,
+            "avg_ret_pct": 0.71,
+            "avg_hold_bars": 1.8,
+            "net_pnl_sum": 1503998.05
+          },
+          "trailing_stop": {
+            "count": 64,
+            "win_pct": 35.9,
+            "avg_ret_pct": 2.02,
+            "avg_hold_bars": 10.6,
+            "net_pnl_sum": 2755469.91
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 2214863.78
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "Abl4-Inv-sync9-bal10b",
+      "strategy_id": "abl_investor_sync9_bal10b",
+      "fingerprint": "6cbae3ad45f6",
+      "capital": 50000000,
+      "cost_mult": 1.0,
+      "total_return_pct": 0.06,
+      "cagr_pct": 0.02,
+      "max_drawdown_pct": 9.61,
+      "sharpe_ratio": 0.03,
+      "trades": 247,
+      "win_rate_pct": 40.1,
+      "profit_factor": 1.04,
+      "expectancy_pct": 0.18,
+      "avg_hold_bars": 6.6,
+      "top_symbol": "000060",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 1265.6,
+      "avg_l2_cci_universe": 115.9,
+      "avg_ranked_universe": 10.0,
+      "avg_daily_buy_signals": 1.17,
+      "universe_stats": {
+        "universe_days": 739,
+        "avg_daily_universe": 9.96,
+        "median_daily_universe": 10.0,
+        "min_daily_universe": 1,
+        "max_daily_universe": 10,
+        "zero_universe_days": 0,
+        "avg_daily_buy_signals": 1.17,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": 103.28,
+          "median": 219.48,
+          "p75": 276.35,
+          "max": 300.0
+        },
+        "entry_cci_gt_0_pct": 95.1,
+        "entry_open_gap_pct": {
+          "p25": -0.97,
+          "median": 0.0,
+          "p75": 1.36,
+          "max": 14.1
+        },
+        "gap_gt_2pct": {
+          "count": 49,
+          "win_pct": 32.7,
+          "avg_ret_pct": -2.09
+        },
+        "gap_le_2pct": {
+          "count": 198,
+          "win_pct": 41.9,
+          "avg_ret_pct": 0.74
+        },
+        "hold_le_1bar_pct": 42.5,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 42,
+            "win_pct": 0.0,
+            "avg_ret_pct": -13.0,
+            "avg_hold_bars": 6.2,
+            "net_pnl_sum": -13493094.75
+          },
+          "cci_trend_break": {
+            "count": 2,
+            "win_pct": 0.0,
+            "avg_ret_pct": -6.95,
+            "avg_hold_bars": 12.5,
+            "net_pnl_sum": -272289.32
+          },
+          "time_stop": {
+            "count": 21,
+            "win_pct": 61.9,
+            "avg_ret_pct": 9.05,
+            "avg_hold_bars": 21.0,
+            "net_pnl_sum": 3958465.72
+          },
+          "tp1_partial": {
+            "count": 119,
+            "win_pct": 48.7,
+            "avg_ret_pct": 0.6,
+            "avg_hold_bars": 1.5,
+            "net_pnl_sum": 1441968.87
+          },
+          "trailing_stop": {
+            "count": 63,
+            "win_pct": 44.4,
+            "avg_ret_pct": 5.44,
+            "avg_hold_bars": 11.6,
+            "net_pnl_sum": 7898890.73
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 5600634.43
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "Abl4-Inv-sync9-ret5b",
+      "strategy_id": "abl_investor_sync9_ret5b",
+      "fingerprint": "560a47144f42",
+      "capital": 50000000,
+      "cost_mult": 1.0,
+      "total_return_pct": -4.72,
+      "cagr_pct": -1.61,
+      "max_drawdown_pct": 9.27,
+      "sharpe_ratio": -0.24,
+      "trades": 269,
+      "win_rate_pct": 36.1,
+      "profit_factor": 0.99,
+      "expectancy_pct": -0.05,
+      "avg_hold_bars": 6.1,
+      "top_symbol": "000060",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 1583.9,
+      "avg_l2_cci_universe": 133.0,
+      "avg_ranked_universe": 10.0,
+      "avg_daily_buy_signals": 1.23,
+      "universe_stats": {
+        "universe_days": 739,
+        "avg_daily_universe": 9.97,
+        "median_daily_universe": 10.0,
+        "min_daily_universe": 1,
+        "max_daily_universe": 10,
+        "zero_universe_days": 0,
+        "avg_daily_buy_signals": 1.23,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": 96.99,
+          "median": 206.92,
+          "p75": 266.94,
+          "max": 300.0
+        },
+        "entry_cci_gt_0_pct": 95.2,
+        "entry_open_gap_pct": {
+          "p25": -0.68,
+          "median": 0.1,
+          "p75": 2.25,
+          "max": 15.48
+        },
+        "gap_gt_2pct": {
+          "count": 69,
+          "win_pct": 26.1,
+          "avg_ret_pct": -4.03
+        },
+        "gap_le_2pct": {
+          "count": 200,
+          "win_pct": 39.5,
+          "avg_ret_pct": 1.32
+        },
+        "hold_le_1bar_pct": 43.5,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 54,
+            "win_pct": 0.0,
+            "avg_ret_pct": -13.19,
+            "avg_hold_bars": 5.5,
+            "net_pnl_sum": -16604947.32
+          },
+          "cci_trend_break": {
+            "count": 3,
+            "win_pct": 0.0,
+            "avg_ret_pct": -5.71,
+            "avg_hold_bars": 10.3,
+            "net_pnl_sum": -315030.26
+          },
+          "time_stop": {
+            "count": 18,
+            "win_pct": 55.6,
+            "avg_ret_pct": 11.57,
+            "avg_hold_bars": 21.0,
+            "net_pnl_sum": 2743575.08
+          },
+          "tp1_partial": {
+            "count": 128,
+            "win_pct": 43.8,
+            "avg_ret_pct": 0.47,
+            "avg_hold_bars": 1.5,
+            "net_pnl_sum": 1503196.03
+          },
+          "trailing_stop": {
+            "count": 66,
+            "win_pct": 47.0,
+            "avg_ret_pct": 6.76,
+            "avg_hold_bars": 11.1,
+            "net_pnl_sum": 9846666.2
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 5600221.08
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "Abl4-Inv-sync9-bal-2x",
+      "strategy_id": "abl_investor_sync9",
+      "fingerprint": "393c3b4a5470",
+      "capital": 50000000,
+      "cost_mult": 2.0,
+      "total_return_pct": -9.92,
+      "cagr_pct": -3.45,
+      "max_drawdown_pct": 12.54,
+      "sharpe_ratio": -0.53,
+      "trades": 248,
+      "win_rate_pct": 37.1,
+      "profit_factor": 0.86,
+      "expectancy_pct": -0.64,
+      "avg_hold_bars": 6.6,
+      "top_symbol": "000060",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 1265.6,
+      "avg_l2_cci_universe": 115.9,
+      "avg_ranked_universe": 10.0,
+      "avg_daily_buy_signals": 1.17,
+      "universe_stats": {
+        "universe_days": 739,
+        "avg_daily_universe": 9.96,
+        "median_daily_universe": 10.0,
+        "min_daily_universe": 1,
+        "max_daily_universe": 10,
+        "zero_universe_days": 0,
+        "avg_daily_buy_signals": 1.17,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": 103.28,
+          "median": 221.83,
+          "p75": 278.14,
+          "max": 300.0
+        },
+        "entry_cci_gt_0_pct": 95.2,
+        "entry_open_gap_pct": {
+          "p25": -1.04,
+          "median": 0.0,
+          "p75": 1.34,
+          "max": 20.74
+        },
+        "gap_gt_2pct": {
+          "count": 48,
+          "win_pct": 31.2,
+          "avg_ret_pct": -3.01
+        },
+        "gap_le_2pct": {
+          "count": 200,
+          "win_pct": 38.5,
+          "avg_ret_pct": -0.07
+        },
+        "hold_le_1bar_pct": 42.7,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 42,
+            "win_pct": 0.0,
+            "avg_ret_pct": -13.78,
+            "avg_hold_bars": 6.0,
+            "net_pnl_sum": -14255026.57
+          },
+          "cci_trend_break": {
+            "count": 2,
+            "win_pct": 0.0,
+            "avg_ret_pct": -7.55,
+            "avg_hold_bars": 12.5,
+            "net_pnl_sum": -277329.09
+          },
+          "time_stop": {
+            "count": 21,
+            "win_pct": 61.9,
+            "avg_ret_pct": 8.35,
+            "avg_hold_bars": 21.0,
+            "net_pnl_sum": 3554735.49
+          },
+          "tp1_partial": {
+            "count": 119,
+            "win_pct": 42.9,
+            "avg_ret_pct": -0.17,
+            "avg_hold_bars": 1.5,
+            "net_pnl_sum": -572977.67
+          },
+          "trailing_stop": {
+            "count": 64,
+            "win_pct": 43.8,
+            "avg_ret_pct": 4.37,
+            "avg_hold_bars": 11.5,
+            "net_pnl_sum": 6168082.93
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 1811294.08
+      },
+      "invariants_ok": true
+    },
+    {
+      "name": "Abl4-Inv-sync9-bal-10M",
+      "strategy_id": "abl_investor_sync9",
+      "fingerprint": "393c3b4a5470",
+      "capital": 10000000,
+      "cost_mult": 1.0,
+      "total_return_pct": -1.86,
+      "cagr_pct": -0.63,
+      "max_drawdown_pct": 9.89,
+      "sharpe_ratio": -0.07,
+      "trades": 248,
+      "win_rate_pct": 40.3,
+      "profit_factor": 1.01,
+      "expectancy_pct": 0.06,
+      "avg_hold_bars": 6.6,
+      "top_symbol": "000060",
+      "top_symbol_pnl_share_pct": 0.0,
+      "avg_l1_universe": 1265.6,
+      "avg_l2_cci_universe": 115.9,
+      "avg_ranked_universe": 10.0,
+      "avg_daily_buy_signals": 1.17,
+      "universe_stats": {
+        "universe_days": 739,
+        "avg_daily_universe": 9.96,
+        "median_daily_universe": 10.0,
+        "min_daily_universe": 1,
+        "max_daily_universe": 10,
+        "zero_universe_days": 0,
+        "avg_daily_buy_signals": 1.17,
+        "gap_skipped_count": 0,
+        "delisted_forced_exits": 0
+      },
+      "entry_diagnostics": {
+        "entry_cci_fast": {
+          "p25": 103.28,
+          "median": 218.4,
+          "p75": 266.94,
+          "max": 300.0
+        },
+        "entry_cci_gt_0_pct": 95.2,
+        "entry_open_gap_pct": {
+          "p25": -0.89,
+          "median": 0.0,
+          "p75": 1.34,
+          "max": 14.1
+        },
+        "gap_gt_2pct": {
+          "count": 49,
+          "win_pct": 32.7,
+          "avg_ret_pct": -2.69
+        },
+        "gap_le_2pct": {
+          "count": 199,
+          "win_pct": 42.2,
+          "avg_ret_pct": 0.74
+        },
+        "hold_le_1bar_pct": 42.3,
+        "gap_skipped_count": 0,
+        "exit_reasons": {
+          "atr_stop": {
+            "count": 41,
+            "win_pct": 0.0,
+            "avg_ret_pct": -13.08,
+            "avg_hold_bars": 6.1,
+            "net_pnl_sum": -2629855.61
+          },
+          "cci_trend_break": {
+            "count": 3,
+            "win_pct": 0.0,
+            "avg_ret_pct": -7.77,
+            "avg_hold_bars": 11.3,
+            "net_pnl_sum": -120081.38
+          },
+          "time_stop": {
+            "count": 21,
+            "win_pct": 61.9,
+            "avg_ret_pct": 7.58,
+            "avg_hold_bars": 21.0,
+            "net_pnl_sum": 590537.0
+          },
+          "tp1_partial": {
+            "count": 119,
+            "win_pct": 47.1,
+            "avg_ret_pct": 0.25,
+            "avg_hold_bars": 1.4,
+            "net_pnl_sum": 154959.92
+          },
+          "trailing_stop": {
+            "count": 64,
+            "win_pct": 48.4,
+            "avg_ret_pct": 6.02,
+            "avg_hold_bars": 11.5,
+            "net_pnl_sum": 1711193.88
+          }
+        },
+        "tp1_cohort_net_pnl_sum": 862067.12
+      },
+      "invariants_ok": true
+    }
+  ]
+}

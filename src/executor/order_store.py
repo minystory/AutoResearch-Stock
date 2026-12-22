@@ -101,13 +101,17 @@ class StoredOrder:
 
 @dataclass(frozen=True)
 class PositionMeta:
-    """보유 종목 진입일 및 메타데이터."""
+    """보유 종목 진입일 및 메타데이터 (TP1/트레일링 영속 상태 포함)."""
 
     code: str
     entry_date: date
     sector: str
     avg_price: int
     quantity: int
+    peak_close: float = 0.0
+    tp1_taken: bool = False
+    trail_level: float | None = None
+    entry_atr_pct: float | None = None
 
 
 class OrderStore:
@@ -170,10 +174,26 @@ class OrderStore:
                     sector TEXT NOT NULL DEFAULT '',
                     avg_price INTEGER NOT NULL DEFAULT 0,
                     quantity INTEGER NOT NULL DEFAULT 0,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    peak_close REAL NOT NULL DEFAULT 0.0,
+                    tp1_taken INTEGER NOT NULL DEFAULT 0,
+                    trail_level REAL,
+                    entry_atr_pct REAL
                 );
                 """
             )
+            existing_cols = {
+                str(r["name"]) for r in conn.execute("PRAGMA table_info(position_meta)").fetchall()
+            }
+            migrations = (
+                ("peak_close", "REAL NOT NULL DEFAULT 0.0"),
+                ("tp1_taken", "INTEGER NOT NULL DEFAULT 0"),
+                ("trail_level", "REAL"),
+                ("entry_atr_pct", "REAL"),
+            )
+            for col_name, col_def in migrations:
+                if col_name not in existing_cols:
+                    conn.execute(f"ALTER TABLE position_meta ADD COLUMN {col_name} {col_def}")
 
     # ── 신호 큐 영속 관리 ─────────────────────────────────────────────
 
@@ -347,14 +367,15 @@ class OrderStore:
     # ── 보유 종목 진입일(entry_date) 영속 관리 ────────────────────────
 
     def set_position_meta(self, meta: PositionMeta) -> None:
-        """보유 종목 진입일·섹터·평균가·수량을 저장(또는 갱신)한다."""
+        """보유 종목 진입일·섹터·평균가·수량 및 트레일링 상태를 저장(또는 갱신)한다."""
         now = datetime.now(UTC).isoformat()
         with self._connection() as conn:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO position_meta
-                    (code, entry_date, sector, avg_price, quantity, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                    (code, entry_date, sector, avg_price, quantity, updated_at,
+                     peak_close, tp1_taken, trail_level, entry_atr_pct)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     meta.code,
@@ -363,26 +384,48 @@ class OrderStore:
                     meta.avg_price,
                     meta.quantity,
                     now,
+                    meta.peak_close,
+                    int(meta.tp1_taken),
+                    meta.trail_level,
+                    meta.entry_atr_pct,
                 ),
             )
 
+    def update_position_trail_state(
+        self,
+        code: str,
+        *,
+        peak_close: float,
+        tp1_taken: bool,
+        trail_level: float | None,
+        entry_atr_pct: float | None,
+    ) -> bool:
+        """기존 position_meta 행의 트레일링 상태만 원자적으로 UPDATE한다 (S-01)."""
+        now = datetime.now(UTC).isoformat()
+        with self._connection() as conn:
+            cur = conn.execute(
+                """
+                UPDATE position_meta
+                SET peak_close = ?, tp1_taken = ?, trail_level = ?,
+                    entry_atr_pct = ?, updated_at = ?
+                WHERE code = ?
+                """,
+                (peak_close, int(tp1_taken), trail_level, entry_atr_pct, now, code),
+            )
+            return cur.rowcount > 0
+
     def get_position_meta(self, code: str) -> PositionMeta | None:
-        """종목별 영속 포지션 메타데이터(진입일 포함)를 조회한다."""
+        """종목별 영속 포지션 메타데이터(진입일·트레일 상태 포함)를 조회한다."""
         with self._connection() as conn:
             row = conn.execute(
-                "SELECT code, entry_date, sector, avg_price, quantity "
+                "SELECT code, entry_date, sector, avg_price, quantity, "
+                "peak_close, tp1_taken, trail_level, entry_atr_pct "
                 "FROM position_meta WHERE code = ?",
                 (code,),
             ).fetchone()
         if row is None:
             return None
-        return PositionMeta(
-            code=str(row["code"]),
-            entry_date=date.fromisoformat(str(row["entry_date"])),
-            sector=str(row["sector"]),
-            avg_price=int(row["avg_price"]),
-            quantity=int(row["quantity"]),
-        )
+        return _row_to_position_meta(row)
 
     def remove_position_meta(self, code: str) -> None:
         """청산된 종목의 포지션 메타데이터를 삭제한다."""
@@ -393,19 +436,25 @@ class OrderStore:
         """영속 저장된 전체 포지션 메타데이터를 반환한다."""
         with self._connection() as conn:
             rows = conn.execute(
-                "SELECT code, entry_date, sector, avg_price, quantity "
+                "SELECT code, entry_date, sector, avg_price, quantity, "
+                "peak_close, tp1_taken, trail_level, entry_atr_pct "
                 "FROM position_meta ORDER BY code"
             ).fetchall()
-        return [
-            PositionMeta(
-                code=str(r["code"]),
-                entry_date=date.fromisoformat(str(r["entry_date"])),
-                sector=str(r["sector"]),
-                avg_price=int(r["avg_price"]),
-                quantity=int(r["quantity"]),
-            )
-            for r in rows
-        ]
+        return [_row_to_position_meta(r) for r in rows]
+
+
+def _row_to_position_meta(row: sqlite3.Row) -> PositionMeta:
+    return PositionMeta(
+        code=str(row["code"]),
+        entry_date=date.fromisoformat(str(row["entry_date"])),
+        sector=str(row["sector"]),
+        avg_price=int(row["avg_price"]),
+        quantity=int(row["quantity"]),
+        peak_close=float(row["peak_close"] or 0.0),
+        tp1_taken=bool(row["tp1_taken"]),
+        trail_level=float(row["trail_level"]) if row["trail_level"] is not None else None,
+        entry_atr_pct=float(row["entry_atr_pct"]) if row["entry_atr_pct"] is not None else None,
+    )
 
 
 def _row_to_order(row: sqlite3.Row) -> StoredOrder:

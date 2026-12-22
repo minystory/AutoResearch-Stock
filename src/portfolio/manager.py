@@ -9,6 +9,7 @@ allow it.
 from __future__ import annotations
 
 import logging
+import math
 from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
@@ -160,8 +161,8 @@ class PortfolioManager:
                 self._guard.record(key, result.order_id)
         return result
 
-    async def exit(self, code: str) -> OrderResult | None:
-        """Exit a position. Returns None if no position exists."""
+    async def exit(self, code: str, *, sell_ratio: float = 1.0) -> OrderResult | None:
+        """Exit a position (full or partial via sell_ratio). Returns None if no position exists."""
         try:
             positions = await self._broker.get_positions()
         except (KISApiError, httpx.HTTPError):
@@ -172,6 +173,19 @@ class PortfolioManager:
             logger.info("exit skipped for %s: no open position", code)
             return None
 
+        sell_qty = pos.quantity
+        is_partial = False
+        if (
+            isinstance(sell_ratio, (int, float))
+            and not isinstance(sell_ratio, bool)
+            and math.isfinite(sell_ratio)
+            and 0.0 < float(sell_ratio) < 1.0
+        ):
+            floored = int(pos.quantity * float(sell_ratio))
+            if 1 <= floored < pos.quantity:
+                sell_qty = floored
+                is_partial = True
+
         key = None
         if self._guard is not None:
             key = self._guard.make_key(_today_kst(), code, OrderSide.SELL)
@@ -180,14 +194,15 @@ class PortfolioManager:
                 return None
 
         result = await self._broker.place_sell_order(
-            code, pos.quantity, pos.current_price or pos.avg_price
+            code, sell_qty, pos.current_price or pos.avg_price
         )
         if result is not None and result.status not in (
             OrderStatusKind.REJECTED,
             OrderStatusKind.CANCELLED,
         ):
-            # 주문 성공 후에만 섹터 매핑 해제 및 멱등 키 기록을 수행한다.
-            self._sectors.pop(code, None)
+            # 부분 매도 시 섹터 매핑 유지, 전량 매도 시에만 해제한다.
+            if not is_partial:
+                self._sectors.pop(code, None)
             if key is not None and self._guard is not None:
                 self._guard.record(key, result.order_id)
         return result

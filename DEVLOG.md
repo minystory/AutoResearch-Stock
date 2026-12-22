@@ -2,6 +2,52 @@
 
 ---
 
+## [2026-12-22] 작업자: AI Agent — 실전/페이퍼 스케줄러 TP1 + 트레일링 스탑 연동 (`S-01~S-05` 반영)
+
+### 변경 파일
+- `src/rule_engine/exit.py` — `ExitReason` 말미에 `TP1_PARTIAL`, `TRAILING_STOP` 추가(기존 우선순위 인덱스 호환 유지), `ExitSignal.sell_ratio: float = 1.0`, `PositionTrailState`, 순수 함수 `evaluate_exit_with_trail()` 추가(TP1 활성 시 Priority 2 `_check_take_profit` 대체 — `S-04`, `S-05`)
+- `src/executor/order_store.py` — `PositionMeta` 트레일 4개 필드 추가, 기존 SQLite DB 안전 컬럼 마이그레이션(`ALTER TABLE`), `set_position_meta()` 4개 컬럼 보존 + `update_position_trail_state()` 전용 `UPDATE` 분리(`S-01`)
+- `src/portfolio/manager.py` — `exit(code, *, sell_ratio=1.0)` 부분 매도(`math.isfinite` 및 `(0, 1)` 가드, `floor==0`/무효 값 전량 fail-safe, 부분 매도 시 `self._sectors[code]` 유지 — `S-03`)
+- `src/executor/scheduler.py` — `Signal.sell_ratio`, `ExecutionScheduler.__init__(tp1_sell_ratio, trail_atr_mult)` fail-closed 검증 및 `order_store=None`/`meta=None` 경고(`S-02`), `evaluate_and_queue()` 상태 영속 갱신, `execute_queued()` `sell_ratio` 전달
+- `tests/test_scheduler_trailing_tp1.py` (신규) — 마이그레이션·`UPDATE` 영속성, 부분 매도 섹터 유지·`floor==0` fail-safe, `TP1_PARTIAL` 우선순위·단조 상향 트레일링, 재시작 시뮬레이션 이중 발동 차단 테스트
+
+### 사이드 이펙트 검토
+- [x] `pytest tests/test_scheduler_trailing_tp1.py tests/test_rule_exit.py tests/test_phase2_execution_safety.py tests/test_stop_retry.py -q --no-cov`: **22 passed** (`1.00s`)
+- [x] `mypy src/rule_engine/exit.py src/executor/order_store.py src/portfolio/manager.py src/executor/scheduler.py --ignore-missing-imports`: **Success: no issues found in 4 source files**
+- [x] 보호 파일(`cci_tuned_fr_b60_defensive.json`, `experiment_ledger.jsonl`) 및 `OOS(2024+)` 무변경
+
+---
+
+## [2026-12-22] 작업자: AI Agent — Stage 7 TP1 50% 부분 익절 + 잔량 트레일링 스탑 구현 및 IS-Val 검증
+
+### 변경 파일
+- `trading_engine/src/trading_engine/strategy_def/schemas.py` — `CciTuningParameters`에 `tp1_sell_ratio: float | None = None`, `trail_atr_mult: float | None = None` 추가
+- `trading_engine/src/trading_engine/strategy_def/loader.py` — 허용 키 등록, `_opt_float` 파싱, `_validate_tp1_and_trail()` fail-closed 조합 검증 추가
+- `trading_engine/src/trading_engine/strategy/models.py` — `Signal`, `ExitDecision` 말미에 `sell_ratio: float = 1.0` 추가
+- `trading_engine/src/trading_engine/strategy/context.py` — `StrategyContext` 말미에 `entry_timestamp: datetime | None = None` 추가
+- `trading_engine/src/trading_engine/strategy/engine.py` — `StrategyEngine.on_bar()`에서 `sell_ratio=exit_decision.sell_ratio` 전달
+- `trading_engine/src/trading_engine/strategy/cci_tuned.py` — `_PositionTrailState` 래치(`entry_key`, `peak_close`, `tp1_taken`, `trail_level: float | None = None`), 진입 식별자 교체 GC, 기본값(`None`) 무상태 0-diff, TP1 1회 래치·단조 상향 트레일링·`current_price > 0`/ATR 결측 가드·TP1 단독 fallback 전량 익절
+- `trading_engine/src/trading_engine/backtest/engine.py` — `Trade.roundtrip_net_pnl: Money | None = None` 추가, 부분 수량 정수 `floor(pos.quantity * sell_ratio)`(`floor==0`/무효 비율 전량 fail-safe), 부분 체결 시 메타 유지·매수 수수료 비례 안분·`on_trade_closed` 미호출, 최종 체결 시 `roundtrip_net_pnl` 누적 및 `on_trade_closed` 호출
+- `trading_engine/scripts/run_cci_tuned_study.py` — `--tp1-sell-ratio`·`--trail-atr-mult` CLI 옵션(`IS-Val` winner만 오버라이드 및 재검증), `entry_timestamp` 공급, `_should_lockout_on_close()` 헬퍼 분리(`roundtrip_net_pnl` 우선 + 기존 사유 규칙 유지), `exit_reasons[*].net_pnl_sum` 및 `tp1_cohort_net_pnl_sum` 집계
+- `trading_engine/tests/test_trailing_tp1_split.py` (신규) — 로더·정책·엔진·러너 헬퍼 단위/통합 테스트 21건
+- `trading_engine/configs/strategies/cci_tuned_fr_b60_tp1_trail.json` (신규) — `FR+B60` 기반 `tp1_sell_ratio=0.5`, `trail_atr_mult=2.0` opt-in 선언형 프리셋 (`cci_tuned_fr_b60_defensive.json` 동결 0-diff 보존)
+
+### 검증 및 `IS-Val (2021~2023)` 비교 결과
+- `IS-Train` 선정 winner 동일: `['Abl4-Inv-hook', 'Abl4-Inv-sync9']` (0-diff 확인)
+- `Abl4-Inv-hook-bal10b`: `-29.95% / MDD 32.05% / SR -1.42` → **`+1.14% / MDD 9.60% / SR +0.09`** (`tp1_cohort_net_pnl_sum=+5,783,493.44`)
+- `Abl4-Inv-sync9-bal10b`: `-29.91% / MDD 32.01% / SR -1.42` → **`+0.06% / MDD 9.61% / SR +0.03`** (`tp1_cohort_net_pnl_sum=+5,600,634.43`)
+- `Abl4-Inv-hook-bal-2x` (비용 2배): `-45.34% / MDD 46.73% / SR -2.41` → **`-8.92% / MDD 12.44% / SR -0.48`**
+- 청산 사유 `net_pnl_sum` (`Abl4-Inv-hook-bal10b` B안): `atr_stop` 41건(`-13.18M`), `cci_trend_break` 2건(`-0.27M`), `time_stop` 21건(`+4.00M`), `tp1_partial` 119건(`+1.53M`), `trailing_stop` 63건(`+7.99M`)
+- 리포트: `trading_engine/reports/tmp_tp1_base.json`, `trading_engine/reports/tmp_tp1_trail.json`
+
+### 사이드 이펙트 검토
+- [x] `pytest trading_engine/tests -q`: **288 passed** (`test_trailing_tp1_split.py` 21 passed 포함)
+- [x] `ruff check --no-cache` (수정·신규 8개 파일): **All checks passed!** *(기저 `strategy/engine.py` 미사용 import 2건 무변경)*
+- [x] `mypy --ignore-missing-imports` (7개 소스 파일): 신규/수정 라인 **0 errors** *(기저 `models.py`·`context.py` `type-arg` 4건 무변경)*
+- [x] 전 실행 `invariants_ok=True`, `OOS(2024+)` 미로드, `experiment_ledger.jsonl` 및 `cci_tuned_fr_b60_defensive.json` 무변경
+
+---
+
 ## [2026-12-21] 작업자: AI Agent — 손절 미체결 정정/재호가 루프, `FR+B60` 프리셋 동결 및 원격 푸시
 
 ### 변경 파일

@@ -11,6 +11,8 @@ The highest-priority exit that triggers is returned. If none trigger, return Non
 """
 from __future__ import annotations
 
+import math
+from dataclasses import dataclass
 from datetime import date
 from enum import Enum
 from typing import NamedTuple
@@ -29,6 +31,18 @@ class ExitReason(Enum):
     TREND_EXHAUST = "trend_exhaust"
     EARLY_FAIL = "early_fail"
     PORTFOLIO_STOP = "portfolio_stop"
+    TP1_PARTIAL = "tp1_partial"
+    TRAILING_STOP = "trailing_stop"
+
+
+@dataclass(frozen=True)
+class PositionTrailState:
+    """보유 포지션별 TP1 래치 및 트레일링 스탑 상태 (영속화 대상)."""
+
+    peak_close: float = 0.0
+    tp1_taken: bool = False
+    trail_level: float | None = None
+    entry_atr_pct: float | None = None
 
 
 class Position(NamedTuple):
@@ -46,6 +60,7 @@ class ExitSignal(NamedTuple):
 
     reason: ExitReason
     exit_price: int
+    sell_ratio: float = 1.0
 
 
 def evaluate_exit(
@@ -104,6 +119,108 @@ def evaluate_exit(
         return te
 
     return None
+
+
+def evaluate_exit_with_trail(  # noqa: PLR0911, PLR0913
+    position: Position,
+    features: pd.DataFrame,
+    trail_state: PositionTrailState | None,
+    *,
+    tp1_sell_ratio: float,
+    trail_atr_mult: float | None = None,
+    cci_exit: float = 100.0,
+    min_hold_bars_for_tp: int = 1,
+    hold_limit: int = 20,
+    sl_pct: float = 0.03,
+    cci_period: int = 9,
+    atr_mult_sl: float = 2.0,
+    entry_type: str = "OVERSOLD",
+    adx_at_entry: float = 0.0,
+    days_held: int = 0,
+    fixed_sl_only: bool = False,
+    trading_bars_time_stop: bool = True,
+) -> tuple[ExitSignal | None, PositionTrailState]:
+    """TP1 부분 익절 + 단조 상향 트레일링 청산 판정 (순수 함수, 기존 evaluate_exit 무변경).
+
+    TP1 활성 시 Priority 2 기존 `_check_take_profit`을 TP1/트레일링 분기로 대체한다 (S-04).
+    """
+    state = trail_state or PositionTrailState()
+    if len(features) < 60:
+        return None, state
+
+    current_price = position.current_price or int(features["close"].iloc[-1])
+    entry_price = position.entry_price
+    atr_val = _get_atr(features)
+
+    # entry_atr_pct 최초 캡처 및 peak_close 갱신 (종가 양수 전제)
+    entry_atr_pct = state.entry_atr_pct
+    if entry_atr_pct is None and atr_val is not None and atr_val > 0 and entry_price > 0:
+        entry_atr_pct = atr_val / entry_price
+    peak_close = state.peak_close
+    if peak_close <= 0.0:
+        peak_close = float(max(entry_price, current_price))
+    elif current_price > 0:
+        peak_close = max(peak_close, float(current_price))
+
+    next_state = PositionTrailState(
+        peak_close=peak_close,
+        tp1_taken=state.tp1_taken,
+        trail_level=state.trail_level,
+        entry_atr_pct=entry_atr_pct,
+    )
+
+    # Priority 1: Stop-loss (전량)
+    sl = _check_stop_loss(
+        current_price, entry_price, features, atr_val, atr_mult_sl, sl_pct, cci_period, fixed_sl_only
+    )
+    if sl is not None:
+        return sl, next_state
+
+    # Priority 2: TP1 부분 익절 / 잔량 트레일링 스탑 (기존 _check_take_profit 대체)
+    if entry_price > 0 and current_price > 0 and math.isfinite(tp1_sell_ratio):
+        cci_vals = cci(features, period=cci_period)
+        latest_cci = cci_vals.iloc[-1]
+        cci_ok = not pd.isna(latest_cci) and float(latest_cci) > cci_exit
+        if not next_state.tp1_taken:
+            if days_held >= min_hold_bars_for_tp and cci_ok:
+                next_state = PositionTrailState(
+                    peak_close=peak_close,
+                    tp1_taken=True,
+                    trail_level=next_state.trail_level,
+                    entry_atr_pct=entry_atr_pct,
+                )
+                return ExitSignal(ExitReason.TP1_PARTIAL, current_price, sell_ratio=tp1_sell_ratio), next_state
+        elif trail_atr_mult is not None and trail_atr_mult > 0.0:
+            atr_ref = (
+                entry_atr_pct
+                if (entry_atr_pct is not None and entry_atr_pct > 0.0)
+                else ((atr_val / entry_price) if (atr_val is not None and atr_val > 0.0) else None)
+            )
+            if atr_ref is not None and atr_ref > 0.0:
+                cand = peak_close - trail_atr_mult * atr_ref * float(entry_price)
+                new_level = cand if next_state.trail_level is None else max(next_state.trail_level, cand)
+                next_state = PositionTrailState(
+                    peak_close=peak_close,
+                    tp1_taken=True,
+                    trail_level=new_level,
+                    entry_atr_pct=entry_atr_pct,
+                )
+                if float(current_price) <= new_level:
+                    return ExitSignal(ExitReason.TRAILING_STOP, current_price, sell_ratio=1.0), next_state
+        elif days_held >= min_hold_bars_for_tp and cci_ok:
+            return ExitSignal(ExitReason.TAKE_PROFIT, current_price, sell_ratio=1.0), next_state
+
+    # Priority 3: Time stop
+    ts = _check_time_stop(position, features, hold_limit, trading_bars=trading_bars_time_stop)
+    if ts is not None:
+        return ts, next_state
+
+    # Priority 4: Trend exhaustion
+    te = _check_trend_exhaust(features, cci_period, entry_type, adx_at_entry, days_held)
+    if te is not None:
+        return te, next_state
+
+    return None, next_state
 
 
 # ── Individual exit checks ──────────────────────────────────────────
