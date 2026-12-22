@@ -145,4 +145,4 @@ if _is_real_account:
 1. **Stage 2-A (완료)**: `entry.py` 모순 제거·함수 진입부 `DeprecationWarning`, `exit.py` `TREND_EXHAUST` 스킵·`TP1_BAILOUT`, `scheduler.py` `FILLED`/`PARTIAL` 엄격 커밋.
 2. **Stage 2-B**: `src/executor/v2_strategy_adapter.py` 구현 + `stop_lockout`/영속 큐 + 이중 실계좌 차단 가드.
 3. **Stage 2-C**: `tests/test_v2_ssot_parity.py` (Track P1 + P2) 통과 및 레거시 테스트 `@pytest.mark.legacy` 분리.
-4. **Stage 2-D**: 모든 엔트리포인트 전환 완료 및 참조 0건 확인 후 `src/rule_engine/` 격리/폐기.
+4. **Stage 2-D (완료 — 삭제 금지, 실전 경계 격리·연구용 레거시 동결)**: 전수 감사 결과(`git grep -n "rule_engine" src/ scripts/ tests/ trading_engine/`) `src/rule_engine/`은 **40개 이상 파일(약 75곳)**에서 `ExitReason`·`factor_library`·`s003_proxy` 등을 공유하므로 물리 삭제하지 않고 연구 호환 레거시로 동결합니다. 대신 AST 기반 정적 가드 테스트(`tests/test_no_legacy_rule_engine_in_live.py`)로 `src/executor/`(`scheduler.py` 레거시 호환 제외) 및 `src/broker/` 내 `src.rule_engine` import **0건**을 강제합니다.

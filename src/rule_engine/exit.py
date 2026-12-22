@@ -1,5 +1,8 @@
 """
-AutoResearchStock — Exit rule engine: 4 exit types with priority ordering.
+AutoResearchStock — Exit rule engine (LEGACY_RULE_ENGINE — 연구 호환 동결, ADR-040).
+
+주의: 실전 신규 연동에는 `trading_engine/`(V2) SSOT 및 `V2StrategyAdapter`를 사용합니다.
+이 모듈은 `ExitReason` 등 연구·백테스트·테스트 호환을 위해 삭제하지 않고 동결 유지합니다.
 
 Exit priority (highest to lowest):
   1. Stop-loss     — CCI(9) < -150 or price < MA20 * 0.93

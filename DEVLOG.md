@@ -2,6 +2,19 @@
 
 ---
 
+## [2026-12-23] 작업자: AI Agent — Stage 2-D 실전 경계 정적 가드 및 `src/rule_engine/` 연구 레거시 동결
+
+### 변경 파일
+- `tests/test_no_legacy_rule_engine_in_live.py` (신규) — AST 기반 정적 가드: `src/executor/`(`scheduler.py` 레거시 호환 제외) 및 `src/broker/` 내 `src.rule_engine` import **0건** 강제
+- `src/rule_engine/exit.py` — 상단 docstring `LEGACY_RULE_ENGINE` 동결 안내 추가 *(로직 무변경)*
+- `docs/superpowers/specs/2026-12-22-live-engine-ssot-unification.md` — §6 Stage 2-D 전수 감사 결과(40+ 파일/약 75곳) 및 삭제 대신 격리·동결 결정 반영
+
+### 사이드 이펙트 검토
+- [x] `pytest tests/test_no_legacy_rule_engine_in_live.py tests/test_v2_ssot_parity.py -q --no-cov`: **11 passed** (`7.65s`), `ruff check`: **All checks passed!**
+- [x] 보호 파일(`experiment_ledger.jsonl` `n_trials=53`, `cci_tuned_fr_b60_defensive.json`, `src/regime/core_regime.py`) **0줄 변경**, `OOS(2024+)` 미로드
+
+---
+
 ## [2026-12-23] 작업자: AI Agent — Stage 2-C 공개 트레일 API 및 `ExecutionScheduler` SSOT 배선
 
 ### 변경 파일
