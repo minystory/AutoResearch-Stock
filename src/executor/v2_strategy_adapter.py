@@ -1,0 +1,460 @@
+"""V2 SSOT 실전/페이퍼 전략 어댑터 (Stage 2-B, ADR-040).
+
+역할 경계:
+- `V2StrategyAdapter`: `FeatureEngine` -> `CoreRegimeEngine` -> `StrategyEngine`
+  -> `trading_engine.RiskManager` (유일한 주문 수량 결정권자) -> `OrderIntent` 산출.
+- `trading_engine.execution.live_bridge.LiveExecutionBridge`: 기존 재사용(지정가/체결 역매핑).
+- `OrderStore`: `signal_queue`, `orders`, `position_meta`, `stop_lockout` 영속 정본.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Protocol
+
+import pandas as pd
+from trading_engine.common import Side
+from trading_engine.execution.execution_models import OrderIntent
+from trading_engine.execution.live_bridge import LiveExecutionBridge, LiveOrderOutcome, LiveOrderStatus
+from trading_engine.risk.risk_manager import RiskManager
+from trading_engine.risk.risk_models import (
+    MarketSnapshot,
+    ProposedOrder,
+    RiskCheckRequest,
+    RiskConfig,
+)
+from trading_engine.strategy.cci_tuned import create_cci_tuned
+from trading_engine.strategy.context import StrategyContext
+from trading_engine.strategy.models import MarketState, SignalAction
+from trading_engine.strategy_def.loader import strategy_definition_fingerprint
+from trading_engine.strategy_def.schemas import StrategyDefinition
+
+from src.core.settings import get_settings
+from src.executor.order_store import OrderStore, StoredOrderState
+from src.regime.core_regime import CoreRegimeConfig, EngineRegime, evaluate_series
+
+logger = logging.getLogger("autoresearchstock.executor.v2_adapter")
+
+# Stage 2 PASS 검증을 통과한 전략 config_fingerprint 화이트리스트 (기본 비어 있음 -> fail-closed)
+STAGE2_PASSED_WHITELIST: frozenset[str] = frozenset()
+
+
+class MarketDataFeed(Protocol):
+    """매일 15:45 시점 2,800+종목 <= D 확정 일봉을 로컬 배치 저장소에서 공급."""
+
+    def load_daily_bars(
+        self,
+        *,
+        as_of: date,
+        warmup_bars: int = 120,
+    ) -> dict[str, pd.DataFrame]: ...
+
+    def load_benchmark_bars(self, *, as_of: date, symbol: str = "102110") -> pd.DataFrame: ...
+
+
+def enforce_real_account_safety(
+    broker: object,
+    *,
+    using_v2_ssot_bridge: bool,
+    strategy_fingerprint: str = "",
+    allow_real_trading: bool = False,
+    tp1_enabled: bool = False,
+    order_store: OrderStore | None = None,
+    account_type_override: str | None = None,
+) -> None:
+    """이중 실계좌 차단 + PAPER_ONLY / Stage 2 PASS 화이트리스트 fail-closed 가드."""
+    acct = (
+        account_type_override
+        if account_type_override is not None
+        else get_settings().kis_account_type
+    )
+    is_real = acct.strip().lower() == "real" or not getattr(broker, "is_paper", False)
+    if not is_real:
+        return
+    if not using_v2_ssot_bridge:
+        raise RuntimeError(
+            "SAFETY BLOCK: Legacy src/rule_engine/ is forbidden on real account."
+        )
+    if tp1_enabled and order_store is None:
+        raise RuntimeError(
+            "SAFETY BLOCK: TP1/trailing requires persistent OrderStore on real account."
+        )
+    if not (allow_real_trading and strategy_fingerprint in STAGE2_PASSED_WHITELIST):
+        raise RuntimeError(
+            f"SAFETY BLOCK: Strategy {strategy_fingerprint[:12]} is PAPER_ONLY "
+            "(Stage 2 PASS whitelist + allow_real_trading=True required)."
+        )
+
+
+def map_engine_regime_to_market_state(state: EngineRegime) -> MarketState:
+    """`CoreRegimeEngine` 국면을 V2 `MarketState`로 매핑한다."""
+    if state in (EngineRegime.CRISIS, EngineRegime.BEAR):
+        return MarketState.TREND_DOWN
+    if state == EngineRegime.STRESS:
+        return MarketState.HIGH_VOLATILITY
+    if state == EngineRegime.NORMAL_TREND:
+        return MarketState.TREND_UP
+    if state == EngineRegime.NORMAL_RANGE:
+        return MarketState.RANGE
+    return MarketState.UNKNOWN
+
+
+@dataclass(frozen=True)
+class AdapterDecision:
+    """단일 종목·일자의 V2 어댑터 산출 결과."""
+
+    symbol: str
+    as_of: date
+    action: SignalAction
+    reason: str
+    market_state: MarketState
+    intent: OrderIntent | None = None
+    sell_ratio: float = 1.0
+    is_tp1_partial: bool = False
+    reference_price: Decimal = Decimal("0")
+
+
+class V2StrategyAdapter:
+    """trading_engine V2 결정 계층과 기존 `LiveExecutionBridge`/`OrderStore`를 연결."""
+
+    def __init__(
+        self,
+        definition: StrategyDefinition,
+        *,
+        order_store: OrderStore,
+        bridge: LiveExecutionBridge,
+        broker: object,
+        allow_real_trading: bool = False,
+        account_type_override: str | None = None,
+    ) -> None:
+        self._def = definition
+        self._fingerprint: str = str(strategy_definition_fingerprint(definition))
+        tp1_on = definition.cci_tuning.tp1_sell_ratio is not None
+        enforce_real_account_safety(
+            broker,
+            using_v2_ssot_bridge=True,
+            strategy_fingerprint=self._fingerprint,
+            allow_real_trading=allow_real_trading,
+            tp1_enabled=tp1_on,
+            order_store=order_store,
+            account_type_override=account_type_override,
+        )
+        self._store = order_store
+        self._bridge = bridge
+        self._strategy = create_cci_tuned(definition.cci_tuning)
+        s = definition.sizing
+        self._risk = RiskManager(
+            config=RiskConfig(
+                max_position_pct=Decimal(str(s.max_position_pct)),
+                max_order_pct=Decimal(str(s.max_position_pct)),
+                max_total_invested_pct=Decimal(str(s.max_total_invested_pct)),
+                min_cash_pct=Decimal(str(s.min_cash_pct)),
+                max_positions=s.slot_count,
+            )
+        )
+
+    @property
+    def fingerprint(self) -> str:
+        return self._fingerprint
+
+    def evaluate_regime(
+        self,
+        bench_df: pd.DataFrame,
+        as_of: date,
+        *,
+        enable_fast_reclaim: bool = True,
+        breadth_60: pd.Series | None = None,
+    ) -> tuple[EngineRegime, MarketState, float, float]:
+        """기준 지수(<= as_of)로 레짐·MarketState·max_gross_exposure·forced_reduce_pct 반환."""
+        sub = bench_df.copy()
+        sub.index = pd.to_datetime(sub.index).tz_localize(None).normalize()
+        sub = sub.loc[sub.index <= pd.Timestamp(as_of)].sort_index()
+        snaps = evaluate_series(
+            sub,
+            cfg=CoreRegimeConfig(enable_fast_reclaim=enable_fast_reclaim),
+            breadth_60=breadth_60,
+        )
+        if not snaps:
+            return EngineRegime.UNKNOWN, MarketState.UNKNOWN, 0.0, 0.0
+        latest = snaps[-1]
+        return (
+            latest.state,
+            map_engine_regime_to_market_state(latest.state),
+            float(latest.max_gross_exposure),
+            float(latest.forced_reduce_pct),
+        )
+
+    def _compute_atr_risk_qty(
+        self,
+        *,
+        equity: Decimal,
+        cash: Decimal,
+        price: Decimal,
+        atr_pct: float | None,
+        adtv_20: float | None,
+        exposure_scale: float,
+    ) -> Decimal:
+        """유일한 주문 수량 결정권자: ATR 리스크 예산 -> trading_engine.RiskManager 검증."""
+        if price <= 0 or equity <= 0 or exposure_scale <= 0:
+            return Decimal("0")
+        s = self._def.sizing
+        c = self._def.cci_tuning
+        u = self._def.universe
+        atr_eff = atr_pct if (atr_pct is not None and math.isfinite(atr_pct) and atr_pct > 0) else s.min_stop_pct
+        stop_dist = max(c.atr_stop_mult * atr_eff, s.min_stop_pct)
+        target_budget = equity * Decimal(str(s.risk_per_trade_pct / stop_dist))
+        max_pos_budget = equity * Decimal(str(s.max_position_pct))
+        max_cash_budget = max(Decimal("0"), cash - equity * Decimal(str(s.min_cash_pct)))
+        part_cap = (
+            Decimal(str(adtv_20 * u.participation_cap))
+            if adtv_20 is not None and math.isfinite(adtv_20) and adtv_20 > 0
+            else max_pos_budget
+        )
+        scale = Decimal(str(min(1.0, max(0.0, exposure_scale))))
+        budget = min(target_budget, max_pos_budget, part_cap, max_cash_budget) * scale
+        qty = int(budget / (price * Decimal("1.003")))
+        return Decimal(max(0, qty))
+
+    def evaluate_symbol(  # noqa: PLR0913
+        self,
+        *,
+        symbol: str,
+        ts: datetime,
+        market_state: MarketState,
+        forced_reduce_pct: float,
+        exposure_scale: float,
+        features: dict[str, object],
+        current_price: float,
+        equity: Decimal,
+        cash: Decimal,
+        position_qty: Decimal = Decimal("0"),
+        entry_price: float = 0.0,
+        entry_timestamp: datetime | None = None,
+        bars_since_entry: int = 0,
+        adtv_20: float | None = None,
+        atr_pct: float | None = None,
+        allow_new_buy: bool = True,
+        position_count: int = 0,
+    ) -> AdapterDecision:
+        """단일 종목에 대해 V2 SSOT 전략 + RiskManager 기반 결정을 산출."""
+        as_of = ts.date()
+        # CRISIS 강제청산 최우선
+        if forced_reduce_pct >= 1.0 and position_qty > 0:
+            intent = OrderIntent(
+                order_id=f"{symbol}-CRISIS-{ts.isoformat()}",
+                symbol=symbol,
+                side=Side.SELL,
+                quantity=position_qty,
+            )
+            return AdapterDecision(
+                symbol=symbol,
+                as_of=as_of,
+                action=SignalAction.SELL,
+                reason="crisis_liquidation",
+                market_state=market_state,
+                intent=intent,
+                sell_ratio=1.0,
+                reference_price=Decimal(str(round(current_price))),
+            )
+
+        # 보유 포지션 없는 상태에서 락아웃 / Reconciler 차단 확인
+        if position_qty <= 0:
+            if not allow_new_buy:
+                return AdapterDecision(symbol, as_of, SignalAction.HOLD, "reconciler_blocked", market_state)
+            if symbol in self._store.list_active_lockouts(as_of):
+                return AdapterDecision(symbol, as_of, SignalAction.HOLD, "stop_lockout", market_state)
+
+        # 보유 포지션 평가 전 OrderStore.position_meta 트레일 상태 복원 (S2B-02)
+        meta_before = None
+        if position_qty > 0:
+            meta_before = self._store.get_position_meta(symbol)
+            if meta_before is not None and (
+                self._def.cci_tuning.tp1_sell_ratio is not None
+                or self._def.cci_tuning.trail_atr_mult is not None
+            ):
+                exit_policy = getattr(self._strategy, "_exit", None)
+                trail_states = getattr(exit_policy, "_trail_states", None)
+                if isinstance(trail_states, dict) and symbol not in trail_states:
+                    from trading_engine.strategy.cci_tuned import _PositionTrailState  # noqa: PLC0415
+
+                    entry_key: datetime | float = (
+                        entry_timestamp if entry_timestamp is not None else entry_price
+                    )
+                    init_peak = (
+                        meta_before.peak_close
+                        if meta_before.peak_close > 0.0
+                        else max(entry_price, current_price)
+                    )
+                    trail_states[symbol] = _PositionTrailState(
+                        entry_key=entry_key,
+                        peak_close=init_peak,
+                        tp1_taken=meta_before.tp1_taken,
+                        trail_level=meta_before.trail_level,
+                    )
+
+        ctx = StrategyContext(
+            timestamp=ts,
+            symbol=symbol,
+            market_state=market_state,
+            position_held=position_qty > 0,
+            bars_since_entry=bars_since_entry,
+            has_sufficient_history=True,
+            features=features,
+            entry_price=entry_price,
+            current_price=current_price,
+            entry_timestamp=entry_timestamp,
+        )
+        sig = self._strategy.on_bar(ctx)
+        # 갱신된 peak_close/trail_level/entry_atr_pct만 영속 저장 (tp1_taken은 commit_tp1_if_filled 전용)
+        if meta_before is not None:
+            exit_policy = getattr(self._strategy, "_exit", None)
+            trail_states = getattr(exit_policy, "_trail_states", None)
+            st = trail_states.get(symbol) if isinstance(trail_states, dict) else None
+            if st is not None:
+                raw_entry_atr = features.get("entry_atr_pct")
+                fallback_atr = (
+                    float(raw_entry_atr)
+                    if isinstance(raw_entry_atr, (int, float)) and not isinstance(raw_entry_atr, bool)
+                    else None
+                )
+                self._store.update_position_trail_state(
+                    symbol,
+                    peak_close=st.peak_close,
+                    tp1_taken=meta_before.tp1_taken,
+                    trail_level=st.trail_level,
+                    entry_atr_pct=(
+                        meta_before.entry_atr_pct
+                        if meta_before.entry_atr_pct is not None
+                        else fallback_atr
+                    ),
+                )
+        ref_px = Decimal(str(round(current_price))) if current_price > 0 else Decimal("0")
+
+        if sig.action == SignalAction.SELL and position_qty > 0:
+            raw_ratio = float(getattr(sig, "sell_ratio", 1.0))
+            sell_qty = position_qty
+            if math.isfinite(raw_ratio) and 0.0 < raw_ratio < 1.0:
+                floored = int(position_qty * Decimal(str(raw_ratio)))
+                if 1 <= floored < position_qty:
+                    sell_qty = Decimal(floored)
+            is_tp1 = sig.reason.startswith("tp1_partial:")
+            intent = OrderIntent(
+                order_id=f"{symbol}-S-{ts.isoformat()}",
+                symbol=symbol,
+                side=Side.SELL,
+                quantity=sell_qty,
+            )
+            return AdapterDecision(
+                symbol=symbol,
+                as_of=as_of,
+                action=SignalAction.SELL,
+                reason=sig.reason,
+                market_state=market_state,
+                intent=intent,
+                sell_ratio=raw_ratio,
+                is_tp1_partial=is_tp1,
+                reference_price=ref_px,
+            )
+
+        if sig.action == SignalAction.BUY and position_qty <= 0 and ref_px > 0:
+            base_qty = self._compute_atr_risk_qty(
+                equity=equity,
+                cash=cash,
+                price=ref_px,
+                atr_pct=atr_pct,
+                adtv_20=adtv_20,
+                exposure_scale=exposure_scale,
+            )
+            if base_qty <= 0:
+                return AdapterDecision(symbol, as_of, SignalAction.HOLD, "zero_sized_qty", market_state)
+            from trading_engine.portfolio.portfolio_snapshot import PortfolioSnapshot  # noqa: PLC0415
+
+            snap = PortfolioSnapshot(
+                timestamp=ts,
+                cash=cash,
+                equity=equity,
+                realized_pnl=Decimal("0"),
+                unrealized_pnl=Decimal("0"),
+                total_exposure=max(Decimal("0"), equity - cash),
+                position_count=position_count,
+                peak_equity=equity,
+                drawdown=Decimal("0"),
+            )
+            chk = self._risk.evaluate(
+                RiskCheckRequest(
+                    order=ProposedOrder(
+                        symbol=symbol,
+                        side=Side.BUY,
+                        quantity=base_qty,
+                        estimated_price=ref_px,
+                        current_symbol_exposure=Decimal("0"),
+                    ),
+                    portfolio=snap,
+                    market=MarketSnapshot(symbol=symbol, last_price=ref_px),
+                    risk_config=self._risk.config,
+                )
+            )
+            if not chk.approved or chk.approved_quantity <= 0:
+                return AdapterDecision(symbol, as_of, SignalAction.HOLD, "risk_rejected", market_state)
+            intent = OrderIntent(
+                order_id=f"{symbol}-B-{ts.isoformat()}",
+                symbol=symbol,
+                side=Side.BUY,
+                quantity=chk.approved_quantity,
+            )
+            return AdapterDecision(
+                symbol=symbol,
+                as_of=as_of,
+                action=SignalAction.BUY,
+                reason=sig.reason,
+                market_state=market_state,
+                intent=intent,
+                reference_price=ref_px,
+            )
+
+        return AdapterDecision(symbol, as_of, SignalAction.HOLD, sig.reason, market_state)
+
+    async def submit_decision(self, decision: AdapterDecision, *, ts: datetime | None = None) -> LiveOrderOutcome | None:
+        """기존 `LiveExecutionBridge`를 재사용해 주문 제출 + OrderStore 상태 기록 + TP1 체결 커밋."""
+        if decision.intent is None or decision.reference_price <= 0:
+            return None
+        from src.broker.base import OrderSide as BrokerOrderSide  # noqa: PLC0415
+
+        outcome = await self._bridge.submit_intent(
+            decision.intent,
+            decision.reference_price,
+            timestamp=ts,
+        )
+        if outcome.status == LiveOrderStatus.SKIPPED_ZERO_QTY:
+            return outcome
+
+        b_side = BrokerOrderSide.BUY if decision.intent.side == Side.BUY else BrokerOrderSide.SELL
+        order_id = outcome.broker_order_id or decision.intent.order_id
+        self._store.create_order(
+            order_id=order_id,
+            code=decision.symbol,
+            side=b_side,
+            quantity=outcome.submitted_qty,
+            price=outcome.limit_price,
+            state=StoredOrderState.SUBMITTED,
+        )
+        if outcome.status == LiveOrderStatus.FILLED:
+            self._store.transition_order(
+                order_id, StoredOrderState.FILLED, filled_quantity=outcome.submitted_qty
+            )
+        elif outcome.status == LiveOrderStatus.PARTIAL and outcome.fill is not None:
+            self._store.transition_order(
+                order_id, StoredOrderState.PARTIAL, filled_quantity=int(outcome.fill.quantity)
+            )
+        elif outcome.status == LiveOrderStatus.CANCELLED:
+            self._store.transition_order(order_id, StoredOrderState.CANCELLED)
+        elif outcome.status == LiveOrderStatus.REJECTED:
+            self._store.transition_order(order_id, StoredOrderState.FAILED)
+
+        if decision.is_tp1_partial:
+            self._store.commit_tp1_if_filled(decision.symbol, order_id)
+        return outcome

@@ -2,6 +2,20 @@
 
 ---
 
+## [2026-12-22] 작업자: AI Agent — Stage 2-B V2 SSOT 어댑터 구현 및 패리티 검증
+
+### 변경 파일
+- `src/executor/v2_strategy_adapter.py` (신규) — `V2StrategyAdapter`(`CoreRegimeEngine` → `StrategyEngine` → `trading_engine.RiskManager` 단일 수량 결정권 → `OrderIntent`, 기존 `LiveExecutionBridge` 재사용), `MarketDataFeed` Protocol, `STAGE2_PASSED_WHITELIST` & 이중 실계좌 fail-closed 가드(`enforce_real_account_safety()`)
+- `src/executor/order_store.py` — `stop_lockout` SQLite 테이블(`set_stop_lockout` / `list_active_lockouts` / `remove_stop_lockout`) 및 `commit_tp1_if_filled()`(`FILLED` 또는 `PARTIAL(filled_quantity>0)` 한정 `tp1_taken=True` 커밋) 추가
+- `tests/test_v2_ssot_parity.py` (신규) — 이중 실계좌 차단·`PAPER_ONLY` 화이트리스트, `stop_lockout`/`commit_tp1_if_filled`, Track P1(실데이터 `IS` 60거래일 슬라이스 `0-diff`), Track P2(합성 전 분기 + `Day 20/40` 재시작 `0-diff`)
+
+### 사이드 이펙트 검토
+- [x] `pytest tests/test_v2_ssot_parity.py tests/test_phase2_execution_safety.py tests/test_scheduler_trailing_tp1.py -q --no-cov`: **23 passed** (`8.25s`)
+- [x] `mypy src/executor/v2_strategy_adapter.py src/executor/order_store.py --ignore-missing-imports`: 수정/신규 2개 파일 **0 errors** *(기저 `src/research/agent.py:103,156`, `src/regime/state.py:137` `type-arg` 3건 무변경)*
+- [x] 보호 파일(`experiment_ledger.jsonl` `n_trials=53`, `cci_tuned_fr_b60_defensive.json`, `src/regime/core_regime.py`) **0줄 변경**, `OOS(2024+)` 미로드
+
+---
+
 ## [2026-12-22] 작업자: AI Agent — Track 1 마감(Phase 1 TDD + 설계서 v2.0) & Track 2 0-Trial Step0 (A/B) 완료
 
 ### Track 1 (Phase 1 최종 마감 + Phase 2 설계서 v2.0)

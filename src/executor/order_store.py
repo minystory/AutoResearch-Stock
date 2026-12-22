@@ -180,6 +180,12 @@ class OrderStore:
                     trail_level REAL,
                     entry_atr_pct REAL
                 );
+                CREATE TABLE IF NOT EXISTS stop_lockout (
+                    code TEXT PRIMARY KEY,
+                    lockout_until_date TEXT NOT NULL,
+                    reason TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
             existing_cols = {
@@ -441,6 +447,63 @@ class OrderStore:
                 "FROM position_meta ORDER BY code"
             ).fetchall()
         return [_row_to_position_meta(r) for r in rows]
+
+    # ── 손절/추세붕괴 5거래일 락아웃 영속 관리 (SSOT v2.0) ────────────
+
+    def set_stop_lockout(
+        self,
+        code: str,
+        lockout_until_date: date,
+        reason: str = "",
+    ) -> None:
+        """종목별 재진입 금지 만료일을 영속 저장한다."""
+        now = datetime.now(UTC).isoformat()
+        with self._connection() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO stop_lockout
+                    (code, lockout_until_date, reason, updated_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (code, lockout_until_date.isoformat(), reason, now),
+            )
+
+    def list_active_lockouts(self, as_of: date) -> set[str]:
+        """기준일(as_of) 시점에 아직 만료되지 않은(lockout_until > as_of) 종목 집합."""
+        with self._connection() as conn:
+            rows = conn.execute(
+                "SELECT code FROM stop_lockout WHERE lockout_until_date > ?",
+                (as_of.isoformat(),),
+            ).fetchall()
+        return {str(r["code"]) for r in rows}
+
+    def remove_stop_lockout(self, code: str) -> None:
+        """종목별 락아웃 레코드를 제거한다."""
+        with self._connection() as conn:
+            conn.execute("DELETE FROM stop_lockout WHERE code = ?", (code,))
+
+    def commit_tp1_if_filled(self, code: str, order_id: str) -> bool:
+        """주문 상태 머신이 FILLED 또는 PARTIAL(filled_quantity>0)일 때만 tp1_taken=True 커밋."""
+        now = datetime.now(UTC).isoformat()
+        with self._connection(immediate=True) as conn:
+            ord_row = conn.execute(
+                "SELECT state, filled_quantity FROM orders WHERE order_id = ?",
+                (order_id,),
+            ).fetchone()
+            if ord_row is None:
+                return False
+            st = StoredOrderState(str(ord_row["state"]))
+            filled_qty = int(ord_row["filled_quantity"])
+            confirmed = st == StoredOrderState.FILLED or (
+                st == StoredOrderState.PARTIAL and filled_qty > 0
+            )
+            if not confirmed:
+                return False
+            cur = conn.execute(
+                "UPDATE position_meta SET tp1_taken = 1, updated_at = ? WHERE code = ?",
+                (now, code),
+            )
+            return cur.rowcount > 0
 
 
 def _row_to_position_meta(row: sqlite3.Row) -> PositionMeta:
