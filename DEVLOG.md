@@ -2,6 +2,23 @@
 
 ---
 
+## [2026-12-23] 작업자: AI Agent — Stage 2-C 공개 트레일 API 및 `ExecutionScheduler` SSOT 배선
+
+### 변경 파일
+- `trading_engine/src/trading_engine/strategy/cci_tuned.py` — `CciTunedExitPolicy` 공개 `get_trail_state()` / `restore_trail_state()` 추가 (`R-2C-01`, 동작 `0-diff`)
+- `trading_engine/src/trading_engine/strategy/engine.py` — `StrategyEngine.exit_policy` 읽기 전용 프로퍼티 추가 (`R-2C-01`)
+- `src/executor/v2_strategy_adapter.py` — 내부 `_strategy._exit._trail_states` 직접 접근 제거(공개 API 전환), `canonical_entry_timestamp()` UTC 자정 정규화 헬퍼 추가 (`R-2C-02`, `P2C-03`)
+- `src/executor/scheduler.py` — 선택적 `v2_adapter`/`allow_real_trading`/`account_type_override` 추가, 지연 import로 `enforce_real_account_safety()` 배선(`P2C-02`), `submit_v2_decisions()` 추가 (`R-2C-04`)
+- `tests/test_v2_ssot_parity.py` — 공개 트레일 API 왕복·`canonical_entry_timestamp` UTC·`ExecutionScheduler` 실계좌 레거시 차단 및 `submit_v2_decisions` 테스트 추가
+
+### 사이드 이펙트 검토
+- [x] 루트 8개 스위트: **85 passed, 1 pre-existing fail** (`tests/test_rule_exit.py::TestEvaluateExit::test_time_stop_triggers_after_hold_limit` — 레거시 `evaluate_exit()` 무변경 항목)
+- [x] `trading_engine/tests`: **292 passed** (`4.55s`)
+- [x] `mypy src/executor/v2_strategy_adapter.py src/executor/scheduler.py src/executor/order_store.py --ignore-missing-imports`: 수정 3개 파일 **0 errors** *(기저 `src/research/agent.py:103,156`, `src/regime/state.py:137` `type-arg` 3건 무변경)*
+- [x] 보호 파일(`experiment_ledger.jsonl` `n_trials=53`, `cci_tuned_fr_b60_defensive.json`, `src/regime/core_regime.py`) **0줄 변경**, `OOS(2024+)` 미로드
+
+---
+
 ## [2026-12-22] 작업자: AI Agent — Stage 2-B V2 SSOT 어댑터 구현 및 패리티 검증
 
 ### 변경 파일

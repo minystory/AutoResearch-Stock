@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from typing import TYPE_CHECKING
 
 import pandas as pd
 
@@ -35,6 +36,9 @@ from src.rule_engine.exit import (
     evaluate_exit,
     evaluate_exit_with_trail,
 )
+
+if TYPE_CHECKING:
+    from src.executor.v2_strategy_adapter import AdapterDecision, V2StrategyAdapter
 
 logger = logging.getLogger("autoresearchstock.executor")
 
@@ -100,6 +104,9 @@ class ExecutionScheduler:
         trail_atr_mult: float | None = None,
         tp1_require_net_profit: bool = False,
         tp1_cost_buffer_pct: float = 0.008,
+        v2_adapter: V2StrategyAdapter | None = None,
+        allow_real_trading: bool = False,
+        account_type_override: str | None = None,
     ) -> None:
         if not (0.0 < stop_loss_pct < 1.0):
             raise ValueError(f"stop_loss_pct must be in (0, 1): {stop_loss_pct}")
@@ -110,6 +117,28 @@ class ExecutionScheduler:
         if trail_atr_mult is not None and (tp1_sell_ratio is None or tp1_sell_ratio == 1.0):
             raise ValueError(
                 "trail_atr_mult requires tp1_sell_ratio in (0, 1)"
+            )
+        # P2C-02: 지연 import로 trading_engine 미설정 환경에서도 레거시 테스트 격리
+        from src.core.settings import get_settings  # noqa: PLC0415
+
+        eff_acct = (
+            account_type_override
+            if account_type_override is not None
+            else get_settings().kis_account_type
+        )
+        if v2_adapter is not None or eff_acct.strip().lower() == "real":
+            from src.executor.v2_strategy_adapter import (  # noqa: PLC0415
+                enforce_real_account_safety,
+            )
+
+            enforce_real_account_safety(
+                broker,
+                using_v2_ssot_bridge=(v2_adapter is not None),
+                strategy_fingerprint=(v2_adapter.fingerprint if v2_adapter is not None else ""),
+                allow_real_trading=allow_real_trading,
+                tp1_enabled=(tp1_sell_ratio is not None and tp1_sell_ratio < 1.0),
+                order_store=order_store,
+                account_type_override=eff_acct,
             )
         if tp1_sell_ratio is not None and tp1_sell_ratio < 1.0 and order_store is None:
             logger.warning(
@@ -125,6 +154,7 @@ class ExecutionScheduler:
         self._trail_atr_mult = trail_atr_mult
         self._tp1_require_net_profit = tp1_require_net_profit
         self._tp1_cost_buffer_pct = tp1_cost_buffer_pct
+        self._v2_adapter = v2_adapter
         self._queue = SignalQueue()
         self._execution_log: list[OrderResult] = []
         self._rejected_log: list[OrderResult] = []
@@ -410,6 +440,22 @@ class ExecutionScheduler:
                 sum(1 for r in results if r.side == OrderSide.SELL),
             )
         return results
+
+    async def submit_v2_decisions(
+        self,
+        decisions: list[AdapterDecision],
+        *,
+        ts: datetime | None = None,
+    ) -> list[object]:
+        """V2 SSOT 어댑터 결정을 기존 LiveExecutionBridge 경유로 집행한다 (R-2C-04)."""
+        if self._v2_adapter is None:
+            raise RuntimeError("v2_adapter is not configured on ExecutionScheduler")
+        outcomes: list[object] = []
+        for dec in decisions:
+            out = await self._v2_adapter.submit_decision(dec, ts=ts)
+            if out is not None:
+                outcomes.append(out)
+        return outcomes
 
     @property
     def queue(self) -> SignalQueue:

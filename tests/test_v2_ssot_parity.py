@@ -28,6 +28,7 @@ from src.broker.base import OrderResult, OrderSide, OrderStatusKind
 from src.executor.order_store import OrderStore, PositionMeta, StoredOrderState
 from src.executor.v2_strategy_adapter import (
     V2StrategyAdapter,
+    canonical_entry_timestamp,
     enforce_real_account_safety,
     map_engine_regime_to_market_state,
 )
@@ -371,3 +372,48 @@ class TestTrackP2SyntheticAndRestartParity:
             position_qty=Decimal("5"),
         )
         assert d_ts.reason.startswith("time_stop:")
+
+
+class TestStage2CPublicApiAndSchedulerWiring:
+    def test_public_trail_state_roundtrip_and_canonical_entry_ts(self) -> None:
+        from datetime import UTC
+
+        from trading_engine.strategy.cci_tuned import CciTunedExitPolicy
+        from trading_engine.strategy_def.schemas import CciTuningParameters
+
+        policy = CciTunedExitPolicy(CciTuningParameters(tp1_sell_ratio=0.5, trail_atr_mult=2.0))
+        assert policy.get_trail_state("005930") is None
+        ek = canonical_entry_timestamp(date(2022, 5, 2))
+        assert ek.tzinfo == UTC
+        policy.restore_trail_state(
+            "005930", entry_key=ek, peak_close=12000.0, tp1_taken=True, trail_level=11400.0
+        )
+        assert policy.get_trail_state("005930") == (ek, 12000.0, True, 11400.0)
+
+    @pytest.mark.asyncio
+    async def test_scheduler_blocks_real_legacy_and_submits_v2_decisions(
+        self, tmp_path: Path
+    ) -> None:
+        from src.executor.scheduler import ExecutionScheduler
+        from src.portfolio.manager import PortfolioManager
+
+        pm = PortfolioManager(AsyncMock())
+        with pytest.raises(RuntimeError, match="Legacy src/rule_engine"):
+            ExecutionScheduler(pm, _real_broker(), account_type_override="real")
+
+        defn = load_strategy_definition(_PRESET_PATH)
+        broker = AsyncMock()
+        broker.is_paper = True
+        store = OrderStore(tmp_path / "sched_v2.db")
+        adapter = V2StrategyAdapter(
+            defn,
+            order_store=store,
+            bridge=LiveExecutionBridge(broker),
+            broker=broker,
+            account_type_override="paper",
+        )
+        sched = ExecutionScheduler(
+            pm, broker, order_store=store, v2_adapter=adapter, account_type_override="paper"
+        )
+        out = await sched.submit_v2_decisions([])
+        assert out == []

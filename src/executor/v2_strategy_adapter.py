@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from typing import Protocol
 
@@ -38,6 +38,11 @@ from src.executor.order_store import OrderStore, StoredOrderState
 from src.regime.core_regime import CoreRegimeConfig, EngineRegime, evaluate_series
 
 logger = logging.getLogger("autoresearchstock.executor.v2_adapter")
+
+
+def canonical_entry_timestamp(entry_date: date) -> datetime:
+    """재시작 간 `entry_key` 일치를 위한 UTC 자정 정규화 진입 시각 (R-2C-02)."""
+    return datetime.combine(entry_date, time.min, tzinfo=UTC)
 
 # Stage 2 PASS 검증을 통과한 전략 config_fingerprint 화이트리스트 (기본 비어 있음 -> fail-closed)
 STAGE2_PASSED_WHITELIST: frozenset[str] = frozenset()
@@ -268,33 +273,38 @@ class V2StrategyAdapter:
             if symbol in self._store.list_active_lockouts(as_of):
                 return AdapterDecision(symbol, as_of, SignalAction.HOLD, "stop_lockout", market_state)
 
-        # 보유 포지션 평가 전 OrderStore.position_meta 트레일 상태 복원 (S2B-02)
+        # 보유 포지션 평가 전 OrderStore.position_meta 트레일 상태 복원 (S2B-02, R-2C-01 공개 API)
         meta_before = None
+        exit_policy = self._strategy.exit_policy
         if position_qty > 0:
             meta_before = self._store.get_position_meta(symbol)
-            if meta_before is not None and (
-                self._def.cci_tuning.tp1_sell_ratio is not None
-                or self._def.cci_tuning.trail_atr_mult is not None
+            if (
+                meta_before is not None
+                and hasattr(exit_policy, "get_trail_state")
+                and hasattr(exit_policy, "restore_trail_state")
+                and (
+                    self._def.cci_tuning.tp1_sell_ratio is not None
+                    or self._def.cci_tuning.trail_atr_mult is not None
+                )
+                and exit_policy.get_trail_state(symbol) is None
             ):
-                exit_policy = getattr(self._strategy, "_exit", None)
-                trail_states = getattr(exit_policy, "_trail_states", None)
-                if isinstance(trail_states, dict) and symbol not in trail_states:
-                    from trading_engine.strategy.cci_tuned import _PositionTrailState  # noqa: PLC0415
-
-                    entry_key: datetime | float = (
-                        entry_timestamp if entry_timestamp is not None else entry_price
-                    )
-                    init_peak = (
-                        meta_before.peak_close
-                        if meta_before.peak_close > 0.0
-                        else max(entry_price, current_price)
-                    )
-                    trail_states[symbol] = _PositionTrailState(
-                        entry_key=entry_key,
-                        peak_close=init_peak,
-                        tp1_taken=meta_before.tp1_taken,
-                        trail_level=meta_before.trail_level,
-                    )
+                entry_key: datetime | float = (
+                    entry_timestamp
+                    if entry_timestamp is not None
+                    else canonical_entry_timestamp(meta_before.entry_date)
+                )
+                init_peak = (
+                    meta_before.peak_close
+                    if meta_before.peak_close > 0.0
+                    else max(entry_price, current_price)
+                )
+                exit_policy.restore_trail_state(
+                    symbol,
+                    entry_key=entry_key,
+                    peak_close=init_peak,
+                    tp1_taken=meta_before.tp1_taken,
+                    trail_level=meta_before.trail_level,
+                )
 
         ctx = StrategyContext(
             timestamp=ts,
@@ -310,22 +320,22 @@ class V2StrategyAdapter:
         )
         sig = self._strategy.on_bar(ctx)
         # 갱신된 peak_close/trail_level/entry_atr_pct만 영속 저장 (tp1_taken은 commit_tp1_if_filled 전용)
-        if meta_before is not None:
-            exit_policy = getattr(self._strategy, "_exit", None)
-            trail_states = getattr(exit_policy, "_trail_states", None)
-            st = trail_states.get(symbol) if isinstance(trail_states, dict) else None
+        if meta_before is not None and hasattr(exit_policy, "get_trail_state"):
+            st = exit_policy.get_trail_state(symbol)
             if st is not None:
+                _, st_peak, _, st_level = st
                 raw_entry_atr = features.get("entry_atr_pct")
                 fallback_atr = (
                     float(raw_entry_atr)
-                    if isinstance(raw_entry_atr, (int, float)) and not isinstance(raw_entry_atr, bool)
+                    if isinstance(raw_entry_atr, (int, float))
+                    and not isinstance(raw_entry_atr, bool)
                     else None
                 )
                 self._store.update_position_trail_state(
                     symbol,
-                    peak_close=st.peak_close,
+                    peak_close=st_peak,
                     tp1_taken=meta_before.tp1_taken,
-                    trail_level=st.trail_level,
+                    trail_level=st_level,
                     entry_atr_pct=(
                         meta_before.entry_atr_pct
                         if meta_before.entry_atr_pct is not None

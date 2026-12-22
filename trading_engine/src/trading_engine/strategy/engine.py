@@ -105,6 +105,10 @@ class StrategyEngine:
         )
 
     @property
+    def exit_policy(self) -> ExitPolicy:
+        return self._exit
+
+    @property
     def events(self) -> list[StrategyEvent]:
         return list(self._events)
 

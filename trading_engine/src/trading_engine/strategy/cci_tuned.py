@@ -178,6 +178,30 @@ class CciTunedExitPolicy(ExitPolicy):
         self._min_stop_pct = max(0.0, min_stop_pct)
         self._trail_states: dict[str, _PositionTrailState] = {}
 
+    def get_trail_state(self, symbol: str) -> tuple[datetime | float, float, bool, float | None] | None:
+        """종목의 현재 TP1/트레일링 상태를 읽기 전용 튜플로 반환한다 (R-2C-01)."""
+        st = self._trail_states.get(symbol)
+        if st is None:
+            return None
+        return (st.entry_key, st.peak_close, st.tp1_taken, st.trail_level)
+
+    def restore_trail_state(
+        self,
+        symbol: str,
+        *,
+        entry_key: datetime | float,
+        peak_close: float,
+        tp1_taken: bool,
+        trail_level: float | None,
+    ) -> None:
+        """영속 저장소에서 복원한 TP1/트레일링 상태를 주입한다 (R-2C-01)."""
+        self._trail_states[symbol] = _PositionTrailState(
+            entry_key=entry_key,
+            peak_close=peak_close,
+            tp1_taken=tp1_taken,
+            trail_level=trail_level,
+        )
+
     def _get_or_init_trail_state(self, context: StrategyContext) -> _PositionTrailState:
         """진입 식별자 기반 상태를 반환한다. 식별자가 변경되면 기존 상태를 교체(GC)한다."""
         entry_key: datetime | float = (
