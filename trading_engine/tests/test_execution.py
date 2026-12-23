@@ -12,7 +12,11 @@ import pytest
 
 from trading_engine.common import ExecutionStatus, Side
 from trading_engine.execution.cost_model import (
+    KRX_RESEARCH_FEE_RATE,
+    KRX_RESEARCH_SLIPPAGE_RATE,
+    KRX_SELL_TAX_BY_YEAR,
     CostModel,
+    build_research_cost_model,
     calculate_fee,
     calculate_slippage_price,
     calculate_tax,
@@ -210,6 +214,24 @@ def test_cost_model_defaults() -> None:
     assert cm.fee_rate == Decimal("0.00015")
     assert cm.tax_rate == Decimal("0.0018")
     assert cm.slippage_rate == Decimal("0.0005")
+
+
+def test_build_research_cost_model_defaults_and_mult() -> None:
+    cm1 = build_research_cost_model()
+    assert cm1.fee_rate == KRX_RESEARCH_FEE_RATE == Decimal("0.00015")
+    assert cm1.slippage_rate == KRX_RESEARCH_SLIPPAGE_RATE == Decimal("0.002")
+    assert cm1.sell_tax_by_year == KRX_SELL_TAX_BY_YEAR
+
+    cm2 = build_research_cost_model(Decimal("2"))
+    assert cm2.fee_rate == Decimal("0.00030")
+    assert cm2.slippage_rate == Decimal("0.004")
+    assert cm2.resolve_tax_rate(2023) == Decimal("0.0040")
+
+
+@pytest.mark.parametrize("bad_mult", [Decimal("0"), Decimal("-1")])
+def test_build_research_cost_model_rejects_non_positive_mult(bad_mult: Decimal) -> None:
+    with pytest.raises(ValueError, match="cost_mult"):
+        build_research_cost_model(bad_mult)
 
 
 # ---------------------------------------------------------------------------

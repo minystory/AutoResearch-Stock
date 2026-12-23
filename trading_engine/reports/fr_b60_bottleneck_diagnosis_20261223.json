@@ -1,0 +1,832 @@
+{
+  "generated_at_kst": "2026-12-23",
+  "oos_sealed": true,
+  "zero_trial": true,
+  "preset": "cci_tuned_fr_b60_defensive.json",
+  "splits": {
+    "is_train_1x": {
+      "split": "is_train",
+      "cost_mult": 1.0,
+      "trading_days": 1167,
+      "metrics": {
+        "total_return_pct": 3.64,
+        "cagr_pct": 0.76,
+        "max_drawdown_pct": 8.4,
+        "sharpe_ratio": 0.25,
+        "trades": 147,
+        "win_rate_pct": 59.2,
+        "profit_factor": 1.29,
+        "expectancy_pct": 0.96,
+        "avg_hold_bars": 6.8,
+        "top_symbol": "014160",
+        "top_symbol_pnl_share_pct": 56.8
+      },
+      "invariants_ok": true,
+      "regime_state_days": {
+        "NORMAL_RANGE": 572,
+        "NORMAL_TREND": 79,
+        "STRESS": 154,
+        "BEAR": 359,
+        "CRISIS": 3
+      },
+      "vol_scalar_open": {
+        "mean": 0.95,
+        "p10": 0.8,
+        "median": 1.0,
+        "p90": 1.0
+      },
+      "funnel": {
+        "avg_l1": 981.27,
+        "avg_l2_pre_lockout": 90.52,
+        "avg_l2_post_lockout": 90.51,
+        "avg_ranked_top10": 9.86,
+        "avg_daily_buy_signals": 0.14,
+        "zero_universe_days": 4,
+        "l2_drop_reasons": {
+          "cci_oversold_3d_fail": 754880,
+          "ma20_slope_fail": 605448,
+          "stop_lockout": 10
+        },
+        "entry_checks_open_days": 6493,
+        "entry_pass_open_days": 158,
+        "entry_pass_rate_pct": 2.43,
+        "entry_fail_reasons": {
+          "cur_fast_gt_entry_max": 1744,
+          "rebound_or_confirm_fail": 4168,
+          "volume_ratio_lt_min": 4229,
+          "close_position_lt_min": 2398,
+          "prev_fast_gt_confirm": 324,
+          "cci_slow_lt_min": 80
+        },
+        "buy_reject_reasons": {
+          "halted_or_invalid_open": 1
+        }
+      },
+      "exposure_and_sizing": {
+        "gross_exposure_all_days_pct": {
+          "mean": 5.72,
+          "median": 0.0,
+          "p90": 18.99,
+          "max": 52.96
+        },
+        "gross_exposure_open_regime_pct": {
+          "mean": 9.61,
+          "median": 6.94,
+          "p90": 22.46,
+          "max": 52.96
+        },
+        "avg_positions_held": 0.87,
+        "slot_full_days": 11,
+        "sizing_calls": 150,
+        "sizing_blocked_regime": 0,
+        "sizing_zero_qty": 0,
+        "sizing_binding_counts": {
+          "target_atr_risk": 145,
+          "adtv_part_cap": 4,
+          "max_position_20pct": 1
+        },
+        "avg_pre_scale_budget_pct": 9.11,
+        "avg_post_scale_budget_pct": 7.35,
+        "avg_regime_scale": 0.79,
+        "avg_stop_dist_pct": 13.72
+      },
+      "exit_and_gap_overshoot": {
+        "atr_stop": {
+          "count": 15,
+          "net_pnl_krw": -7109162.0,
+          "avg_pnl_pct": -15.14,
+          "min_pnl_pct": -36.16,
+          "avg_nominal_stop_pct": 12.06,
+          "avg_overshoot_vs_nominal_pp": -3.08,
+          "p10_overshoot_pp": -8.97,
+          "worst_overshoot_pp": -21.01
+        },
+        "cci_overbought": {
+          "count": 122,
+          "net_pnl_krw": 12473269.0,
+          "avg_pnl_pct": 3.96,
+          "min_pnl_pct": -14.23,
+          "avg_nominal_stop_pct": 13.9,
+          "avg_overshoot_vs_nominal_pp": 17.86,
+          "p10_overshoot_pp": 6.6,
+          "worst_overshoot_pp": 1.84
+        },
+        "cci_trend_break": {
+          "count": 7,
+          "net_pnl_krw": -2426521.0,
+          "avg_pnl_pct": -10.84,
+          "min_pnl_pct": -16.95,
+          "avg_nominal_stop_pct": 11.85,
+          "avg_overshoot_vs_nominal_pp": 1.0,
+          "p10_overshoot_pp": 0.09,
+          "worst_overshoot_pp": -0.13
+        },
+        "time_stop": {
+          "count": 3,
+          "net_pnl_krw": -743098.0,
+          "avg_pnl_pct": -13.15,
+          "min_pnl_pct": -15.68,
+          "avg_nominal_stop_pct": 19.52,
+          "avg_overshoot_vs_nominal_pp": 6.36,
+          "p10_overshoot_pp": 1.35,
+          "worst_overshoot_pp": 0.44
+        }
+      },
+      "cost_breakdown": {
+        "fills": {
+          "buy": 149,
+          "sell": 147
+        },
+        "buy_fee": 78597.0,
+        "sell_fee": 78146.0,
+        "sell_tax": 1521834.0,
+        "buy_slippage": 1045870.0,
+        "sell_slippage": 1044041.0,
+        "total_cost_krw": 3768488.0,
+        "total_cost_pct_of_capital": 7.54,
+        "fee_pct_of_capital": 0.31,
+        "tax_pct_of_capital": 3.04,
+        "slippage_pct_of_capital": 4.18
+      },
+      "concentration": {
+        "total_realized_krw": 2194488.0,
+        "top1_symbol": "014160",
+        "top1_krw": 1245708.0,
+        "top3_krw": 2873938.0,
+        "top5_krw": 4354747.0,
+        "ex_top1_krw": 948780.0,
+        "ex_top3_krw": -679450.0,
+        "ex_top5_krw": -2160259.0
+      }
+    },
+    "is_train_2x": {
+      "split": "is_train",
+      "cost_mult": 2.0,
+      "trading_days": 1167,
+      "metrics": {
+        "total_return_pct": -4.14,
+        "cagr_pct": -0.89,
+        "max_drawdown_pct": 13.55,
+        "sharpe_ratio": -0.26,
+        "trades": 147,
+        "win_rate_pct": 51.0,
+        "profit_factor": 1.06,
+        "expectancy_pct": 0.24,
+        "avg_hold_bars": 6.8,
+        "top_symbol": "014160",
+        "top_symbol_pnl_share_pct": 0.0
+      },
+      "invariants_ok": true,
+      "regime_state_days": {
+        "NORMAL_RANGE": 572,
+        "NORMAL_TREND": 79,
+        "STRESS": 154,
+        "BEAR": 359,
+        "CRISIS": 3
+      },
+      "vol_scalar_open": {
+        "mean": 0.95,
+        "p10": 0.8,
+        "median": 1.0,
+        "p90": 1.0
+      },
+      "funnel": {
+        "avg_l1": 981.27,
+        "avg_l2_pre_lockout": 90.52,
+        "avg_l2_post_lockout": 90.51,
+        "avg_ranked_top10": 9.86,
+        "avg_daily_buy_signals": 0.14,
+        "zero_universe_days": 4,
+        "l2_drop_reasons": {
+          "cci_oversold_3d_fail": 754880,
+          "ma20_slope_fail": 605448,
+          "stop_lockout": 14
+        },
+        "entry_checks_open_days": 6493,
+        "entry_pass_open_days": 158,
+        "entry_pass_rate_pct": 2.43,
+        "entry_fail_reasons": {
+          "cur_fast_gt_entry_max": 1744,
+          "rebound_or_confirm_fail": 4168,
+          "volume_ratio_lt_min": 4229,
+          "close_position_lt_min": 2398,
+          "prev_fast_gt_confirm": 324,
+          "cci_slow_lt_min": 80
+        },
+        "buy_reject_reasons": {
+          "halted_or_invalid_open": 1
+        }
+      },
+      "exposure_and_sizing": {
+        "gross_exposure_all_days_pct": {
+          "mean": 5.74,
+          "median": 0.0,
+          "p90": 18.99,
+          "max": 53.02
+        },
+        "gross_exposure_open_regime_pct": {
+          "mean": 9.63,
+          "median": 6.94,
+          "p90": 22.55,
+          "max": 53.02
+        },
+        "avg_positions_held": 0.87,
+        "slot_full_days": 11,
+        "sizing_calls": 150,
+        "sizing_blocked_regime": 0,
+        "sizing_zero_qty": 0,
+        "sizing_binding_counts": {
+          "target_atr_risk": 146,
+          "adtv_part_cap": 3,
+          "max_position_20pct": 1
+        },
+        "avg_pre_scale_budget_pct": 9.12,
+        "avg_post_scale_budget_pct": 7.36,
+        "avg_regime_scale": 0.79,
+        "avg_stop_dist_pct": 13.72
+      },
+      "exit_and_gap_overshoot": {
+        "atr_stop": {
+          "count": 15,
+          "net_pnl_krw": -7289549.0,
+          "avg_pnl_pct": -15.76,
+          "min_pnl_pct": -36.63,
+          "avg_nominal_stop_pct": 12.06,
+          "avg_overshoot_vs_nominal_pp": -3.71,
+          "p10_overshoot_pp": -9.51,
+          "worst_overshoot_pp": -21.5
+        },
+        "cci_overbought": {
+          "count": 122,
+          "net_pnl_krw": 8807706.0,
+          "avg_pnl_pct": 3.22,
+          "min_pnl_pct": -14.86,
+          "avg_nominal_stop_pct": 13.9,
+          "avg_overshoot_vs_nominal_pp": 17.12,
+          "p10_overshoot_pp": 5.87,
+          "worst_overshoot_pp": 1.14
+        },
+        "cci_trend_break": {
+          "count": 7,
+          "net_pnl_krw": -2486288.0,
+          "avg_pnl_pct": -11.48,
+          "min_pnl_pct": -17.52,
+          "avg_nominal_stop_pct": 11.85,
+          "avg_overshoot_vs_nominal_pp": 0.37,
+          "p10_overshoot_pp": -0.58,
+          "worst_overshoot_pp": -0.78
+        },
+        "time_stop": {
+          "count": 3,
+          "net_pnl_krw": -741215.0,
+          "avg_pnl_pct": -13.76,
+          "min_pnl_pct": -16.26,
+          "avg_nominal_stop_pct": 19.52,
+          "avg_overshoot_vs_nominal_pp": 5.76,
+          "p10_overshoot_pp": 0.73,
+          "worst_overshoot_pp": -0.19
+        }
+      },
+      "cost_breakdown": {
+        "fills": {
+          "buy": 149,
+          "sell": 147
+        },
+        "buy_fee": 151875.0,
+        "sell_fee": 150422.0,
+        "sell_tax": 2931715.0,
+        "buy_slippage": 2016930.0,
+        "sell_slippage": 2013676.0,
+        "total_cost_krw": 7264617.0,
+        "total_cost_pct_of_capital": 14.53,
+        "fee_pct_of_capital": 0.6,
+        "tax_pct_of_capital": 5.86,
+        "slippage_pct_of_capital": 8.06
+      },
+      "concentration": {
+        "total_realized_krw": -1709346.0,
+        "top1_symbol": "014160",
+        "top1_krw": 1134708.0,
+        "top3_krw": 2591328.0,
+        "top5_krw": 3936016.0,
+        "ex_top1_krw": -2844054.0,
+        "ex_top3_krw": -4300674.0,
+        "ex_top5_krw": -5645362.0
+      }
+    },
+    "is_val_1x": {
+      "split": "is_val",
+      "cost_mult": 1.0,
+      "trading_days": 739,
+      "metrics": {
+        "total_return_pct": 0.34,
+        "cagr_pct": 0.11,
+        "max_drawdown_pct": 4.91,
+        "sharpe_ratio": 0.05,
+        "trades": 79,
+        "win_rate_pct": 59.5,
+        "profit_factor": 1.07,
+        "expectancy_pct": 0.24,
+        "avg_hold_bars": 7.0,
+        "top_symbol": "024740",
+        "top_symbol_pnl_share_pct": 396.5
+      },
+      "invariants_ok": true,
+      "regime_state_days": {
+        "NORMAL_TREND": 21,
+        "STRESS": 114,
+        "NORMAL_RANGE": 296,
+        "BEAR": 308
+      },
+      "vol_scalar_open": {
+        "mean": 0.91,
+        "p10": 0.65,
+        "median": 1.0,
+        "p90": 1.0
+      },
+      "funnel": {
+        "avg_l1": 1265.57,
+        "avg_l2_pre_lockout": 110.92,
+        "avg_l2_post_lockout": 110.9,
+        "avg_ranked_top10": 9.99,
+        "avg_daily_buy_signals": 0.11,
+        "zero_universe_days": 0,
+        "l2_drop_reasons": {
+          "ma20_slope_fail": 520807,
+          "cci_oversold_3d_fail": 605738,
+          "stop_lockout": 10
+        },
+        "entry_checks_open_days": 3163,
+        "entry_pass_open_days": 83,
+        "entry_pass_rate_pct": 2.62,
+        "entry_fail_reasons": {
+          "prev_fast_gt_confirm": 225,
+          "cur_fast_gt_entry_max": 1060,
+          "rebound_or_confirm_fail": 1884,
+          "volume_ratio_lt_min": 1928,
+          "close_position_lt_min": 1107,
+          "cci_slow_lt_min": 37
+        },
+        "buy_reject_reasons": {}
+      },
+      "exposure_and_sizing": {
+        "gross_exposure_all_days_pct": {
+          "mean": 4.15,
+          "median": 0.0,
+          "p90": 14.75,
+          "max": 34.07
+        },
+        "gross_exposure_open_regime_pct": {
+          "mean": 8.25,
+          "median": 6.4,
+          "p90": 20.2,
+          "max": 34.07
+        },
+        "avg_positions_held": 0.75,
+        "slot_full_days": 13,
+        "sizing_calls": 80,
+        "sizing_blocked_regime": 0,
+        "sizing_zero_qty": 0,
+        "sizing_binding_counts": {
+          "target_atr_risk": 74,
+          "adtv_part_cap": 6
+        },
+        "avg_pre_scale_budget_pct": 8.38,
+        "avg_post_scale_budget_pct": 6.26,
+        "avg_regime_scale": 0.74,
+        "avg_stop_dist_pct": 14.66
+      },
+      "exit_and_gap_overshoot": {
+        "atr_stop": {
+          "count": 8,
+          "net_pnl_krw": -3579214.0,
+          "avg_pnl_pct": -15.54,
+          "min_pnl_pct": -23.13,
+          "avg_nominal_stop_pct": 13.8,
+          "avg_overshoot_vs_nominal_pp": -1.74,
+          "p10_overshoot_pp": -3.72,
+          "worst_overshoot_pp": -6.18
+        },
+        "cci_overbought": {
+          "count": 63,
+          "net_pnl_krw": 6011016.0,
+          "avg_pnl_pct": 3.68,
+          "min_pnl_pct": -12.86,
+          "avg_nominal_stop_pct": 14.59,
+          "avg_overshoot_vs_nominal_pp": 18.27,
+          "p10_overshoot_pp": 7.02,
+          "worst_overshoot_pp": 3.6
+        },
+        "cci_trend_break": {
+          "count": 5,
+          "net_pnl_krw": -1699754.0,
+          "avg_pnl_pct": -13.28,
+          "min_pnl_pct": -26.44,
+          "avg_nominal_stop_pct": 15.58,
+          "avg_overshoot_vs_nominal_pp": 2.3,
+          "p10_overshoot_pp": -0.27,
+          "worst_overshoot_pp": -0.58
+        },
+        "time_stop": {
+          "count": 3,
+          "net_pnl_krw": -481359.0,
+          "avg_pnl_pct": -7.27,
+          "min_pnl_pct": -8.51,
+          "avg_nominal_stop_pct": 22.24,
+          "avg_overshoot_vs_nominal_pp": 14.97,
+          "p10_overshoot_pp": 6.96,
+          "worst_overshoot_pp": 5.31
+        }
+      },
+      "cost_breakdown": {
+        "fills": {
+          "buy": 80,
+          "sell": 79
+        },
+        "buy_fee": 38286.0,
+        "sell_fee": 38151.0,
+        "sell_tax": 557320.0,
+        "buy_slippage": 509462.0,
+        "sell_slippage": 509699.0,
+        "total_cost_krw": 1652919.0,
+        "total_cost_pct_of_capital": 3.31,
+        "fee_pct_of_capital": 0.15,
+        "tax_pct_of_capital": 1.11,
+        "slippage_pct_of_capital": 2.04
+      },
+      "concentration": {
+        "total_realized_krw": 250690.0,
+        "top1_symbol": "024740",
+        "top1_krw": 994095.0,
+        "top3_krw": 1846159.0,
+        "top5_krw": 2580689.0,
+        "ex_top1_krw": -743406.0,
+        "ex_top3_krw": -1595469.0,
+        "ex_top5_krw": -2329999.0
+      }
+    },
+    "is_val_2x": {
+      "split": "is_val",
+      "cost_mult": 2.0,
+      "trading_days": 739,
+      "metrics": {
+        "total_return_pct": -3.61,
+        "cagr_pct": -1.23,
+        "max_drawdown_pct": 7.07,
+        "sharpe_ratio": -0.43,
+        "trades": 79,
+        "win_rate_pct": 55.7,
+        "profit_factor": 0.87,
+        "expectancy_pct": -0.5,
+        "avg_hold_bars": 6.9,
+        "top_symbol": "024740",
+        "top_symbol_pnl_share_pct": 0.0
+      },
+      "invariants_ok": true,
+      "regime_state_days": {
+        "NORMAL_TREND": 21,
+        "STRESS": 114,
+        "NORMAL_RANGE": 296,
+        "BEAR": 308
+      },
+      "vol_scalar_open": {
+        "mean": 0.91,
+        "p10": 0.65,
+        "median": 1.0,
+        "p90": 1.0
+      },
+      "funnel": {
+        "avg_l1": 1265.57,
+        "avg_l2_pre_lockout": 110.92,
+        "avg_l2_post_lockout": 110.9,
+        "avg_ranked_top10": 9.99,
+        "avg_daily_buy_signals": 0.11,
+        "zero_universe_days": 0,
+        "l2_drop_reasons": {
+          "ma20_slope_fail": 520807,
+          "cci_oversold_3d_fail": 605738,
+          "stop_lockout": 10
+        },
+        "entry_checks_open_days": 3163,
+        "entry_pass_open_days": 83,
+        "entry_pass_rate_pct": 2.62,
+        "entry_fail_reasons": {
+          "prev_fast_gt_confirm": 225,
+          "cur_fast_gt_entry_max": 1060,
+          "rebound_or_confirm_fail": 1884,
+          "volume_ratio_lt_min": 1928,
+          "close_position_lt_min": 1107,
+          "cci_slow_lt_min": 37
+        },
+        "buy_reject_reasons": {}
+      },
+      "exposure_and_sizing": {
+        "gross_exposure_all_days_pct": {
+          "mean": 4.13,
+          "median": 0.0,
+          "p90": 14.78,
+          "max": 34.18
+        },
+        "gross_exposure_open_regime_pct": {
+          "mean": 8.18,
+          "median": 6.42,
+          "p90": 20.08,
+          "max": 34.18
+        },
+        "avg_positions_held": 0.75,
+        "slot_full_days": 13,
+        "sizing_calls": 80,
+        "sizing_blocked_regime": 0,
+        "sizing_zero_qty": 0,
+        "sizing_binding_counts": {
+          "target_atr_risk": 74,
+          "adtv_part_cap": 6
+        },
+        "avg_pre_scale_budget_pct": 8.4,
+        "avg_post_scale_budget_pct": 6.27,
+        "avg_regime_scale": 0.74,
+        "avg_stop_dist_pct": 14.66
+      },
+      "exit_and_gap_overshoot": {
+        "atr_stop": {
+          "count": 9,
+          "net_pnl_krw": -4095350.0,
+          "avg_pnl_pct": -15.26,
+          "min_pnl_pct": -23.62,
+          "avg_nominal_stop_pct": 13.13,
+          "avg_overshoot_vs_nominal_pp": -2.13,
+          "p10_overshoot_pp": -3.92,
+          "worst_overshoot_pp": -6.7
+        },
+        "cci_overbought": {
+          "count": 62,
+          "net_pnl_krw": 4630047.0,
+          "avg_pnl_pct": 3.08,
+          "min_pnl_pct": -13.41,
+          "avg_nominal_stop_pct": 14.7,
+          "avg_overshoot_vs_nominal_pp": 17.78,
+          "p10_overshoot_pp": 6.39,
+          "worst_overshoot_pp": 2.98
+        },
+        "cci_trend_break": {
+          "count": 5,
+          "net_pnl_krw": -1751692.0,
+          "avg_pnl_pct": -13.83,
+          "min_pnl_pct": -26.91,
+          "avg_nominal_stop_pct": 15.58,
+          "avg_overshoot_vs_nominal_pp": 1.75,
+          "p10_overshoot_pp": -0.81,
+          "worst_overshoot_pp": -1.17
+        },
+        "time_stop": {
+          "count": 3,
+          "net_pnl_krw": -502731.0,
+          "avg_pnl_pct": -7.86,
+          "min_pnl_pct": -9.09,
+          "avg_nominal_stop_pct": 22.24,
+          "avg_overshoot_vs_nominal_pp": 14.38,
+          "p10_overshoot_pp": 6.38,
+          "worst_overshoot_pp": 4.73
+        }
+      },
+      "cost_breakdown": {
+        "fills": {
+          "buy": 80,
+          "sell": 79
+        },
+        "buy_fee": 75280.0,
+        "sell_fee": 74620.0,
+        "sell_tax": 1090718.0,
+        "buy_slippage": 999732.0,
+        "sell_slippage": 998929.0,
+        "total_cost_krw": 3239279.0,
+        "total_cost_pct_of_capital": 6.48,
+        "fee_pct_of_capital": 0.3,
+        "tax_pct_of_capital": 2.18,
+        "slippage_pct_of_capital": 4.0
+      },
+      "concentration": {
+        "total_realized_krw": -1719726.0,
+        "top1_symbol": "024740",
+        "top1_krw": 949100.0,
+        "top3_krw": 1720708.0,
+        "top5_krw": 2392190.0,
+        "ex_top1_krw": -2668826.0,
+        "ex_top3_krw": -3440434.0,
+        "ex_top5_krw": -4111916.0
+      }
+    }
+  },
+  "cost_model_audit": [
+    {
+      "file": "trading_engine/src/trading_engine/execution/cost_model.py",
+      "line": 93,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "trading_engine/src/trading_engine/execution/execution_simulator.py",
+      "line": 38,
+      "call": "CostModel",
+      "mode": "default_call"
+    },
+    {
+      "file": "trading_engine/scripts/diagnose_fr_b60_bottlenecks.py",
+      "line": 119,
+      "call": "CostModel",
+      "mode": "default_call"
+    },
+    {
+      "file": "trading_engine/scripts/diagnose_fr_b60_bottlenecks.py",
+      "line": 199,
+      "call": "build_research_cost_model",
+      "mode": "research_factory_0.002"
+    },
+    {
+      "file": "trading_engine/scripts/run_cci_tuned_study.py",
+      "line": 414,
+      "call": "build_research_cost_model",
+      "mode": "research_factory_0.002"
+    },
+    {
+      "file": "trading_engine/scripts/run_fr_b60_tp1_ablation.py",
+      "line": 106,
+      "call": "build_research_cost_model",
+      "mode": "research_factory_0.002"
+    },
+    {
+      "file": "src/backtest/cross_sectional.py",
+      "line": 46,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/backtest/cross_sectional.py",
+      "line": 139,
+      "call": "CostModel",
+      "mode": "default_call"
+    },
+    {
+      "file": "src/backtest/engine.py",
+      "line": 167,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/backtest/engine.py",
+      "line": 275,
+      "call": "CostModel",
+      "mode": "default_call"
+    },
+    {
+      "file": "src/backtest/engine.py",
+      "line": 624,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/backtest/engine.py",
+      "line": 1078,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/backtest/hybrid_portfolio.py",
+      "line": 234,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/portfolio/cross_asset_voltarget.py",
+      "line": 92,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/portfolio/cross_asset_voltarget.py",
+      "line": 401,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/portfolio/h006_voltarget_engine.py",
+      "line": 467,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/portfolio/h007_canary_riskparity.py",
+      "line": 400,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/portfolio/h008_pair_beta_neutral.py",
+      "line": 426,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/portfolio/h009_residual_mom.py",
+      "line": 611,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/portfolio/h010_erc_shrinkage.py",
+      "line": 447,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/research/edge_stress.py",
+      "line": 63,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/research/edge_stress.py",
+      "line": 333,
+      "call": "CostModel",
+      "mode": "default_call"
+    },
+    {
+      "file": "src/research/edge_stress.py",
+      "line": 485,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/research/h002_validation.py",
+      "line": 253,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/research/h003_validation.py",
+      "line": 140,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/research/h004_validation.py",
+      "line": 290,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/research/h005_validation.py",
+      "line": 291,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/research/h006_validation.py",
+      "line": 315,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/research/h007_validation.py",
+      "line": 149,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/research/h010_validation.py",
+      "line": 155,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "src/research/hybrid_validation.py",
+      "line": 136,
+      "call": "CostModel",
+      "mode": "explicit_slippage(expr)"
+    },
+    {
+      "file": "scripts/run_backtest.py",
+      "line": 90,
+      "call": "CostModel",
+      "mode": "default_call"
+    },
+    {
+      "file": "scripts/run_h011.py",
+      "line": 638,
+      "call": "CostModel",
+      "mode": "default_call"
+    },
+    {
+      "file": "scripts/run_h011.py",
+      "line": 642,
+      "call": "CostModel",
+      "mode": "explicit_slippage(0.004)"
+    },
+    {
+      "file": "scripts/run_real_backtest.py",
+      "line": 119,
+      "call": "CostModel",
+      "mode": "default_call"
+    }
+  ]
+}

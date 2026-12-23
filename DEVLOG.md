@@ -2,6 +2,28 @@
 
 ---
 
+## [2026-12-23] 작업자: AI Agent — 연구용 거래비용 상수 분리, 보고서 직접 정정 및 `FR+B60` 0-Trial 병목 정량 진단
+
+### 변경 파일
+- `trading_engine/src/trading_engine/execution/cost_model.py` — 기본값(`0.0005`) 유지, `KRX_RESEARCH_FEE_RATE`(`0.00015`)·`KRX_RESEARCH_SLIPPAGE_RATE`(`0.002`)·`build_research_cost_model(cost_mult)` 분리 추가
+- `trading_engine/scripts/run_cci_tuned_study.py`, `trading_engine/scripts/run_fr_b60_tp1_ablation.py` — `build_research_cost_model(cost_mult)` 사용으로 단일화 *(수치 `0-diff`)*
+- `trading_engine/tests/test_execution.py` — `build_research_cost_model` 기본값·배수·`cost_mult<=0` 거부 단위 테스트 3건 추가
+- `trading_engine/scripts/diagnose_fr_b60_bottlenecks.py` (신규) → `docs/research/fr-b60-bottleneck-diagnosis-20261223.md`, `trading_engine/reports/fr_b60_bottleneck_diagnosis_20261223.json` — `0-trial` IS 전용 병목 정량 진단(`E0_Base` 재현 `TR +3.64% / VL +0.34%`, `invariants_ok=True`)
+- `docs/research/default-engine-full-lifecycle-report-20261222.md` — 헤더·§4-3·§5의 `Abl4-Inv-hook` 통과 표기를 정본 `FR+B60`(`E0~E5` 전건 `FAIL`)으로 직접 정정, `cci_tuned_fr_b60_tp1_trail.json` 비정본·열위(실험용) 경고 명시(결정 1.A)
+
+### 핵심 진단 수치 (`0-trial`, `OOS 2024+` 봉인)
+- **극저 노출률 & 이중 축소**: `IS-Train` 평균 노출 `5.72%`(오픈일 `9.61%`, 평균 `0.87`슬롯, `scale` 전 `9.11%` → 후 `7.35%`) / `IS-Val` `4.15%`(오픈일 `8.25%`, 평균 `0.75`슬롯, `scale` 전 `8.38%` → 후 `6.26%`); `target_atr_risk` 바인딩 `145/150`·`74/80`건
+- **진입 깔때기**: `Rank Top10` 중 오픈일 `Entry` 통과율 `IS-Train 2.43% (158/6493)`·`IS-Val 2.62% (83/3163)` — 최대 탈락은 `volume_ratio_lt_min`·`rebound_or_confirm_fail`
+- **비용·갭·편중**: `IS-Train 1x` 비용 `7.54%p`(순수익 `+3.64%`의 2배+), `IS-Val 1x` `3.31%p`(순수익 `+0.34%`의 ~10배); `atr_stop` 명목 대비 초과 평균 `TR -3.08pp / VL -1.74pp`(최악 `-21.01pp`); `Top1` 제외 시 `IS-Val` 적자(`-743K`), `Top3` 제외 시 `IS-Train` 적자(`-679K`)
+
+### 검증 및 거버넌스
+- [x] `pytest trading_engine/tests -q --no-cov`: **295 passed** (`4.67s`)
+- [x] `mypy trading_engine/src/trading_engine/execution/cost_model.py --ignore-missing-imports`: **Success: no issues found in 1 source file**
+- [x] `ruff check --no-cache trading_engine/src/trading_engine/execution/cost_model.py trading_engine/scripts/diagnose_fr_b60_bottlenecks.py`: **All checks passed!**
+- [x] 보호 파일(`experiment_ledger.jsonl` `n_trials=53`, `cci_tuned_fr_b60_defensive.json`, `cci_tuned_fr_b60_tp1_trail.json`, `src/regime/core_regime.py`) 및 실전 경계(`src/executor/`, `src/broker/`, `src/rule_engine/`) **0줄 변경**, `OOS(2024+)` 미로드
+
+---
+
 ## [2026-12-23] 작업자: AI Agent — 기저 테스트/`mypy` 경고 정리 및 `Mom6-1/Flow20` 역방향(`-IC`) 0-Trial 진단
 
 ### 변경 파일

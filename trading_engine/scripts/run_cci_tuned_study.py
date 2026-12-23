@@ -30,7 +30,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from trading_engine.backtest.engine import BacktestConfig, BacktestEngine, Trade  # noqa: E402
 from trading_engine.evaluation.analyzer import PerformanceAnalyzer  # noqa: E402
-from trading_engine.execution.cost_model import KRX_SELL_TAX_BY_YEAR, CostModel  # noqa: E402
+from trading_engine.execution.cost_model import build_research_cost_model  # noqa: E402
 from trading_engine.execution.execution_models import ExecutionBar  # noqa: E402
 from trading_engine.execution.execution_simulator import ExecutionSimulator  # noqa: E402
 from trading_engine.features.engine import FeatureEngine  # noqa: E402
@@ -411,12 +411,7 @@ def run_strategy_backtest(
     s = defn.sizing
 
     portfolio = PortfolioManager(capital)
-    tax_map = {y: r * cost_mult for y, r in KRX_SELL_TAX_BY_YEAR.items()}
-    cost_model = CostModel(
-        fee_rate=Decimal("0.00015") * cost_mult,
-        slippage_rate=Decimal("0.002") * cost_mult,
-        sell_tax_by_year=tax_map,
-    )
+    cost_model = build_research_cost_model(cost_mult)
     execution = ExecutionSimulator(cost_model=cost_model)
 
     if strategy_override == "baseline":

@@ -78,3 +78,20 @@ def calculate_tax(gross_value: Decimal, tax_rate: Decimal, is_sell: bool) -> Dec
     if not is_sell:
         return Decimal("0")
     return gross_value * tax_rate
+
+
+# KRX 연구 백테스트 표준 비용 상수 (ADR-040 / oos-policy v2.0 정합)
+KRX_RESEARCH_FEE_RATE: Decimal = Decimal("0.00015")
+KRX_RESEARCH_SLIPPAGE_RATE: Decimal = Decimal("0.002")
+
+
+def build_research_cost_model(cost_mult: Decimal = Decimal("1")) -> CostModel:
+    """KRX 연도별 거래세·연구 표준 슬리피지(0.20%)를 적용한 CostModel을 반환한다."""
+    if cost_mult <= 0:
+        raise ValueError(f"cost_mult는 양수여야 합니다: {cost_mult}")
+    tax_map = {year: rate * cost_mult for year, rate in KRX_SELL_TAX_BY_YEAR.items()}
+    return CostModel(
+        fee_rate=KRX_RESEARCH_FEE_RATE * cost_mult,
+        slippage_rate=KRX_RESEARCH_SLIPPAGE_RATE * cost_mult,
+        sell_tax_by_year=tax_map,
+    )

@@ -1,7 +1,7 @@
 # AutoResearchStock 기본 엔진 전략 전주기 상세 보고서
 
-> **기준 정본**: V2 백테스트·전략 엔진(`trading_engine/`), 동결 기준선 프리셋 [cci_tuned_fr_b60_defensive.json](file:///D:/Agent%20Project/AutoResearchStock/trading_engine/configs/strategies/cci_tuned_fr_b60_defensive.json) (0-diff 보존) 및 opt-in 2분할 프리셋 [cci_tuned_fr_b60_tp1_trail.json](file:///D:/Agent%20Project/AutoResearchStock/trading_engine/configs/strategies/cci_tuned_fr_b60_tp1_trail.json) (`tp1_sell_ratio=0.5`, `trail_atr_mult=2.0`, fingerprint `0a21bb292cd0`, ADR-040)  
-> **갱신일**: `2026-12-22 KST` (Stage 7 TP1 50% + 잔량 트레일링 스탑 구현, `IS-Val` 검증 및 `src/` 실전 스케줄러 영속 연동 반영)
+> **기준 정본**: V2 백테스트·전략 엔진(`trading_engine/`), 동결 기준선 프리셋 [cci_tuned_fr_b60_defensive.json](file:///D:/Agent%20Project/AutoResearchStock/trading_engine/configs/strategies/cci_tuned_fr_b60_defensive.json) (0-diff 보존). *(참고: [cci_tuned_fr_b60_tp1_trail.json](file:///D:/Agent%20Project/AutoResearchStock/trading_engine/configs/strategies/cci_tuned_fr_b60_tp1_trail.json)은 `tp1_sell_ratio=0.5`, `trail_atr_mult=2.0`, fingerprint `0a21bb292cd0`, 패치 A 미포함 **비정본·실험용** 프리셋이며, 정본 `FR+B60` 검증에서 `E1_TP1_Raw` 양 구간 열위 `FAIL` 판정됨)*  
+> **갱신일**: `2026-12-23 KST` (정본 `FR+B60` 변인 분리 결과 반영 및 `Abl4-Inv-hook` 표기 직접 정정)
 
 ---
 
@@ -149,7 +149,7 @@ flowchart TD
 
 - **소스**: [cci_tuned.py](file:///D:/Agent%20Project/AutoResearchStock/trading_engine/src/trading_engine/strategy/cci_tuned.py), [backtest/engine.py](file:///D:/Agent%20Project/AutoResearchStock/trading_engine/src/trading_engine/backtest/engine.py), [schemas.py](file:///D:/Agent%20Project/AutoResearchStock/trading_engine/src/trading_engine/strategy_def/schemas.py), [loader.py](file:///D:/Agent%20Project/AutoResearchStock/trading_engine/src/trading_engine/strategy_def/loader.py)
 - **설계서**: [2026-12-22-trailing-stop-tp1-split-design.md](file:///D:/Agent%20Project/AutoResearchStock/docs/superpowers/specs/2026-12-22-trailing-stop-tp1-split-design.md)
-- 보유 종목은 유니버스에서 탈락해도 매일 평가합니다. `tp1_sell_ratio`와 `trail_atr_mult`는 **기본 `None`**(동결 기준선 0-diff 보존)이며, [cci_tuned_fr_b60_tp1_trail.json](file:///D:/Agent%20Project/AutoResearchStock/trading_engine/configs/strategies/cci_tuned_fr_b60_tp1_trail.json)에서 **opt-in 활성화**(`0.5 / 2.0`)합니다.
+- 보유 종목은 유니버스에서 탈락해도 매일 평가합니다. `tp1_sell_ratio`와 `trail_atr_mult`는 **기본 `None`**(동결 기준선 0-diff 보존)이며, [cci_tuned_fr_b60_tp1_trail.json](file:///D:/Agent%20Project/AutoResearchStock/trading_engine/configs/strategies/cci_tuned_fr_b60_tp1_trail.json)(`0.5 / 2.0`, 패치 A 미포함)은 **비정본·실험용**(정본 `FR+B60` 변인 분리에서 양 구간 열위 `FAIL`)으로 유지합니다.
 
 | 우선순위 | 청산 사유 | 동결 기준선 (`None / None`) | opt-in 2분할 (`tp1=0.5, k_trail=2.0`) |
 |---:|---|---|---|
@@ -205,37 +205,33 @@ flowchart TD
 | `cci_trend_break` (`CCI40 < -100`) | `7건` (4.8%) / 승률 `0%` / 평균 `-10.84%` / `13.3일` | `5건` (6.3%) / 승률 `0%` / 평균 `-13.28%` / `13.2일` | 추세 붕괴 후행 탈출 |
 | `time_stop` (`20일`) | `3건` (2.0%) / 승률 `0%` / 평균 `-13.15%` / `21.0일` | `3건` (3.8%) / 승률 `0%` / 평균 `-7.27%` / `21.0일` | 횡보/하락 장기 교착 청산 |
 
-### 4-3. `IS-Val (2021~2023)` TP1 50% + `Trail 2.0×ATR` 비교 결과 (`2026-12-22`)
+### 4-3. 정본 `FR+B60` TP1·손절 패치(`E0~E5`) 변인 분리 검증 결과 (`2026-12-22`, 정정)
 
-출처: [tmp_tp1_base.json](file:///D:/Agent%20Project/AutoResearchStock/trading_engine/reports/tmp_tp1_base.json), [tmp_tp1_trail.json](file:///D:/Agent%20Project/AutoResearchStock/trading_engine/reports/tmp_tp1_trail.json)  
-(`IS-Train` 선정 winner 동일: `['Abl4-Inv-hook', 'Abl4-Inv-sync9']`, 전 실행 `invariants_ok=True`, `OOS 2024+` 미로드, `experiment_ledger.jsonl` 무변경)
+출처: [fr-b60-tp1-ablation-report-20261222.md](file:///D:/Agent%20Project/AutoResearchStock/docs/research/fr-b60-tp1-ablation-report-20261222.md), [fr_b60_tp1_ablation_20261222.json](file:///D:/Agent%20Project/AutoResearchStock/trading_engine/reports/fr_b60_tp1_ablation_20261222.json)  
+(`OOS 2024+` 미로드, 전 실행 `invariants_ok=True`, `experiment_ledger.jsonl` `n_trials=48~53`, 절대 합격 기준: `IS-Train` 및 `IS-Val` 양 구간 `Sharpe >= 0.50 AND cost_2x Ret% > 0`)
 
-| 전략 (`IS-Val`) | 기준선 (`Ret% / MDD% / SR`) | B안 `tp1=0.5, k=2.0` (`Ret% / MDD% / SR`) | `tp1_cohort_net_pnl_sum` |
+| 실험 ID | IS-Train (`Ret% / MDD% / SR / 2x%`) | IS-Val (`Ret% / MDD% / SR / 2x%`) | GATE |
 |:--|:--|:--|:--|
-| `Bench-102110` | `-4.29% / 34.16% / -0.00` | — | — |
-| `Abl4-Inv-hook-bal10b` | `-29.95% / 32.05% / -1.42` | **`+1.14% / 9.60% / +0.09`** | `+5,783,493.44` |
-| `Abl4-Inv-sync9-bal10b` | `-29.91% / 32.01% / -1.42` | **`+0.06% / 9.61% / +0.03`** | `+5,600,634.43` |
-| `Abl4-Inv-hook-inst20b` | `-20.14% / 22.76% / -0.96` | **`-3.72% / 8.92% / -0.20`** | `+3,331,222.51` |
-| `Abl4-Inv-hook-ret5b` | `-28.50% / 30.26% / -1.30` | **`-4.72% / 9.27% / -0.24`** | — |
-| `Abl4-Inv-hook-bal-2x` (비용 2배) | `-45.34% / 46.73% / -2.41` | **`-8.92% / 12.44% / -0.48`** | `+1,942,955.67` |
-| `Abl4-Inv-hook-bal-10M` | `-29.60% / 31.55% / -1.42` | **`-1.57% / 9.88% / -0.06`** | — |
+| `E0_Base` (동결 정본) | `+3.64% / 8.40% / +0.25 / -4.14%` | `+0.34% / 4.91% / +0.05 / -3.61%` | **FAIL** |
+| `E1_TP1_Raw` (`0.5 / 2.0`) | `+0.37% / 11.73% / +0.04 / -6.27%` | `-0.24% / 5.67% / -0.01 / -3.57%` | **FAIL** |
+| `E2_TP1_Guard` (`E1`+패치 A) | `+1.70% / 9.78% / +0.12 / -5.07%` | `+1.84% / 4.15% / +0.23 / -1.52%` | **FAIL** |
+| `E3_Floor_Time` (`E2`+패치 B) | `-0.50% / 10.62% / -0.01 / -8.09%` | `-1.83% / 6.01% / -0.21 / -5.27%` | **FAIL** |
+| `E4_Cap10` (`E3`+`-10%` 캡) | `-4.61% / 12.20% / -0.26 / -10.33%` | `-0.11% / 6.18% / +0.00 / -3.66%` | **FAIL** |
+| `E5_Cap08` (`E3`+`-8%` 캡) | `-4.83% / 12.65% / -0.29 / -12.63%` | `-0.61% / 7.20% / -0.06 / -4.55%` | **FAIL** |
 
-- **청산 사유 그룹별 `net_pnl_sum` (`Abl4-Inv-hook-bal10b`)**:
-  - **기준선**: `atr_stop` 42건(`-18.42M`), `cci_overbought` 388건(`+4.82M`), `cci_trend_break` 4건(`-0.99M`), `time_stop` 1건(`-0.25M`)
-  - **B안**: `atr_stop` 41건(`-13.18M`), `cci_trend_break` 2건(`-0.27M`), `time_stop` 21건(`+4.00M`), `tp1_partial` 119건(`+1.53M`), `trailing_stop` 63건(`+7.99M`)
-- *(주의: 승률·PF·보유일 등 leg 단위 통계는 2분할 구조상 기준선과 직접 비교 불가하므로 판정에서 제외하고, 자본곡선 지표 및 `tp1_cohort_net_pnl_sum`·그룹별 `net_pnl_sum`으로 판정했습니다.)*
+> **정정 사유 (`Abl4-Inv-hook` 착시 제거)**: 기존 표에 인용되던 `Abl4-Inv-hook-bal10b`(`-29.95% → +1.14%`, `+31.09%p`)는 **비정본 유니버스** 참고 수치이며, 정본 `FR+B60`에서는 `E1_TP1_Raw`(패치 A 미포함)가 양 구간 모두 `E0_Base` 대비 열위입니다. `E2_TP1_Guard`는 `E1` 대비 부분 개선되었으나 `E0~E5` **6/6 전건 절대 게이트 FAIL**입니다.
 
 ---
 
 ## 5. 핵심 진단 요약 및 현재 상태
 
-### 완료된 항목 (`2026-12-22`)
-1. **Stage 7 TP1 50% + 트레일링 2.0×ATR 정식 구현** (`trading_engine/` 9개 파일 + `test_trailing_tp1_split.py` 21건, 전체 엔진 테스트 **288 passed**).
-2. **`IS-Val` 1회 검증 통과**: 기존 `cci_overbought` 100% 조기 익절의 과잉 회전 병목이 해소되어 `bal10b` 기준 **+31.09%p, MDD -22.45%p** 개선(비용 2배에서도 **+36.42%p**).
-3. **opt-in 프리셋 반영 & `DEVLOG.md` 기록**: [cci_tuned_fr_b60_tp1_trail.json](file:///D:/Agent%20Project/AutoResearchStock/trading_engine/configs/strategies/cci_tuned_fr_b60_tp1_trail.json) 신규 추가(동결 프리셋 0-diff 보존).
-4. **실전/페이퍼 스케줄러 영속 연동 (`S-01~S-05`)**: `exit.py`, `order_store.py`, `manager.py`, `scheduler.py` 연동 및 `tests/test_scheduler_trailing_tp1.py` 포함 **22 passed**, `mypy` **4 source files clean**.
+### 완료된 항목
+1. **Stage 7 TP1 50% + 트레일링 2.0×ATR 구현** (`trading_engine/`, opt-in 기본 `None`으로 동결 기준선 0-diff 보존).
+2. **정본 `FR+B60` 변인 분리(`E0~E5`) 완료 — `GATE = FAIL 6/6`**: [fr-b60-tp1-ablation-report-20261222.md](file:///D:/Agent%20Project/AutoResearchStock/docs/research/fr-b60-tp1-ablation-report-20261222.md) 기준 `E1_TP1_Raw`는 양 구간 열위(`TR +0.37% / VL -0.24%`), `E2_TP1_Guard`만 부분 개선(`TR +1.70% / VL +1.84%`)되었으며 절대 기준은 전건 미달입니다.
+3. **비정본 프리셋 경고 유지**: [cci_tuned_fr_b60_tp1_trail.json](file:///D:/Agent%20Project/AutoResearchStock/trading_engine/configs/strategies/cci_tuned_fr_b60_tp1_trail.json)은 패치 A가 빠진 **비정본·실험용** 프리셋으로 파일은 유지하되 정본 채택 대상이 아님을 명시합니다.
+4. **연구용 비용 상수 분리 & `0-trial` 병목 진단**: `cost_model.py`에 `KRX_RESEARCH_FEE_RATE`·`KRX_RESEARCH_SLIPPAGE_RATE`·`build_research_cost_model()`을 분리(기본값 `0.0005` 유지)하고 [fr-b60-bottleneck-diagnosis-20261223.md](file:///D:/Agent%20Project/AutoResearchStock/docs/research/fr-b60-bottleneck-diagnosis-20261223.md)로 퍼널·노출률·갭 초과·비용을 정량 분해합니다.
 
 ### 잔여 과제
-1. **꼬리 손실(`max_stop_loss_pct`) 변인 분리**: `atr_stop` 평균 `-15%+` 꼬리 손실에 대한 상한 효과 독립 검증.
-2. **실전 스케줄러 진입/레짐 패리티**: `src/rule_engine/entry.py`와 V2 `CciTunedCandidate` / `CoreRegimeEngine` 정렬.
-3. **운영 거버넌스**: 임시 리포트(`tmp_tp1_base.json`, `tmp_tp1_trail.json`) 정리 및 커밋 여부 결정, `OOS(2024+)`는 별도 승인 전까지 계속 봉인.
+1. **신규 진입 알파 탐색 (`H-027+`, `ADR-039`)**: 병목 진단 결과를 근거로 `CCI9` 신호 + 직교 추가 요소 형태의 Step0 스크리닝 설계(`n_trials=53`, `DSR >= 0.95` 준수).
+2. **실전 파이프라인 동기화 보류**: 연구 라인 Stage 2 PASS 검증 전까지 `src/executor/`, `src/broker/`, `src/rule_engine/`은 paper-only 동결 유지.
+3. **OOS 거버넌스**: `OOS(2024+)`는 별도 승인 전까지 계속 봉인.
