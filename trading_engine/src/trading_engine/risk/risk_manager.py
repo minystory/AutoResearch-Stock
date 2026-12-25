@@ -17,7 +17,7 @@ Pipeline 순서:
 from __future__ import annotations
 
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_FLOOR, Decimal
 
 from trading_engine.common import Money, Side
 from trading_engine.risk.risk_calculations import (
@@ -35,6 +35,13 @@ from trading_engine.risk.risk_models import (
     RiskMetrics,
     RiskReason,
 )
+
+
+def _floor_qty(budget: Decimal, price: Decimal) -> Decimal:
+    """예산/가격을 정수 주식 수량으로 내림한다 (KRX 1주 단위 체결)."""
+    if budget <= 0 or price <= 0:
+        return Decimal("0")
+    return (budget / price).to_integral_value(rounding=ROUND_FLOOR)
 
 
 class RiskManager:
@@ -249,11 +256,7 @@ class RiskManager:
         cash_available = calculate_cash_limit(
             portfolio.cash, cfg.min_cash_pct, equity
         )
-        cash_limit_qty = (
-            cash_available / order.estimated_price
-            if order.estimated_price > 0
-            else Decimal("0")
-        )
+        cash_limit_qty = _floor_qty(cash_available, order.estimated_price)
 
         # Position limit (§10): 종목별 보유액이 전달되면 해당 종목 기준으로 한도를 계산한다.
         current_pos_value = (
@@ -264,29 +267,17 @@ class RiskManager:
         pos_remaining = calculate_position_limit(
             equity, current_pos_value, cfg.max_position_pct
         )
-        position_limit_qty = (
-            pos_remaining / order.estimated_price
-            if order.estimated_price > 0
-            else Decimal("0")
-        )
+        position_limit_qty = _floor_qty(pos_remaining, order.estimated_price)
 
         # Order size limit (§16)
         order_cap = calculate_order_limit(equity, cfg.max_order_pct)
-        order_limit_qty = (
-            order_cap / order.estimated_price
-            if order.estimated_price > 0
-            else Decimal("0")
-        )
+        order_limit_qty = _floor_qty(order_cap, order.estimated_price)
 
         # Total investment limit (§13)
         total_remaining = calculate_total_investment_limit(
             equity, portfolio.total_exposure, cfg.max_total_invested_pct
         )
-        total_invest_limit_qty = (
-            total_remaining / order.estimated_price
-            if order.estimated_price > 0
-            else Decimal("0")
-        )
+        total_invest_limit_qty = _floor_qty(total_remaining, order.estimated_price)
 
         # Max position count (§14)
         if (

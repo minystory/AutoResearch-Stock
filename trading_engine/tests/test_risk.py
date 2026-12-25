@@ -105,6 +105,35 @@ def test_cash_insufficient_reduce() -> None:
     assert decision.approved_quantity < decision.original_quantity
 
 
+def test_reduce_approved_quantity_is_integral_shares() -> None:
+    """REDUCE 시 승인 수량은 정수 주식이어야 한다 (소수점 수량 버그 회귀)."""
+    rm = RiskManager()
+    decision = rm.evaluate(
+        _request(
+            order=_order(quantity=50, price=30000),
+            portfolio=_portfolio(equity=1000000, cash=100000, invested=0),
+        )
+    )
+    # cash_limit = (100K - 5%*1M) / 30K = 1.666... -> 1주로 내림
+    assert decision.decision == RiskDecisionType.REDUCE
+    assert decision.approved_quantity == Decimal("1")
+    assert decision.approved_quantity == decision.approved_quantity.to_integral_value()
+
+
+def test_reduce_floor_to_zero_rejects() -> None:
+    """한도/가격 < 1주면 내림 후 0주 -> REJECT (소수점 승인 방지)."""
+    rm = RiskManager()
+    decision = rm.evaluate(
+        _request(
+            order=_order(quantity=50, price=30000),
+            portfolio=_portfolio(equity=1000000, cash=60000, invested=0),
+        )
+    )
+    # cash_limit = (60K - 50K) / 30K = 0.333... -> 0주
+    assert decision.decision == RiskDecisionType.REJECT
+    assert decision.approved_quantity == Decimal("0")
+
+
 # ---------------------------------------------------------------------------
 # §23.2 포지션 한도 초과 → REDUCE
 # ---------------------------------------------------------------------------

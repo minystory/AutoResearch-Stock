@@ -416,9 +416,7 @@ class BacktestEngine:
             )
             if status != ExecutionStatus.FILLED or fill is None:
                 if order.side == Side.BUY and reason:
-                    is_limit_up_blocked = (
-                        gap_limit is not None and reason.startswith(LIMIT_UP_REJECTION_PREFIX)
-                    )
+                    is_limit_up_blocked = reason.startswith(LIMIT_UP_REJECTION_PREFIX)
                     if reason.startswith(OPEN_GAP_REJECTION_PREFIX) or is_limit_up_blocked:
                         gap_skipped += 1
                     logger.debug(

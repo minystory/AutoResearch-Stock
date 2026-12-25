@@ -788,6 +788,87 @@ def test_universe_selector_from_cache_and_ranking_feature_extraction() -> None:
     assert s2_c["005930"]["cci_momentum"] == pytest.approx(50.0, rel=1e-9)
 
 
+def test_extract_ranking_features_includes_flow_score_5_when_present() -> None:
+    """feature_arrays에 flow_score_5가 있으면 stage1_factors에 전달해야 한다."""
+    fe = FeatureEngine()
+    prices = {"005930": _make_ohlcv(140, symbol="005930", seed=11)}
+    features = {"005930": fe.compute(prices["005930"])}
+    idx_t = 135
+    features["005930"]["flow_score_5"] = 0.42
+    ts = prices["005930"]["timestamp"].iloc[idx_t].to_pydatetime()
+    defn = UniverseDefinition(mode="cci_tuned")
+    cache = SelectorPanelCache.from_frames(prices, features)
+    cached = CciTunedUniverseSelector.from_cache(defn, cache)
+    s1_f, _s2_c = cached.extract_ranking_features(ts, ["005930"], ["005930"])
+    assert s1_f["005930"]["flow_score_5"] == pytest.approx(0.42, rel=1e-9)
+
+
+def test_limit_up_rejection_counted_without_max_open_gap() -> None:
+    """max_open_gap_pct=None이어도 상한가 거부는 gap_skipped_count에 집계해야 한다."""
+    timeline = [datetime(2023, 6, 14), datetime(2023, 6, 15)]
+    bars = {
+        timeline[0]: ExecutionBar(
+            symbol="005930",
+            timestamp=timeline[0],
+            open=Decimal("10000"),
+            high=Decimal("10100"),
+            low=Decimal("9900"),
+            close=Decimal("10000"),
+            volume=Decimal("1000"),
+        ),
+        timeline[1]: ExecutionBar(
+            symbol="005930",
+            timestamp=timeline[1],
+            open=Decimal("13000"),
+            high=Decimal("13100"),
+            low=Decimal("12900"),
+            close=Decimal("13000"),
+            volume=Decimal("1000"),
+        ),
+    }
+
+    def get_bar(_sym: str, t: datetime) -> ExecutionBar:
+        return bars[t]
+
+    def get_prev_close(_sym: str, t: datetime) -> Decimal | None:
+        return Decimal("10000") if t == timeline[1] else None
+
+    def get_signal(_sym: str, t: datetime) -> SimpleNamespace | None:
+        if t == timeline[0]:
+            return SimpleNamespace(action=SignalAction.BUY, reason="test_buy")
+        return None
+
+    pm = PortfolioManager(Decimal("1000000"))
+    engine = BacktestEngine(
+        BacktestConfig(
+            initial_capital=Decimal("1000000"),
+            start_date=timeline[0],
+            end_date=timeline[-1],
+            symbols=["005930"],
+            slot_count=1,
+        ),
+        pm,
+        ExecutionSimulator(CostModel(fee_rate=Decimal("0"), slippage_rate=Decimal("0"))),
+        RiskManager(
+            RiskConfig(
+                max_positions=1,
+                max_position_pct=Decimal("1"),
+                max_total_invested_pct=Decimal("1"),
+                min_cash_pct=Decimal("0"),
+                max_order_pct=Decimal("1"),
+            )
+        ),
+    )
+    res = engine.run(
+        timeline=timeline,
+        get_bar=get_bar,
+        get_signal=get_signal,
+        get_prev_close=get_prev_close,
+    )
+    assert res.universe_stats["gap_skipped_count"] == 1
+    assert pm.get_position("005930") is None
+
+
 def test_min_ma20_slope_pct_option_and_validation() -> None:
     fe = FeatureEngine()
     prices = {"005930": _make_ohlcv(140, symbol="005930", seed=17)}

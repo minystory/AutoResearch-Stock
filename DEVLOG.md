@@ -2,6 +2,25 @@
 
 ---
 
+## [2026-12-25] 작업자: AI Agent — 파이프라인 Component 1 선행 버그 3건 수정 (정수 수량·`flow_score_5` 전달·상한가 거부 집계)
+
+### 변경 파일
+- `trading_engine/src/trading_engine/risk/risk_manager.py` — `_floor_qty()`(`ROUND_FLOOR`) 추가, 현금·포지션·주문·총투자 4한도 수량을 정수 주로 내림 (`CRITICAL-1`: `REDUCE` 시 소수점 주식 주문 차단)
+- `trading_engine/src/trading_engine/strategy/universe_selector.py` — `extract_ranking_features()`의 `stage1_factors`에 `flow_score_5` 전달 추가 (컬럼 부재 시 `None`, 기존 `0-diff`) (`CRITICAL-2` 배선)
+- `trading_engine/src/trading_engine/backtest/engine.py` — `max_open_gap_pct=None`이어도 상한가 거부(`LIMIT_UP_REJECTION_PREFIX`)를 `gap_skipped_count`에 집계 (`M-3`)
+- `trading_engine/tests/test_risk.py` — 정수 내림·0주 REJECT 회귀 테스트 2건, `trading_engine/tests/test_v2_engine_conditions.py` — `flow_score_5` 전달·무갭 상한가 집계 테스트 2건 (TDD RED 4건 확인 후 GREEN)
+
+### 검증 및 거버넌스
+- [x] TDD RED: 4건 실패 확인 (`1.666주` 소수점 승인, `0.333주` REDUCE, `flow_score_5` KeyError, `gap_skipped_count=0`)
+- [x] `pytest trading_engine/tests -q --no-cov`: **299 passed** (기존 295 + 신규 4)
+- [x] `pytest tests/test_v2_ssot_parity.py tests/test_no_legacy_rule_engine_in_live.py -q --no-cov`: **11 passed**
+- [x] `ruff check` (수정 src 3파일) **All checks passed**, `mypy` (3파일) **Success**; `test_risk.py` 기존 lint 6건은 무변경 라인 기저 건으로 미포함
+- [x] `E0_Base` 0-diff 재현: `diagnose_fr_b60_bottlenecks.py` → `TR +3.64% (2x -4.14%) / VL +0.34% (2x -3.61%)`, assert 통과 (생성 MD 타임스탬프 노이즈는 복원)
+- [x] GitNexus: `impact(_calculate_limits)` LOW, `detect_changes(scope=all)` risk **low** / affected 0; 보호 파일(`experiment_ledger.jsonl` `n_trials=53`, `cci_tuned_fr_b60_defensive.json`, `cci_tuned_fr_b60_tp1_trail.json`, `src/regime/core_regime.py`) 및 실전 경계(`src/executor/`, `src/broker/`, `src/rule_engine/`) **0줄 변경**, `OOS(2024+)` 미로드
+- 범위 외 (Phase 0 과제): `CRITICAL-3` `fundamental_provider` PIT 배선, `MAJOR-4` `pre_filter_before_rank` 변인 셀, `M-1/M-2` 피처 정의
+
+---
+
 ## [2026-12-23] 작업자: AI Agent — 연구용 거래비용 상수 분리, 보고서 직접 정정 및 `FR+B60` 0-Trial 병목 정량 진단
 
 ### 변경 파일

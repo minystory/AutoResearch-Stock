@@ -432,6 +432,7 @@ class CciTunedUniverseSelector:
             f_arr = self._cache.feature_arrays[sym]
             stage1_factors[sym] = {
                 "return_60d": _array_val(f_arr, "return_60d", idx),
+                "flow_score_5": _array_val(f_arr, "flow_score_5", idx),
                 "buy_pressure": _array_val(f_arr, "buy_pressure", idx),
                 "er_60": _array_val(f_arr, "er_60", idx),
             }
