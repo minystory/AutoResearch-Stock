@@ -18,8 +18,10 @@ from trading_engine.risk.risk_models import (
     ProposedOrder,
     RiskCheckRequest,
 )
+from trading_engine.strategy_def.schemas import RebalanceDefinition
 
 _MAX_COST_BUFFER = Decimal("0.2")
+_WEIGHT_QUANT = Decimal("0.000001")
 
 
 @dataclass(frozen=True)
@@ -91,6 +93,7 @@ class _PlannerContext:
     ts: datetime
     snapshot: PortfolioSnapshot
     prices: Mapping[str, Decimal]
+    tradable_symbols: AbstractSet[str]
     positions_by_sym: Mapping[str, Position]
     protected: AbstractSet[str]
     final_weights: Mapping[str, Decimal]
@@ -115,18 +118,26 @@ def _validate_target_weights(weights: Mapping[str, Decimal]) -> None:
         raise ValueError(f"목표 비중 합계는 1.0을 초과할 수 없습니다: {total}")
 
 
-def _resolve_mark_price(
-    symbol: str,
+def _resolve_market_state(
+    symbols: AbstractSet[str],
     ts: datetime,
     get_bar: Callable[[str, datetime], ExecutionBar],
-    pos: Position | None = None,
-) -> Decimal:
-    bar = get_bar(symbol, ts)
-    if bar.close > Decimal("0"):
-        return bar.close
-    if pos is not None and pos.current_price > Decimal("0"):
-        return pos.current_price
-    return Decimal("0")
+    positions_by_sym: Mapping[str, Position],
+) -> tuple[dict[str, Decimal], set[str]]:
+    prices: dict[str, Decimal] = {}
+    tradable: set[str] = set()
+    for sym in symbols:
+        bar = get_bar(sym, ts)
+        pos = positions_by_sym.get(sym)
+        if bar.close > Decimal("0"):
+            prices[sym] = bar.close
+            if bar.volume > Decimal("0"):
+                tradable.add(sym)
+        elif pos is not None and pos.current_price > Decimal("0"):
+            prices[sym] = pos.current_price
+        else:
+            prices[sym] = Decimal("0")
+    return prices, tradable
 
 
 def _identify_protected(
@@ -135,8 +146,10 @@ def _identify_protected(
     uptrend_symbols: AbstractSet[str] | None,
     config: RebalanceConfig,
 ) -> set[str]:
-    if not config.protect_profitable_uptrend or uptrend_symbols is None:
+    if not config.protect_profitable_uptrend:
         return set()
+    if uptrend_symbols is None:
+        raise ValueError("protect_profitable_uptrend=True 시 uptrend_symbols가 필요합니다.")
     protected: set[str] = set()
     for pos in positions:
         if pos.quantity <= Decimal("0") or pos.symbol not in uptrend_symbols:
@@ -189,7 +202,7 @@ def _plan_sell_pass(ctx: _PlannerContext, proj: _ProjectedState) -> list[tuple[O
     for sym in sorted(ctx.positions_by_sym):
         pos = ctx.positions_by_sym[sym]
         px = ctx.prices.get(sym, Decimal("0"))
-        if px <= Decimal("0") or equity <= Decimal("0"):
+        if sym not in ctx.tradable_symbols or px <= Decimal("0") or equity <= Decimal("0"):
             continue
 
         w_curr = (pos.quantity * px) / equity
@@ -246,7 +259,7 @@ def _plan_buy_pass(ctx: _PlannerContext, proj: _ProjectedState) -> list[OrderInt
 
     for sym, w_target in ordered_targets:
         px = ctx.prices.get(sym, Decimal("0"))
-        if px <= Decimal("0") or equity <= Decimal("0"):
+        if sym not in ctx.tradable_symbols or px <= Decimal("0") or equity <= Decimal("0"):
             continue
         curr_qty = proj.qty_by_symbol.get(sym, Decimal("0"))
         curr_val = curr_qty * px
@@ -309,10 +322,9 @@ def plan_rebalance_orders(request: RebalanceRequest) -> RebalancePlan:
     _validate_target_weights(request.target_weights)
     positions_by_sym = {p.symbol: p for p in request.positions if p.quantity > Decimal("0")}
     all_symbols = set(positions_by_sym) | set(request.target_weights)
-    prices = {
-        sym: _resolve_mark_price(sym, request.ts, request.get_bar, positions_by_sym.get(sym))
-        for sym in all_symbols
-    }
+    prices, tradable_symbols = _resolve_market_state(
+        all_symbols, request.ts, request.get_bar, positions_by_sym
+    )
     max_pos_pct = (
         request.config.max_position_pct
         if request.config.max_position_pct is not None
@@ -338,6 +350,7 @@ def plan_rebalance_orders(request: RebalanceRequest) -> RebalancePlan:
         ts=request.ts,
         snapshot=request.snapshot,
         prices=prices,
+        tradable_symbols=tradable_symbols,
         positions_by_sym=positions_by_sym,
         protected=protected,
         final_weights=final_weights,
@@ -353,3 +366,45 @@ def plan_rebalance_orders(request: RebalanceRequest) -> RebalancePlan:
         protected_symbols=sorted(protected),
         locked_value=locked_value,
     )
+
+
+def rebalance_config_from_definition(defn: RebalanceDefinition) -> RebalanceConfig:
+    """선언형 RebalanceDefinition을 엔진 RebalanceConfig로 변환한다."""
+    return RebalanceConfig(
+        cadence_bars=defn.cadence_bars,
+        no_trade_band=Decimal(str(defn.no_trade_band)),
+        cost_buffer_pct=Decimal(str(defn.cost_buffer_pct)),
+        min_trade_value=Decimal(str(defn.min_trade_value)),
+        allow_non_rebalance_exits=defn.allow_non_rebalance_exits,
+        protect_profitable_uptrend=defn.protect_profitable_uptrend,
+        trim_protected_above_max_pct=defn.trim_protected_above_max_pct,
+        max_position_pct=(
+            Decimal(str(defn.max_position_pct)) if defn.max_position_pct is not None else None
+        ),
+    )
+
+
+def build_equal_target_weights(
+    ranked_symbols: Sequence[str],
+    *,
+    max_gross_exposure: float = 1.0,
+    allow_new_entry: bool = True,
+    max_position_pct: float | None = None,
+    min_cash_pct: float = 0.0,
+) -> dict[str, Decimal]:
+    """선별된 랭킹 후보에 대해 레짐·현금·종목 상한을 반영한 균등 목표 비중을 산출한다."""
+    if not allow_new_entry or not ranked_symbols:
+        return {}
+    exp = Decimal(str(min(1.0, max(0.0, max_gross_exposure))))
+    cash_floor = Decimal(str(min(1.0, max(0.0, min_cash_pct))))
+    gross_cap = max(Decimal("0"), min(exp, Decimal("1") - cash_floor))
+    if gross_cap <= Decimal("0"):
+        return {}
+
+    per_slot = gross_cap / Decimal(len(ranked_symbols))
+    if max_position_pct is not None:
+        per_slot = min(per_slot, Decimal(str(max(0.0, max_position_pct))))
+    per_slot = per_slot.quantize(_WEIGHT_QUANT, rounding=ROUND_FLOOR)
+    if per_slot <= Decimal("0"):
+        return {}
+    return dict.fromkeys(ranked_symbols, per_slot)

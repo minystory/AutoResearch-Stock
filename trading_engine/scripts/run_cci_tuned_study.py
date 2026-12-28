@@ -15,6 +15,8 @@ import argparse
 import json
 import math
 import sys
+from collections.abc import Callable, Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
@@ -29,6 +31,10 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from trading_engine.backtest.engine import BacktestConfig, BacktestEngine, Trade  # noqa: E402
+from trading_engine.backtest.rebalance import (  # noqa: E402
+    build_equal_target_weights,
+    rebalance_config_from_definition,
+)
 from trading_engine.evaluation.analyzer import PerformanceAnalyzer  # noqa: E402
 from trading_engine.execution.cost_model import build_research_cost_model  # noqa: E402
 from trading_engine.execution.execution_models import ExecutionBar  # noqa: E402
@@ -41,12 +47,13 @@ from trading_engine.risk.risk_models import RiskConfig  # noqa: E402
 from trading_engine.strategy.baseline import create_baseline  # noqa: E402
 from trading_engine.strategy.candidate_ranker import CandidateRanker  # noqa: E402
 from trading_engine.strategy.cci9_pullback import create_cci9_pullback  # noqa: E402
-from trading_engine.strategy.cci_tuned import create_cci_tuned  # noqa: E402
+from trading_engine.strategy.cci_tuned import create_strategy_for_definition  # noqa: E402
 from trading_engine.strategy.context import StrategyContext  # noqa: E402
 from trading_engine.strategy.market_state import RegimeGate  # noqa: E402
 from trading_engine.strategy.models import MarketState  # noqa: E402
 from trading_engine.strategy.universe_selector import (  # noqa: E402
     CciTunedUniverseSelector,
+    FundamentalSnapshot,
     SelectorPanelCache,
     is_krx_common_stock_code,
 )
@@ -404,6 +411,17 @@ def run_strategy_backtest(
     pre_filter_before_rank: bool = False,
     enable_daily_loss_guard: bool = False,
     max_missing_bars_for_delist: int | None = None,
+    fundamentals: (
+        Mapping[str, FundamentalSnapshot]
+        | Callable[[str, datetime], FundamentalSnapshot | None]
+        | None
+    ) = None,
+    pit_universe: (
+        AbstractSet[str]
+        | Mapping[datetime, AbstractSet[str]]
+        | Callable[[datetime], AbstractSet[str]]
+        | None
+    ) = None,
 ) -> dict[str, Any]:
     """단일 전략 구성을 BacktestEngine으로 실행하고 성과·검증 지표를 반환한다."""
     u = defn.universe
@@ -421,7 +439,7 @@ def run_strategy_backtest(
         strategy = create_cci9_pullback()
         fixed_symbols = []
     else:
-        strategy = create_cci_tuned(c)
+        strategy = create_strategy_for_definition(defn)
         fixed_symbols = list(u.symbols)
 
     risk = RiskManager(
@@ -448,7 +466,12 @@ def run_strategy_backtest(
 
     ranker = CandidateRanker(defn.ranking)
     uni_def = replace(u, mode="cci9_pullback") if strategy_override == "cci9_orig" else u
-    selector = CciTunedUniverseSelector.from_cache(uni_def, panel.selector_cache)
+    selector = CciTunedUniverseSelector.from_cache(
+        uni_def,
+        panel.selector_cache,
+        fundamentals=fundamentals,
+        pit_universe=pit_universe,
+    )
     bar_index_by_ts = {ts: i for i, ts in enumerate(timeline)}
     entry_bar_idx: dict[str, int] = {}
     lockout_until_idx: dict[str, int] = {}
@@ -597,6 +620,10 @@ def run_strategy_backtest(
             if entry_i is not None:
                 entry_atr_val = _f(arr["atr_pct"][entry_i])
 
+        def _opt(col: str) -> float | None:
+            col_arr = arr.get(col)
+            return _f(col_arr[idx]) if col_arr is not None else None
+
         features = {
             "rsi_14": _f(arr["rsi_14"][idx]),
             "cci_20": _f(arr["cci_20"][idx]),
@@ -613,6 +640,11 @@ def run_strategy_backtest(
             "volume_ratio_20": _f(arr["volume_ratio_20"][idx]),
             "close_position": _f(arr["close_position"][idx]),
             "body_pct": _f(arr["body_pct"][idx]),
+            "close": _opt("close"),
+            "prev_high_20": _opt("prev_high_20"),
+            "prev_high_55": _opt("prev_high_55"),
+            "rvol_med_20": _opt("rvol_med_20"),
+            "atr_14": _opt("atr_14"),
         }
         snap = regime_snapshots.get(ts.date())
         ctx = StrategyContext(
@@ -677,29 +709,79 @@ def run_strategy_backtest(
         qty = int(budget / (px * Decimal("1.003")))
         return Decimal(max(0, qty))
 
-    result = engine.run(
-        timeline=timeline,
-        get_bar=get_bar,
-        get_signal=get_signal,
-        get_regime=get_regime,
-        get_universe=get_universe if strategy_override != "baseline" else None,
-        get_order_qty=(
-            get_order_qty if strategy_override not in ("baseline", "cci9_orig") else None
-        ),
-        max_daily_new_positions=(
-            s.max_daily_new_positions
-            if strategy_override not in ("baseline", "cci9_orig")
-            else None
-        ),
-        get_prev_close=get_prev_close,
-        on_trade_closed=on_trade_closed,
-        enable_daily_mtm=True,
-        max_open_gap_pct=(
-            Decimal(str(s.max_open_gap_pct)) if s.max_open_gap_pct is not None else None
-        ),
-        enable_daily_loss_guard=enable_daily_loss_guard,
-        max_missing_bars_for_delist=max_missing_bars_for_delist,
-    )
+    if defn.strategy_kind == "quality_uptrend_rebalance" and strategy_override is None:
+        reb_selection_cache: dict[datetime, Any] = {}
+
+        def _select_at(ts: datetime) -> Any:
+            cached = reb_selection_cache.get(ts)
+            if cached is None:
+                cached = selector.select_with_details(ts, ranker=ranker)
+                reb_selection_cache[ts] = cached
+                l1_counts.append(len(cached.stage1_symbols))
+                l2_counts.append(len(cached.stage2_symbols))
+                ranked_counts.append(len(cached.ranked_symbols))
+            return cached
+
+        def get_target_weights(
+            ts: datetime, _snap: PortfolioSnapshot, regime: RegimeGate | None
+        ) -> dict[str, Decimal]:
+            sel = _select_at(ts)
+            today_i = bar_index_by_ts[ts]
+            eligible_ranked = [
+                sym for sym in sel.ranked_symbols if lockout_until_idx.get(sym, -1) <= today_i
+            ]
+            return build_equal_target_weights(
+                eligible_ranked,
+                max_gross_exposure=regime.max_gross_exposure if regime is not None else 1.0,
+                allow_new_entry=regime.allow_new_entry if regime is not None else True,
+                max_position_pct=s.max_position_pct,
+                min_cash_pct=s.min_cash_pct,
+            )
+
+        def get_uptrend_symbols(ts: datetime) -> set[str]:
+            return set(_select_at(ts).stage2_symbols)
+
+        result = engine.run(
+            timeline=timeline,
+            get_bar=get_bar,
+            get_signal=get_signal,
+            get_regime=get_regime,
+            get_prev_close=get_prev_close,
+            on_trade_closed=on_trade_closed,
+            enable_daily_mtm=True,
+            max_open_gap_pct=(
+                Decimal(str(s.max_open_gap_pct)) if s.max_open_gap_pct is not None else None
+            ),
+            enable_daily_loss_guard=enable_daily_loss_guard,
+            max_missing_bars_for_delist=max_missing_bars_for_delist,
+            get_target_weights=get_target_weights,
+            rebalance_config=rebalance_config_from_definition(defn.rebalance),
+            get_uptrend_symbols=get_uptrend_symbols,
+        )
+    else:
+        result = engine.run(
+            timeline=timeline,
+            get_bar=get_bar,
+            get_signal=get_signal,
+            get_regime=get_regime,
+            get_universe=get_universe if strategy_override != "baseline" else None,
+            get_order_qty=(
+                get_order_qty if strategy_override not in ("baseline", "cci9_orig") else None
+            ),
+            max_daily_new_positions=(
+                s.max_daily_new_positions
+                if strategy_override not in ("baseline", "cci9_orig")
+                else None
+            ),
+            get_prev_close=get_prev_close,
+            on_trade_closed=on_trade_closed,
+            enable_daily_mtm=True,
+            max_open_gap_pct=(
+                Decimal(str(s.max_open_gap_pct)) if s.max_open_gap_pct is not None else None
+            ),
+            enable_daily_loss_guard=enable_daily_loss_guard,
+            max_missing_bars_for_delist=max_missing_bars_for_delist,
+        )
 
     eq = [float(e.total_equity) for e in result.equity_curve]
     metrics = _compute_metrics(eq, result.trades, timeline, float(capital))

@@ -12,9 +12,11 @@ from pathlib import Path
 from typing import Any
 
 from trading_engine.strategy_def.schemas import (
+    BreakoutDefinition,
     CciTuningParameters,
     RankingDefinition,
     RankingRule,
+    RebalanceDefinition,
     SizingParameters,
     StrategyDefinition,
     StrategyParameters,
@@ -28,10 +30,13 @@ _MA120_WARMUP_BARS = 120
 _HIGH_252_WARMUP_BARS = 252
 _MAX_RISK_PER_TRADE = 0.20
 _MAX_TP1_COST_BUFFER = 0.20
+_MAX_REBALANCE_COST_BUFFER = 0.20
 _FACTOR_WEIGHTS_LEN = 4
 
 _VALID_UNIVERSE_MODES = frozenset({"fixed", "cci9_pullback", "cci_tuned", "quality_uptrend"})
-_VALID_STRATEGY_KINDS = frozenset({"baseline", "cci9_pullback", "cci_tuned"})
+_VALID_STRATEGY_KINDS = frozenset(
+    {"baseline", "cci9_pullback", "cci_tuned", "breakout", "quality_uptrend_rebalance"}
+)
 _VALID_TIMING_MODES = frozenset({"a2_cross", "a2_confirm", "hook_rebound", "multi_cci_sync"})
 _VALID_SIZING_MODES = frozenset({"fixed_qty", "equal_slot", "atr_risk_budget"})
 _VALID_RANK_REFERENCES = frozenset({"stage1", "stage2"})
@@ -79,6 +84,8 @@ _TOP_KEYS = frozenset(
         "parameters",
         "cci_tuning",
         "sizing",
+        "breakout",
+        "rebalance",
     }
 )
 _UNIVERSE_KEYS = frozenset(
@@ -177,6 +184,27 @@ _SIZING_KEYS = frozenset(
         "min_cash_pct",
         "max_daily_new_positions",
         "max_open_gap_pct",
+    }
+)
+_BREAKOUT_KEYS = frozenset(
+    {
+        "lookback_bars",
+        "min_rvol_med20",
+        "min_close_position",
+        "require_bullish_bar",
+        "max_extension_atr",
+    }
+)
+_REBALANCE_KEYS = frozenset(
+    {
+        "cadence_bars",
+        "no_trade_band",
+        "cost_buffer_pct",
+        "min_trade_value",
+        "allow_non_rebalance_exits",
+        "protect_profitable_uptrend",
+        "trim_protected_above_max_pct",
+        "max_position_pct",
     }
 )
 
@@ -492,6 +520,52 @@ def _parse_cci_tuning(payload: Mapping[str, Any]) -> CciTuningParameters:
     )
 
 
+def _parse_breakout(payload: Mapping[str, Any]) -> BreakoutDefinition:
+    raw = _require_mapping("breakout", payload.get("breakout", {}))
+    _reject_unknown_keys("breakout", raw, _BREAKOUT_KEYS)
+    return BreakoutDefinition(
+        lookback_bars=_require_int("breakout.lookback_bars", raw.get("lookback_bars", 20)),
+        min_rvol_med20=_finite_float("breakout.min_rvol_med20", raw.get("min_rvol_med20", 1.2)),
+        min_close_position=_finite_float(
+            "breakout.min_close_position", raw.get("min_close_position", 0.6)
+        ),
+        require_bullish_bar=_require_bool(
+            "breakout.require_bullish_bar", raw.get("require_bullish_bar", True)
+        ),
+        max_extension_atr=_opt_float("breakout.max_extension_atr", raw.get("max_extension_atr")),
+    )
+
+
+def _parse_rebalance(payload: Mapping[str, Any]) -> RebalanceDefinition:
+    raw = _require_mapping("rebalance", payload.get("rebalance", {}))
+    _reject_unknown_keys("rebalance", raw, _REBALANCE_KEYS)
+    cad_raw = raw.get("cadence_bars", 20)
+    cadence = None if cad_raw is None else _require_int("rebalance.cadence_bars", cad_raw)
+    return RebalanceDefinition(
+        cadence_bars=cadence,
+        no_trade_band=_finite_float("rebalance.no_trade_band", raw.get("no_trade_band", 0.05)),
+        cost_buffer_pct=_finite_float(
+            "rebalance.cost_buffer_pct", raw.get("cost_buffer_pct", 0.003)
+        ),
+        min_trade_value=_finite_float(
+            "rebalance.min_trade_value", raw.get("min_trade_value", 0.0)
+        ),
+        allow_non_rebalance_exits=_require_bool(
+            "rebalance.allow_non_rebalance_exits",
+            raw.get("allow_non_rebalance_exits", True),
+        ),
+        protect_profitable_uptrend=_require_bool(
+            "rebalance.protect_profitable_uptrend",
+            raw.get("protect_profitable_uptrend", False),
+        ),
+        trim_protected_above_max_pct=_require_bool(
+            "rebalance.trim_protected_above_max_pct",
+            raw.get("trim_protected_above_max_pct", True),
+        ),
+        max_position_pct=_opt_float("rebalance.max_position_pct", raw.get("max_position_pct")),
+    )
+
+
 def strategy_definition_from_dict(payload: Mapping[str, Any]) -> StrategyDefinition:
     """딕셔너리에서 StrategyDefinition을 파싱하고 fail-closed 검증을 수행한다."""
     _reject_unknown_keys("root", payload, _TOP_KEYS)
@@ -562,6 +636,8 @@ def strategy_definition_from_dict(payload: Mapping[str, Any]) -> StrategyDefinit
         parameters=parameters,
         cci_tuning=_parse_cci_tuning(payload),
         sizing=sizing,
+        breakout=_parse_breakout(payload),
+        rebalance=_parse_rebalance(payload),
     )
     validate_strategy_definition(defn)
     return defn
@@ -629,6 +705,37 @@ def _validate_universe_v2_guards(defn: StrategyDefinition) -> None:
         )
 
 
+def _validate_breakout_and_rebalance(defn: StrategyDefinition) -> None:
+    b = defn.breakout
+    if b.lookback_bars not in {20, 55}:
+        raise ValueError(f"breakout.lookback_bars는 20 또는 55만 허용됩니다: {b.lookback_bars}")
+    if b.min_rvol_med20 < 0.0:
+        raise ValueError(f"breakout.min_rvol_med20은 0 이상이어야 합니다: {b.min_rvol_med20}")
+    if not (0.0 <= b.min_close_position <= 1.0):
+        raise ValueError(
+            f"breakout.min_close_position은 [0, 1] 범위여야 합니다: {b.min_close_position}"
+        )
+    if b.max_extension_atr is not None and b.max_extension_atr <= 0.0:
+        raise ValueError(
+            f"breakout.max_extension_atr는 양수여야 합니다: {b.max_extension_atr}"
+        )
+    r = defn.rebalance
+    if r.cadence_bars is not None and r.cadence_bars < 1:
+        raise ValueError(f"rebalance.cadence_bars는 1 이상이어야 합니다: {r.cadence_bars}")
+    if not (0.0 <= r.no_trade_band < 1.0):
+        raise ValueError(f"rebalance.no_trade_band는 [0, 1) 범위여야 합니다: {r.no_trade_band}")
+    if not (0.0 <= r.cost_buffer_pct < _MAX_REBALANCE_COST_BUFFER):
+        raise ValueError(
+            f"rebalance.cost_buffer_pct는 [0, 0.2) 범위여야 합니다: {r.cost_buffer_pct}"
+        )
+    if r.min_trade_value < 0.0:
+        raise ValueError(f"rebalance.min_trade_value는 0 이상이어야 합니다: {r.min_trade_value}")
+    if r.max_position_pct is not None and not (0.0 < r.max_position_pct <= 1.0):
+        raise ValueError(
+            f"rebalance.max_position_pct는 (0, 1] 범위여야 합니다: {r.max_position_pct}"
+        )
+
+
 def validate_strategy_definition(defn: StrategyDefinition) -> None:
     """교차 제약 조건을 검증하고 위반 시 ValueError를 발생시킨다."""
     _validate_universe(defn)
@@ -636,6 +743,7 @@ def validate_strategy_definition(defn: StrategyDefinition) -> None:
         raise ValueError("ranking.max_candidates는 1 이상이어야 합니다.")
     _validate_cci_tuning(defn)
     _validate_sizing(defn)
+    _validate_breakout_and_rebalance(defn)
 
 
 def _validate_cci_tuning(defn: StrategyDefinition) -> None:

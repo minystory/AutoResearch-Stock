@@ -367,3 +367,44 @@ def test_loader_rejects_insufficient_warmup_for_ma120_or_high252() -> None:
                 },
             }
         )
+
+
+def test_loader_roundtrips_breakout_and_rebalance_definitions() -> None:
+    """breakout·rebalance 섹션 왕복 직렬화와 잘못된 범위 fail-closed 검증을 확인한다."""
+    parsed = strategy_definition_from_dict(
+        {
+            "strategy_id": "rebalance_roundtrip",
+            "version": "1.0.0",
+            "strategy_kind": "quality_uptrend_rebalance",
+            "universe": {"mode": "quality_uptrend", "min_history_bars": 120},
+            "breakout": {
+                "lookback_bars": 55,
+                "min_rvol_med20": 1.5,
+                "min_close_position": 0.7,
+                "require_bullish_bar": False,
+                "max_extension_atr": 2.5,
+            },
+            "rebalance": {
+                "cadence_bars": 20,
+                "no_trade_band": 0.05,
+                "cost_buffer_pct": 0.003,
+                "protect_profitable_uptrend": True,
+                "trim_protected_above_max_pct": True,
+                "max_position_pct": 0.25,
+            },
+        }
+    )
+    rt = strategy_definition_from_dict(strategy_definition_to_dict(parsed))
+    assert rt.strategy_kind == "quality_uptrend_rebalance"
+    assert rt.breakout.lookback_bars == 55
+    assert rt.rebalance.protect_profitable_uptrend is True
+    assert rt.rebalance.max_position_pct == 0.25
+
+    with pytest.raises(ValueError, match="lookback_bars"):
+        strategy_definition_from_dict(
+            {"strategy_id": "bad_brk", "breakout": {"lookback_bars": 10}}
+        )
+    with pytest.raises(ValueError, match="no_trade_band"):
+        strategy_definition_from_dict(
+            {"strategy_id": "bad_reb", "rebalance": {"no_trade_band": 1.2}}
+        )

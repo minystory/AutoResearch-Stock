@@ -2,6 +2,25 @@
 
 ---
 
+## [2026-12-28] 작업자: AI Agent — 우량·우상향·횡단면 랭킹·돌파·2-Pass 리밸런싱 백테스트/실전 SSOT 통합 및 정합성 검증
+
+### 변경 파일
+- `trading_engine/src/trading_engine/strategy_def/schemas.py`, `trading_engine/src/trading_engine/strategy_def/loader.py` — `StrategyKind`에 `"breakout"`·`"quality_uptrend_rebalance"` 추가, `BreakoutDefinition`·`RebalanceDefinition` 스키마 및 fail-closed 파서·검증기 구현
+- `trading_engine/src/trading_engine/strategy/cci_tuned.py` — `create_strategy_for_definition()` 팩토리 추가 (`strategy_kind="breakout"` 시 `BreakoutCandidate` 분기, 그 외 기존 `create_cci_tuned` 경로 유지)
+- `trading_engine/src/trading_engine/backtest/rebalance.py` — `rebalance_config_from_definition()`, `build_equal_target_weights()`(`ROUND_FLOOR` `1e-6` 양자화로 비중 합 `> 1.0` 가드 안전화) 추가
+- `trading_engine/scripts/run_cci_tuned_study.py` — `create_strategy_for_definition()`, `fundamentals`/`pit_universe` 선택 주입, 돌파 피처(`close`, `prev_high_20`, `prev_high_55`, `rvol_med_20`, `atr_14`) 전달, `"quality_uptrend_rebalance"` 모드 `BacktestEngine.run(..., get_target_weights=..., rebalance_config=..., get_uptrend_symbols=...)` 연동
+- `src/executor/v2_strategy_adapter.py` — `create_strategy_for_definition()` 연동, SSOT `select_universe()` 및 `evaluate_rebalance()` (`SELL 먼저 -> BUY 나중`, `CRISIS` 강제청산, `allow_new_buy` 차단, `OrderStore` 스탑 락아웃 필터, `Lock & Allocate Remainder` 연동) 추가, `STAGE2_PASSED_WHITELIST` 빈 상태(`PAPER_ONLY` fail-closed) 유지
+- `trading_engine/tests/test_quality_uptrend_selector.py`, `tests/test_v2_ssot_parity.py` — `breakout`/`rebalance` 정의 왕복 테스트, `BacktestEngine` vs `V2StrategyAdapter` 2-Pass 리밸런싱 `0-diff` 패리티 테스트(MTM 시가평가 동기화 포함) 및 `breakout` 팩토리/어댑터 `0-diff`·실계좌 차단 테스트 추가
+
+### 검증 및 거버넌스
+- [x] `ruff check --no-cache` (수정 8파일): **All checks passed!**
+- [x] `mypy --ignore-missing-imports --no-incremental` (수정 src·스크립트 6파일): **Success: no issues found in 6 source files**
+- [x] `pytest tests/test_v2_ssot_parity.py tests/test_no_legacy_rule_engine_in_live.py -q --no-cov`: **13 passed**
+- [x] `pytest trading_engine/tests -q --no-cov`: **315 passed**
+- [x] 보호 파일(`docs/research/experiment_ledger.jsonl`, `cci_tuned_fr_b60_defensive.json`, `cci_tuned_fr_b60_tp1_trail.json`, `src/regime/core_regime.py`, `src/rule_engine/`, `src/broker/`) **0줄 변경**, `OOS(2024+)` 미열람
+
+---
+
 ## [2026-12-28] 작업자: AI Agent — 기본 엔진 2-Pass 정기 리밸런싱(수익 추세주 보호 포함) 및 `BreakoutCandidate` 구현
 
 ### 변경 파일

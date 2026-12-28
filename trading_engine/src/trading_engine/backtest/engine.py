@@ -164,6 +164,17 @@ class BacktestEngine:
             raise ValueError(
                 f"gap_emergency_stop_pct는 (0, 1) 범위여야 합니다: {gap_emergency_stop_pct}"
             )
+        active_reb_cfg = rebalance_config or RebalanceConfig()
+        if get_target_weights is not None:
+            if active_reb_cfg.cadence_bars is None and is_rebalance_day is None:
+                raise ValueError(
+                    "rebalance_config.cadence_bars가 None이면 "
+                    "is_rebalance_day 콜백이 필요합니다."
+                )
+            if active_reb_cfg.protect_profitable_uptrend and get_uptrend_symbols is None:
+                raise ValueError(
+                    "protect_profitable_uptrend=True 시 get_uptrend_symbols 콜백이 필요합니다."
+                )
         pending_orders: list[OrderIntent] = []
         pending_buy_symbols: set[str] = set()
         slot_mode = self._config.slot_count is not None
@@ -177,7 +188,6 @@ class BacktestEngine:
         missing_streaks: dict[str, int] = {}
         prev_sod_equity = self._risk.start_of_day_equity
         self._run_max_open_gap_pct = max_open_gap_pct
-        active_reb_cfg = rebalance_config or RebalanceConfig()
         try:
             for bar_idx, ts in enumerate(timeline):
                 if enable_daily_loss_guard:
@@ -239,14 +249,13 @@ class BacktestEngine:
                         )
                     )
                     if reb_due:
+                        snap = self._portfolio.snapshot(ts)
                         self._schedule_rebalance_step(
                             RebalanceRequest(
                                 ts=ts,
-                                snapshot=self._portfolio.snapshot(ts),
+                                snapshot=snap,
                                 positions=self._portfolio.get_positions(),
-                                target_weights=get_target_weights(
-                                    ts, self._portfolio.snapshot(ts), regime
-                                ),
+                                target_weights=get_target_weights(ts, snap, regime),
                                 get_bar=get_bar,
                                 risk_manager=self._risk,
                                 config=active_reb_cfg,
@@ -258,6 +267,7 @@ class BacktestEngine:
                             ),
                             pending_orders=pending_orders,
                             daily_universe_counts=daily_universe_counts,
+                            daily_buy_signal_counts=daily_buy_signal_counts,
                         )
                     elif active_reb_cfg.allow_non_rebalance_exits and get_signal is not None:
                         self._schedule_held_exits(
@@ -468,6 +478,7 @@ class BacktestEngine:
         *,
         pending_orders: list[OrderIntent],
         daily_universe_counts: list[int],
+        daily_buy_signal_counts: list[int],
     ) -> None:
         daily_universe_counts.append(len(request.target_weights))
         plan = plan_rebalance_orders(request)
@@ -475,6 +486,7 @@ class BacktestEngine:
             self._pending_exit_reasons[sell_order.symbol] = reason
             pending_orders.append(sell_order)
         pending_orders.extend(plan.buy_orders)
+        daily_buy_signal_counts.append(len(plan.buy_orders))
 
     def _fill_pending_orders(
         self,

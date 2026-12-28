@@ -11,19 +11,30 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from typing import Protocol
 
 import pandas as pd
+from trading_engine.backtest.rebalance import (
+    RebalanceConfig,
+    RebalanceRequest,
+    build_equal_target_weights,
+    plan_rebalance_orders,
+    rebalance_config_from_definition,
+)
 from trading_engine.common import Side
-from trading_engine.execution.execution_models import OrderIntent
+from trading_engine.execution.execution_models import ExecutionBar, OrderIntent
 from trading_engine.execution.live_bridge import (
     LiveExecutionBridge,
     LiveOrderOutcome,
     LiveOrderStatus,
 )
+from trading_engine.portfolio.portfolio_snapshot import PortfolioSnapshot
+from trading_engine.portfolio.position import Position
 from trading_engine.risk.risk_manager import RiskManager
 from trading_engine.risk.risk_models import (
     MarketSnapshot,
@@ -31,9 +42,17 @@ from trading_engine.risk.risk_models import (
     RiskCheckRequest,
     RiskConfig,
 )
-from trading_engine.strategy.cci_tuned import create_cci_tuned
+from trading_engine.strategy.candidate_ranker import CandidateRanker
+from trading_engine.strategy.cci_tuned import create_strategy_for_definition
 from trading_engine.strategy.context import StrategyContext
 from trading_engine.strategy.models import MarketState, SignalAction
+from trading_engine.strategy.universe_selector import (
+    CciTunedUniverseSelector,
+    FundamentalSnapshot,
+    InstrumentMetadata,
+    SelectionResult,
+    SelectorPanelCache,
+)
 from trading_engine.strategy_def.loader import strategy_definition_fingerprint
 from trading_engine.strategy_def.schemas import StrategyDefinition
 
@@ -65,7 +84,7 @@ class MarketDataFeed(Protocol):
     def load_benchmark_bars(self, *, as_of: date, symbol: str = "102110") -> pd.DataFrame: ...
 
 
-def enforce_real_account_safety(
+def enforce_real_account_safety(  # noqa: PLR0913
     broker: object,
     *,
     using_v2_ssot_bridge: bool,
@@ -130,7 +149,7 @@ class AdapterDecision:
 class V2StrategyAdapter:
     """trading_engine V2 결정 계층과 기존 `LiveExecutionBridge`/`OrderStore`를 연결."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         definition: StrategyDefinition,
         *,
@@ -154,7 +173,7 @@ class V2StrategyAdapter:
         )
         self._store = order_store
         self._bridge = bridge
-        self._strategy = create_cci_tuned(definition.cci_tuning)
+        self._strategy = create_strategy_for_definition(definition)
         s = definition.sizing
         self._risk = RiskManager(
             config=RiskConfig(
@@ -197,7 +216,7 @@ class V2StrategyAdapter:
             float(latest.forced_reduce_pct),
         )
 
-    def _compute_atr_risk_qty(
+    def _compute_atr_risk_qty(  # noqa: PLR0913
         self,
         *,
         equity: Decimal,
@@ -213,7 +232,8 @@ class V2StrategyAdapter:
         s = self._def.sizing
         c = self._def.cci_tuning
         u = self._def.universe
-        atr_eff = atr_pct if (atr_pct is not None and math.isfinite(atr_pct) and atr_pct > 0) else s.min_stop_pct
+        has_valid_atr = atr_pct is not None and math.isfinite(atr_pct) and atr_pct > 0
+        atr_eff = atr_pct if (has_valid_atr and atr_pct is not None) else s.min_stop_pct
         stop_dist = max(c.atr_stop_mult * atr_eff, s.min_stop_pct)
         target_budget = equity * Decimal(str(s.risk_per_trade_pct / stop_dist))
         max_pos_budget = equity * Decimal(str(s.max_position_pct))
@@ -228,7 +248,7 @@ class V2StrategyAdapter:
         qty = int(budget / (price * Decimal("1.003")))
         return Decimal(max(0, qty))
 
-    def evaluate_symbol(  # noqa: PLR0913
+    def evaluate_symbol(  # noqa: PLR0911, PLR0912, PLR0913
         self,
         *,
         symbol: str,
@@ -273,9 +293,13 @@ class V2StrategyAdapter:
         # 보유 포지션 없는 상태에서 락아웃 / Reconciler 차단 확인
         if position_qty <= 0:
             if not allow_new_buy:
-                return AdapterDecision(symbol, as_of, SignalAction.HOLD, "reconciler_blocked", market_state)
+                return AdapterDecision(
+                    symbol, as_of, SignalAction.HOLD, "reconciler_blocked", market_state
+                )
             if symbol in self._store.list_active_lockouts(as_of):
-                return AdapterDecision(symbol, as_of, SignalAction.HOLD, "stop_lockout", market_state)
+                return AdapterDecision(
+                    symbol, as_of, SignalAction.HOLD, "stop_lockout", market_state
+                )
 
         # 보유 포지션 평가 전 OrderStore.position_meta 트레일 상태 복원 (S2B-02, R-2C-01 공개 API)
         meta_before = None
@@ -323,7 +347,8 @@ class V2StrategyAdapter:
             entry_timestamp=entry_timestamp,
         )
         sig = self._strategy.on_bar(ctx)
-        # 갱신된 peak_close/trail_level/entry_atr_pct만 영속 저장 (tp1_taken은 commit_tp1_if_filled 전용)
+        # 갱신된 peak_close/trail_level/entry_atr_pct만 영속 저장
+        # (tp1_taken은 commit_tp1_if_filled 전용)
         if meta_before is not None and hasattr(exit_policy, "get_trail_state"):
             st = exit_policy.get_trail_state(symbol)
             if st is not None:
@@ -384,7 +409,9 @@ class V2StrategyAdapter:
                 exposure_scale=exposure_scale,
             )
             if base_qty <= 0:
-                return AdapterDecision(symbol, as_of, SignalAction.HOLD, "zero_sized_qty", market_state)
+                return AdapterDecision(
+                    symbol, as_of, SignalAction.HOLD, "zero_sized_qty", market_state
+                )
             from trading_engine.portfolio.portfolio_snapshot import PortfolioSnapshot  # noqa: PLC0415
 
             snap = PortfolioSnapshot(
@@ -413,7 +440,9 @@ class V2StrategyAdapter:
                 )
             )
             if not chk.approved or chk.approved_quantity <= 0:
-                return AdapterDecision(symbol, as_of, SignalAction.HOLD, "risk_rejected", market_state)
+                return AdapterDecision(
+                    symbol, as_of, SignalAction.HOLD, "risk_rejected", market_state
+                )
             intent = OrderIntent(
                 order_id=f"{symbol}-B-{ts.isoformat()}",
                 symbol=symbol,
@@ -432,8 +461,165 @@ class V2StrategyAdapter:
 
         return AdapterDecision(symbol, as_of, SignalAction.HOLD, sig.reason, market_state)
 
-    async def submit_decision(self, decision: AdapterDecision, *, ts: datetime | None = None) -> LiveOrderOutcome | None:
-        """기존 `LiveExecutionBridge`를 재사용해 주문 제출 + OrderStore 상태 기록 + TP1 체결 커밋."""
+    def select_universe(
+        self,
+        ts: datetime,
+        *,
+        cache: SelectorPanelCache,
+        metadata: Mapping[str, InstrumentMetadata] | None = None,
+        fundamentals: (
+            Mapping[str, FundamentalSnapshot]
+            | Callable[[str, datetime], FundamentalSnapshot | None]
+            | None
+        ) = None,
+        pit_universe: (
+            AbstractSet[str]
+            | Mapping[datetime, AbstractSet[str]]
+            | Callable[[datetime], AbstractSet[str]]
+            | None
+        ) = None,
+    ) -> SelectionResult:
+        """SSOT 유니버스·우상향우량 필터·횡단면 랭킹 선정 결과를 반환한다."""
+        selector = CciTunedUniverseSelector.from_cache(
+            self._def.universe,
+            cache,
+            metadata=metadata,
+            fundamentals=fundamentals,
+            pit_universe=pit_universe,
+        )
+        ranker = CandidateRanker(self._def.ranking)
+        return selector.select_with_details(ts, ranker=ranker)
+
+    def evaluate_rebalance(  # noqa: PLR0913
+        self,
+        *,
+        ts: datetime,
+        selection: SelectionResult,
+        market_state: MarketState,
+        forced_reduce_pct: float,
+        exposure_scale: float,
+        allow_new_entry: bool,
+        equity: Decimal,
+        cash: Decimal,
+        positions: Sequence[Position],
+        get_bar: Callable[[str, datetime], ExecutionBar],
+        rebalance_config: RebalanceConfig | None = None,
+        allow_new_buy: bool = True,
+    ) -> list[AdapterDecision]:
+        """SSOT 2-Pass 정기 리밸런싱 주문을 실전 AdapterDecision 목록(SELL 먼저)으로 산출."""
+        as_of = ts.date()
+        pos_by_sym = {p.symbol: p for p in positions if p.quantity > 0}
+        if forced_reduce_pct >= 1.0:
+            decisions: list[AdapterDecision] = []
+            for sym in sorted(pos_by_sym):
+                pos = pos_by_sym[sym]
+                bar = get_bar(sym, ts)
+                ref_px = bar.close if bar.close > 0 else pos.current_price
+                decisions.append(
+                    AdapterDecision(
+                        symbol=sym,
+                        as_of=as_of,
+                        action=SignalAction.SELL,
+                        reason="crisis_liquidation",
+                        market_state=market_state,
+                        intent=OrderIntent(
+                            order_id=f"{sym}-CRISIS-{ts.isoformat()}",
+                            symbol=sym,
+                            side=Side.SELL,
+                            quantity=pos.quantity,
+                        ),
+                        sell_ratio=1.0,
+                        reference_price=ref_px,
+                    )
+                )
+            return decisions
+
+        active_lockouts = self._store.list_active_lockouts(as_of)
+        eligible_ranked = [
+            sym for sym in selection.ranked_symbols if sym not in active_lockouts
+        ]
+        target_weights = build_equal_target_weights(
+            eligible_ranked,
+            max_gross_exposure=exposure_scale,
+            allow_new_entry=allow_new_entry,
+            max_position_pct=self._def.sizing.max_position_pct,
+            min_cash_pct=self._def.sizing.min_cash_pct,
+        )
+        total_exposure = Decimal("0")
+        for sym, pos in pos_by_sym.items():
+            bar = get_bar(sym, ts)
+            px = bar.close if bar.close > 0 else pos.current_price
+            total_exposure += pos.quantity * px
+        snap = PortfolioSnapshot(
+            timestamp=ts,
+            cash=cash,
+            equity=equity,
+            realized_pnl=Decimal("0"),
+            unrealized_pnl=Decimal("0"),
+            total_exposure=total_exposure,
+            position_count=len(pos_by_sym),
+            peak_equity=equity,
+            drawdown=Decimal("0"),
+        )
+        reb_cfg = rebalance_config or rebalance_config_from_definition(self._def.rebalance)
+        plan = plan_rebalance_orders(
+            RebalanceRequest(
+                ts=ts,
+                snapshot=snap,
+                positions=positions,
+                target_weights=target_weights,
+                get_bar=get_bar,
+                risk_manager=self._risk,
+                config=reb_cfg,
+                uptrend_symbols=set(selection.stage2_symbols),
+            )
+        )
+        out: list[AdapterDecision] = []
+        for sell_order, reason in plan.sell_orders:
+            bar = get_bar(sell_order.symbol, ts)
+            pos_opt = pos_by_sym.get(sell_order.symbol)
+            ref_px = (
+                bar.close
+                if bar.close > 0
+                else (pos_opt.current_price if pos_opt is not None else Decimal("0"))
+            )
+            sell_ratio = (
+                float(sell_order.quantity / pos_opt.quantity)
+                if pos_opt is not None and pos_opt.quantity > 0
+                else 1.0
+            )
+            out.append(
+                AdapterDecision(
+                    symbol=sell_order.symbol,
+                    as_of=as_of,
+                    action=SignalAction.SELL,
+                    reason=reason,
+                    market_state=market_state,
+                    intent=sell_order,
+                    sell_ratio=sell_ratio,
+                    reference_price=ref_px,
+                )
+            )
+        if allow_new_buy:
+            for buy_order in plan.buy_orders:
+                bar = get_bar(buy_order.symbol, ts)
+                out.append(
+                    AdapterDecision(
+                        symbol=buy_order.symbol,
+                        as_of=as_of,
+                        action=SignalAction.BUY,
+                        reason="rebalance_buy",
+                        market_state=market_state,
+                        intent=buy_order,
+                        reference_price=bar.close,
+                    )
+                )
+        return out
+
+    async def submit_decision(
+        self, decision: AdapterDecision, *, ts: datetime | None = None
+    ) -> LiveOrderOutcome | None:
+        """`LiveExecutionBridge` 재사용으로 주문 제출·상태 기록·TP1 체결 커밋을 수행한다."""
         if decision.intent is None or decision.reference_price <= 0:
             return None
         from src.broker.base import OrderSide as BrokerOrderSide  # noqa: PLC0415

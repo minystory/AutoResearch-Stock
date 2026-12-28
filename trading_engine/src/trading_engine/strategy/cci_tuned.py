@@ -6,6 +6,7 @@ import math
 from dataclasses import dataclass
 from datetime import datetime
 
+from trading_engine.strategy.breakout import BreakoutCandidate, BreakoutParameters
 from trading_engine.strategy.candidate import CandidateDetector
 from trading_engine.strategy.context import StrategyContext
 from trading_engine.strategy.engine import StrategyEngine
@@ -18,7 +19,7 @@ from trading_engine.strategy.models import (
     MarketState,
     StrategyConfig,
 )
-from trading_engine.strategy_def.schemas import CciTuningParameters
+from trading_engine.strategy_def.schemas import CciTuningParameters, StrategyDefinition
 
 
 def _to_finite_float(raw: object) -> float | None:
@@ -178,7 +179,9 @@ class CciTunedExitPolicy(ExitPolicy):
         self._min_stop_pct = max(0.0, min_stop_pct)
         self._trail_states: dict[str, _PositionTrailState] = {}
 
-    def get_trail_state(self, symbol: str) -> tuple[datetime | float, float, bool, float | None] | None:
+    def get_trail_state(
+        self, symbol: str
+    ) -> tuple[datetime | float, float, bool, float | None] | None:
         """종목의 현재 TP1/트레일링 상태를 읽기 전용 튜플로 반환한다 (R-2C-01)."""
         st = self._trail_states.get(symbol)
         if st is None:
@@ -395,3 +398,31 @@ def create_cci_tuned(params: CciTuningParameters | None = None) -> StrategyEngin
 def create_default_strategy(params: CciTuningParameters | None = None) -> StrategyEngine:
     """엔진 기본 전략 진입점 — 4계층 CCI 튜닝 전략을 반환한다(ADR-040)."""
     return create_cci_tuned(params)
+
+
+def create_strategy_for_definition(defn: StrategyDefinition) -> StrategyEngine:
+    """StrategyDefinition.strategy_kind에 따라 백테스트·실전 공용 StrategyEngine을 생성한다."""
+    if defn.strategy_kind == "breakout":
+        b = defn.breakout
+        c = defn.cci_tuning
+        return StrategyEngine(
+            candidate_detector=BreakoutCandidate(
+                BreakoutParameters(
+                    lookback_bars=b.lookback_bars,
+                    min_rvol_med20=b.min_rvol_med20,
+                    min_close_position=b.min_close_position,
+                    require_bullish_bar=b.require_bullish_bar,
+                    max_extension_atr=b.max_extension_atr,
+                )
+            ),
+            entry_policy=CciTunedEntryPolicy(),
+            exit_policy=CciTunedExitPolicy(c, min_stop_pct=defn.sizing.min_stop_pct),
+            config=StrategyConfig(
+                min_history_bars=defn.universe.min_history_bars,
+                allow_short=False,
+                allow_pyramiding=False,
+                cooldown_bars=max(1, c.stop_lockout_bars),
+                min_confidence=0.5,
+            ),
+        )
+    return create_cci_tuned(defn.cci_tuning)

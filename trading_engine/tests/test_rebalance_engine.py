@@ -313,3 +313,92 @@ def test_rebalance_partial_trim_roundtrip_accounting_and_crisis_guard() -> None:
     total_pnl = sum((t.net_pnl for t in res.trades), Decimal("0"))
     assert total_pnl == pytest.approx(res.trades[1].roundtrip_net_pnl)
     assert res.final_equity - Decimal("1000000") == pytest.approx(total_pnl, abs=Decimal("1"))
+
+
+def test_rebalance_fail_closed_when_required_callbacks_missing() -> None:
+    """보호 옵션·수동 일정 사용 시 필수 콜백이 누락되면 ValueError로 즉시 차단해야 한다."""
+    t0 = datetime(2023, 1, 2)
+    t1 = datetime(2023, 1, 3)
+    pm = PortfolioManager(Decimal("1000000"))
+    engine = BacktestEngine(
+        BacktestConfig(initial_capital=Decimal("1000000"), start_date=t0, end_date=t1),
+        pm,
+        _zero_cost_sim(),
+    )
+
+    with pytest.raises(ValueError, match="get_uptrend_symbols"):
+        engine.run(
+            timeline=[t0, t1],
+            get_bar=lambda s, t: _bar(s, t, 10000),
+            get_target_weights=lambda _ts, _s, _r: {"AAA": Decimal("0.5")},
+            rebalance_config=RebalanceConfig(
+                cadence_bars=1,
+                protect_profitable_uptrend=True,
+            ),
+        )
+
+    with pytest.raises(ValueError, match="is_rebalance_day"):
+        engine.run(
+            timeline=[t0, t1],
+            get_bar=lambda s, t: _bar(s, t, 10000),
+            get_target_weights=lambda _ts, _s, _r: {"AAA": Decimal("0.5")},
+            rebalance_config=RebalanceConfig(cadence_bars=None),
+        )
+
+
+def test_rebalance_skips_halted_position_without_phantom_cash() -> None:
+    """거래정지(close=0 또는 volume=0) 종목은 매도 예약 및 유령 현금·슬롯 회수를 막아야 한다."""
+    t0 = datetime(2023, 1, 2)
+    t1 = datetime(2023, 1, 3)
+    t2 = datetime(2023, 1, 4)
+    t3 = datetime(2023, 1, 5)
+    timeline = [t0, t1, t2, t3]
+    pm = PortfolioManager(Decimal("1000000"))
+    engine = BacktestEngine(
+        BacktestConfig(initial_capital=Decimal("1000000"), start_date=t0, end_date=t3),
+        pm,
+        _zero_cost_sim(),
+        RiskManager(
+            RiskConfig(
+                max_positions=1,
+                max_position_pct=Decimal("1.0"),
+                max_total_invested_pct=Decimal("1.0"),
+                min_cash_pct=Decimal("0.0"),
+                max_order_pct=Decimal("1.0"),
+            )
+        ),
+    )
+
+    def get_bar(sym: str, ts: datetime) -> ExecutionBar:
+        if sym == "AAA" and ts in (t2, t3):
+            return ExecutionBar(
+                symbol=sym,
+                timestamp=ts,
+                open=Decimal("0"),
+                high=Decimal("0"),
+                low=Decimal("0"),
+                close=Decimal("0"),
+                volume=Decimal("0"),
+            )
+        return _bar(sym, ts, 10000)
+
+    def get_weights(ts: datetime, _s: object, _r: object) -> dict[str, Decimal]:
+        # t0: AAA 50% 매수(현금 ~510K 잔여), t2: AAA 정지 상태에서 BBB 40% 매수 시도
+        return {"AAA": Decimal("0.5")} if ts == t0 else {"BBB": Decimal("0.4")}
+
+    res = engine.run(
+        timeline=timeline,
+        get_bar=get_bar,
+        get_target_weights=get_weights,
+        rebalance_config=RebalanceConfig(
+            cadence_bars=2,
+            no_trade_band=Decimal("0.02"),
+            cost_buffer_pct=Decimal("0.003"),
+        ),
+    )
+
+    pos_a = pm.get_position("AAA")
+    assert pos_a is not None and pos_a.quantity == Decimal("49")
+    # AAA가 정지되어 실제 매도 불가하므로 max_positions=1 슬롯이 비지 않아 BBB 매수도 차단돼야 함
+    assert pm.get_position("BBB") is None
+    assert len(res.trades) == 0

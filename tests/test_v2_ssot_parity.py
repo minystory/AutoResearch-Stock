@@ -10,32 +10,63 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import numpy as np
 import pandas as pd
 import pytest
+from trading_engine.backtest.engine import BacktestConfig, BacktestEngine
+from trading_engine.backtest.rebalance import (
+    build_equal_target_weights,
+    rebalance_config_from_definition,
+)
+from trading_engine.common import Side
+from trading_engine.execution.cost_model import CostModel
+from trading_engine.execution.execution_models import ExecutionBar
+from trading_engine.execution.execution_simulator import ExecutionSimulator
 from trading_engine.execution.live_bridge import LiveExecutionBridge, LiveOrderStatus
-from trading_engine.strategy.cci_tuned import create_cci_tuned
+from trading_engine.features.engine import FeatureEngine
+from trading_engine.portfolio.portfolio_manager import (
+    PortfolioManager as EnginePortfolioManager,
+)
+from trading_engine.risk.risk_manager import RiskManager
+from trading_engine.risk.risk_models import RiskConfig
+from trading_engine.strategy.candidate_ranker import CandidateRanker
+from trading_engine.strategy.cci_tuned import (
+    CciTunedExitPolicy,
+    create_cci_tuned,
+    create_strategy_for_definition,
+)
 from trading_engine.strategy.context import StrategyContext
 from trading_engine.strategy.models import MarketState, SignalAction
+from trading_engine.strategy.universe_selector import (
+    CciTunedUniverseSelector,
+    FundamentalSnapshot,
+    SelectorPanelCache,
+)
 from trading_engine.strategy_def.loader import (
     load_strategy_definition,
     strategy_definition_from_dict,
 )
+from trading_engine.strategy_def.schemas import CciTuningParameters, StrategyDefinition
 
 from src.broker.base import OrderResult, OrderSide, OrderStatusKind
 from src.executor.order_store import OrderStore, PositionMeta, StoredOrderState
+from src.executor.scheduler import ExecutionScheduler
 from src.executor.v2_strategy_adapter import (
     V2StrategyAdapter,
     canonical_entry_timestamp,
     enforce_real_account_safety,
     map_engine_regime_to_market_state,
 )
+from src.portfolio.manager import PortfolioManager
 from src.regime.core_regime import CoreRegimeConfig, evaluate_series
+
+_SHA256_HEX_LEN = 64
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _PRESET_PATH = (
@@ -93,7 +124,7 @@ class TestRealAccountSafetyGuard:
             broker=_paper_broker(),
             account_type_override="paper",
         )
-        assert len(adapter.fingerprint) == 64
+        assert len(adapter.fingerprint) == _SHA256_HEX_LEN
 
 
 class TestOrderStoreLockoutAndTp1Commit:
@@ -150,7 +181,8 @@ class TestTrackP1Real60DaySliceParity:
             account_type_override="paper",
         )
         direct_snaps = {
-            s.asof: s for s in evaluate_series(bench, cfg=CoreRegimeConfig(enable_fast_reclaim=True))
+            s.asof: s
+            for s in evaluate_series(bench, cfg=CoreRegimeConfig(enable_fast_reclaim=True))
         }
         direct_strategy = create_cci_tuned(defn.cci_tuning)
 
@@ -244,9 +276,13 @@ class TestTrackP2SyntheticAndRestartParity:
         store = OrderStore(db)
         bridge = LiveExecutionBridge(broker_mock)
         adapter = V2StrategyAdapter(
-            defn, order_store=store, bridge=bridge, broker=broker_mock, account_type_override="paper"
+            defn,
+            order_store=store,
+            bridge=bridge,
+            broker=broker_mock,
+            account_type_override="paper",
         )
-        t0 = datetime(2022, 1, 3)
+        t0 = datetime(2022, 1, 3, tzinfo=UTC)
 
         # 1. Reconciler 차단 (allow_new_buy=False)
         d_rec = adapter.evaluate_symbol(
@@ -297,12 +333,16 @@ class TestTrackP2SyntheticAndRestartParity:
             bars_since_entry=2, equity=Decimal("50000000"), cash=Decimal("40000000"),
             position_qty=Decimal("10"),
         )
-        assert d_tp1.is_tp1_partial and d_tp1.intent is not None and d_tp1.intent.quantity == Decimal("5")
+        assert (
+            d_tp1.is_tp1_partial
+            and d_tp1.intent is not None
+            and d_tp1.intent.quantity == Decimal("5")
+        )
         out = await adapter.submit_decision(d_tp1, ts=t0 + timedelta(days=4))
         assert out is not None and out.status == LiveOrderStatus.FILLED
         assert store.get_position_meta("005930").tp1_taken is True  # type: ignore[union-attr]
 
-        # 5b. Day 4 프로세스 재시작 시뮬레이션 (S2B-02): 새 인스턴스가 position_meta 복원 -> TP1 이중 발동 차단
+        # 5b. Day 4 재시작 시뮬레이션 (S2B-02): position_meta 복원으로 TP1 이중 발동 차단
         store_d4 = OrderStore(db)
         adapter_d4 = V2StrategyAdapter(
             defn, order_store=store_d4, bridge=LiveExecutionBridge(broker_mock),
@@ -379,11 +419,6 @@ class TestTrackP2SyntheticAndRestartParity:
 
 class TestStage2CPublicApiAndSchedulerWiring:
     def test_public_trail_state_roundtrip_and_canonical_entry_ts(self) -> None:
-        from datetime import UTC
-
-        from trading_engine.strategy.cci_tuned import CciTunedExitPolicy
-        from trading_engine.strategy_def.schemas import CciTuningParameters
-
         policy = CciTunedExitPolicy(CciTuningParameters(tp1_sell_ratio=0.5, trail_atr_mult=2.0))
         assert policy.get_trail_state("005930") is None
         ek = canonical_entry_timestamp(date(2022, 5, 2))
@@ -397,9 +432,6 @@ class TestStage2CPublicApiAndSchedulerWiring:
     async def test_scheduler_blocks_real_legacy_and_submits_v2_decisions(
         self, tmp_path: Path
     ) -> None:
-        from src.executor.scheduler import ExecutionScheduler
-        from src.portfolio.manager import PortfolioManager
-
         pm = PortfolioManager(AsyncMock())
         with pytest.raises(RuntimeError, match="Legacy src/rule_engine"):
             ExecutionScheduler(pm, _real_broker(), account_type_override="real")
@@ -420,3 +452,326 @@ class TestStage2CPublicApiAndSchedulerWiring:
         )
         out = await sched.submit_v2_decisions([])
         assert out == []
+
+
+def _build_rebalance_parity_setup() -> tuple[
+    StrategyDefinition,
+    dict[str, pd.DataFrame],
+    SelectorPanelCache,
+    dict[str, FundamentalSnapshot],
+    list[datetime],
+]:
+    defn = strategy_definition_from_dict(
+        {
+            "strategy_id": "quality_uptrend_reb_parity",
+            "version": "1.0.0",
+            "strategy_kind": "quality_uptrend_rebalance",
+            "universe": {
+                "mode": "quality_uptrend",
+                "min_history_bars": 120,
+                "min_adtv20": 1_000_000_000.0,
+                "use_overheat_guard": True,
+                "max_atr_pct": 0.08,
+                "max_rvol_med20": 4.0,
+                "use_fundamental_guard": True,
+                "max_credit_ratio": None,
+                "require_positive_net_income": True,
+                "max_debt_ratio": 200.0,
+                "max_fundamental_stale_days": 180,
+                "require_above_ma60": True,
+                "require_ma20_slope": True,
+                "min_signed_er_60": 0.10,
+            },
+            "ranking": {
+                "score_factors": [
+                    {"feature": "signed_er_60", "weight": 0.6, "higher_is_better": True},
+                    {"feature": "roa_op", "weight": 0.4, "higher_is_better": True},
+                ],
+                "rank_reference": "stage2",
+                "max_candidates": 2,
+            },
+            "sizing": {
+                "slot_count": 2,
+                "max_position_pct": 0.60,
+                "max_total_invested_pct": 1.0,
+                "min_cash_pct": 0.0,
+            },
+            "rebalance": {
+                "cadence_bars": 2,
+                "no_trade_band": 0.02,
+                "cost_buffer_pct": 0.003,
+                "protect_profitable_uptrend": True,
+                "trim_protected_above_max_pct": True,
+            },
+        }
+    )
+    dates = list(pd.bdate_range("2023-01-02", periods=130).to_pydatetime())
+    syms = ["005930", "000660", "035420"]
+    fe = FeatureEngine()
+    prices_map: dict[str, pd.DataFrame] = {}
+    feats_map: dict[str, pd.DataFrame] = {}
+    for i, sym in enumerate(syms):
+        closes = np.linspace(10000.0, 12000.0 + i * 500.0, len(dates))
+        df = pd.DataFrame(
+            {
+                "timestamp": dates,
+                "symbol": [sym] * len(dates),
+                "open": closes,
+                "high": closes * 1.01,
+                "low": closes * 0.99,
+                "close": closes,
+                "volume": np.full(len(dates), 250_000.0),
+            }
+        )
+        prices_map[sym] = df
+        f = fe.compute(df)
+        f["adtv_20"] = 3_000_000_000.0
+        f["atr_pct"] = 0.02
+        f["rvol_med_20"] = 1.1
+        f["close_ma60"] = 0.06
+        f["ma20_slope_5d"] = 0.02
+        f["signed_er_60"] = 0.4 + 0.2 * i
+        feats_map[sym] = f
+
+    # t_reb1(127): 000660 상승(보호), 035420 signed_er_60=-0.2(이탈), 005930 1위 신규 편입
+    feats_map["035420"].loc[127, "signed_er_60"] = -0.2
+    feats_map["005930"].loc[127, "signed_er_60"] = 0.95
+    fundamentals = {
+        sym: FundamentalSnapshot(
+            symbol=sym,
+            operating_income_ttm=1e12,
+            net_income_ttm=8e11,
+            equity=5e12,
+            debt_ratio=50.0,
+            roa_op=0.10 + 0.05 * i,
+            asof_date=date(2023, 5, 15),
+        )
+        for i, sym in enumerate(syms)
+    }
+    cache = SelectorPanelCache.from_frames(prices_map, feats_map)
+    return defn, prices_map, cache, fundamentals, dates[125:129]
+
+
+class TestQualityUptrendRebalanceBreakoutParity:
+    @pytest.mark.asyncio
+    async def test_quality_uptrend_rebalance_backtest_vs_live_zero_diff(
+        self, tmp_path: Path
+    ) -> None:
+        """BacktestEngine과 V2StrategyAdapter의 2-Pass 리밸런싱이 0-diff여야 한다."""
+        defn, prices_map, cache, fundamentals, timeline = _build_rebalance_parity_setup()
+        t_reb0, _t_fill0, _t_reb1, t_fill1 = timeline
+        # 실계좌 PAPER_ONLY 차단 확인
+        with pytest.raises(RuntimeError, match="PAPER_ONLY"):
+            V2StrategyAdapter(
+                defn,
+                order_store=OrderStore(tmp_path / "real_block.db"),
+                bridge=LiveExecutionBridge(AsyncMock()),
+                broker=_real_broker(),
+                allow_real_trading=True,
+                account_type_override="real",
+            )
+
+        selector = CciTunedUniverseSelector.from_cache(
+            defn.universe, cache, fundamentals=fundamentals
+        )
+        ranker = CandidateRanker(defn.ranking)
+
+        def get_bar(sym: str, ts: datetime) -> ExecutionBar:
+            row = prices_map[sym].loc[prices_map[sym]["timestamp"] == ts].iloc[0]
+            px = Decimal(str(round(float(row["close"]))))
+            return ExecutionBar(
+                symbol=sym,
+                timestamp=ts,
+                open=px,
+                high=px,
+                low=px,
+                close=px,
+                volume=Decimal("250000"),
+            )
+
+        # 1) BacktestEngine 실행
+        bt_pm = EnginePortfolioManager(Decimal("10000000"))
+        bt_risk = RiskManager(
+            RiskConfig(
+                max_positions=defn.sizing.slot_count,
+                max_position_pct=Decimal(str(defn.sizing.max_position_pct)),
+                max_total_invested_pct=Decimal(str(defn.sizing.max_total_invested_pct)),
+                min_cash_pct=Decimal(str(defn.sizing.min_cash_pct)),
+                max_order_pct=Decimal(str(defn.sizing.max_position_pct)),
+            )
+        )
+        bt_engine = BacktestEngine(
+            BacktestConfig(
+                initial_capital=Decimal("10000000"), start_date=t_reb0, end_date=t_fill1
+            ),
+            bt_pm,
+            ExecutionSimulator(CostModel(fee_rate=Decimal("0"), slippage_rate=Decimal("0"))),
+            bt_risk,
+        )
+        bt_sel_cache: dict[datetime, object] = {}
+
+        def _bt_weights(ts: datetime, _s: object, _r: object) -> dict[str, Decimal]:
+            sel = selector.select_with_details(ts, ranker=ranker)
+            bt_sel_cache[ts] = sel
+            return build_equal_target_weights(
+                sel.ranked_symbols,
+                max_gross_exposure=1.0,
+                allow_new_entry=True,
+                max_position_pct=defn.sizing.max_position_pct,
+                min_cash_pct=defn.sizing.min_cash_pct,
+            )
+
+        bt_res = bt_engine.run(
+            timeline=timeline,
+            get_bar=get_bar,
+            get_target_weights=_bt_weights,
+            rebalance_config=rebalance_config_from_definition(defn.rebalance),
+            get_uptrend_symbols=lambda ts: set(
+                selector.select_with_details(ts, ranker=ranker).stage2_symbols
+            ),
+        )
+
+        # 2) Live V2StrategyAdapter 동일 시점 실행 -> 0-diff 주문·보유수량 일치 검증
+        broker = AsyncMock()
+        broker.is_paper = True
+        store = OrderStore(tmp_path / "live_reb.db")
+        adapter = V2StrategyAdapter(
+            defn,
+            order_store=store,
+            bridge=LiveExecutionBridge(broker),
+            broker=broker,
+            account_type_override="paper",
+        )
+        live_pm = EnginePortfolioManager(Decimal("10000000"))
+        live_sim = ExecutionSimulator(CostModel(fee_rate=Decimal("0"), slippage_rate=Decimal("0")))
+
+        for step_i, (ts_sig, ts_fill) in enumerate((tuple(timeline[:2]), tuple(timeline[2:]))):
+            live_pm.mark_to_market(
+                {p.symbol: get_bar(p.symbol, ts_sig).close for p in live_pm.get_positions()},
+                ts_sig,
+            )
+            sel_live = adapter.select_universe(ts_sig, cache=cache, fundamentals=fundamentals)
+            snap_live = live_pm.snapshot(ts_sig)
+            decs = adapter.evaluate_rebalance(
+                ts=ts_sig,
+                selection=sel_live,
+                market_state=MarketState.TREND_UP,
+                forced_reduce_pct=0.0,
+                exposure_scale=1.0,
+                allow_new_entry=True,
+                equity=snap_live.equity,
+                cash=snap_live.cash,
+                positions=live_pm.get_positions(),
+                get_bar=get_bar,
+            )
+            # SELL 먼저, BUY 나중 순서 보장 확인
+            actions = [d.action for d in decs]
+            if SignalAction.SELL in actions and SignalAction.BUY in actions:
+                assert actions.index(SignalAction.SELL) < actions.index(SignalAction.BUY)
+            if step_i == 1:
+                # t_reb1: 035420은 추세 이탈로 매도, 000660은 수익+추세유지로 보호, 005930 신규 편입
+                assert any(
+                    d.symbol == "035420" and d.action == SignalAction.SELL for d in decs
+                )
+                assert all(d.symbol != "000660" for d in decs)
+                assert any(
+                    d.symbol == "005930" and d.action == SignalAction.BUY for d in decs
+                )
+            for dec in decs:
+                assert dec.intent is not None
+                _st, fill, _ = live_sim.execute(dec.intent, get_bar(dec.symbol, ts_fill))
+                assert fill is not None
+                if fill.side == Side.SELL:
+                    live_pm.apply_sell(fill)
+                else:
+                    live_pm.apply_buy(fill)
+
+        assert {
+            p.symbol: p.quantity for p in live_pm.get_positions()
+        } == {p.symbol: p.quantity for p in bt_pm.get_positions()}
+        assert len(bt_res.trades) == 1
+        assert bt_res.trades[0].symbol == "035420"
+
+    def test_breakout_strategy_kind_parity_between_factory_and_adapter(
+        self, tmp_path: Path
+    ) -> None:
+        """strategy_kind='breakout'이 팩토리·어댑터 간 0-diff이고 실계좌는 차단돼야 한다."""
+        defn = strategy_definition_from_dict(
+            {
+                "strategy_id": "breakout_parity",
+                "version": "1.0.0",
+                "strategy_kind": "breakout",
+                "universe": {"mode": "quality_uptrend", "min_history_bars": 120},
+                "breakout": {
+                    "lookback_bars": 20,
+                    "min_rvol_med20": 1.2,
+                    "min_close_position": 0.6,
+                    "require_bullish_bar": True,
+                    "max_extension_atr": 2.0,
+                },
+                "cci_tuning": {"atr_stop_mult": 2.0, "time_stop_bars": 20},
+            }
+        )
+        with pytest.raises(RuntimeError, match="PAPER_ONLY"):
+            V2StrategyAdapter(
+                defn,
+                order_store=OrderStore(tmp_path / "brk_real.db"),
+                bridge=LiveExecutionBridge(AsyncMock()),
+                broker=_real_broker(),
+                allow_real_trading=True,
+                account_type_override="real",
+            )
+
+        store = OrderStore(tmp_path / "brk_paper.db")
+        broker = AsyncMock()
+        broker.is_paper = True
+        adapter = V2StrategyAdapter(
+            defn,
+            order_store=store,
+            bridge=LiveExecutionBridge(broker),
+            broker=broker,
+            account_type_override="paper",
+        )
+        direct = create_strategy_for_definition(defn)
+
+        ts = datetime(2023, 6, 15, tzinfo=UTC)
+        feats_ok: dict[str, object] = {
+            "close": 52_000.0,
+            "prev_high_20": 51_000.0,
+            "rvol_med_20": 1.5,
+            "close_position": 0.8,
+            "body_pct": 0.02,
+            "atr_14": 1_000.0,
+            "atr_pct": 0.02,
+            "adtv_20": 5_000_000_000.0,
+        }
+        feats_low_vol = dict(feats_ok, rvol_med_20=0.8)
+
+        for feats in (feats_ok, feats_low_vol):
+            dec = adapter.evaluate_symbol(
+                symbol="005930",
+                ts=ts,
+                market_state=MarketState.TREND_UP,
+                forced_reduce_pct=0.0,
+                exposure_scale=1.0,
+                features=feats,
+                current_price=52_000.0,
+                equity=Decimal("50000000"),
+                cash=Decimal("50000000"),
+                adtv_20=5_000_000_000.0,
+                atr_pct=0.02,
+            )
+            sig = direct.on_bar(
+                StrategyContext(
+                    timestamp=ts,
+                    symbol="005930",
+                    market_state=MarketState.TREND_UP,
+                    position_held=False,
+                    features=feats,
+                    current_price=52_000.0,
+                )
+            )
+            assert dec.action == sig.action
+            if sig.action == SignalAction.BUY:
+                assert dec.reason.startswith("breakout_20:")
+                assert dec.intent is not None and dec.intent.quantity > 0

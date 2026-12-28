@@ -9,7 +9,13 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 UniverseMode = Literal["fixed", "cci9_pullback", "cci_tuned", "quality_uptrend"]
-StrategyKind = Literal["baseline", "cci9_pullback", "cci_tuned"]
+StrategyKind = Literal[
+    "baseline",
+    "cci9_pullback",
+    "cci_tuned",
+    "breakout",
+    "quality_uptrend_rebalance",
+]
 TimingMode = Literal["a2_cross", "a2_confirm", "hook_rebound", "multi_cci_sync"]
 SizingMode = Literal["fixed_qty", "equal_slot", "atr_risk_budget"]
 RankReference = Literal["stage1", "stage2"]
@@ -149,6 +155,31 @@ class SizingParameters:
 
 
 @dataclass
+class BreakoutDefinition:
+    """가격 돌파(BreakoutCandidate) 선언형 설정."""
+
+    lookback_bars: int = 20
+    min_rvol_med20: float = 1.2
+    min_close_position: float = 0.6
+    require_bullish_bar: bool = True
+    max_extension_atr: float | None = None
+
+
+@dataclass
+class RebalanceDefinition:
+    """정기 리밸런싱(RebalanceConfig) 선언형 설정."""
+
+    cadence_bars: int | None = 20
+    no_trade_band: float = 0.05
+    cost_buffer_pct: float = 0.003
+    min_trade_value: float = 0.0
+    allow_non_rebalance_exits: bool = True
+    protect_profitable_uptrend: bool = False
+    trim_protected_above_max_pct: bool = True
+    max_position_pct: float | None = None
+
+
+@dataclass
 class StrategyDefinition:
     """통합 선언형 전략 정의."""
 
@@ -160,6 +191,8 @@ class StrategyDefinition:
     parameters: StrategyParameters = field(default_factory=StrategyParameters)
     cci_tuning: CciTuningParameters = field(default_factory=CciTuningParameters)
     sizing: SizingParameters = field(default_factory=SizingParameters)
+    breakout: BreakoutDefinition = field(default_factory=BreakoutDefinition)
+    rebalance: RebalanceDefinition = field(default_factory=RebalanceDefinition)
 
 
 @dataclass
