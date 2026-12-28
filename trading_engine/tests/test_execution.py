@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -20,11 +20,16 @@ from trading_engine.execution.cost_model import (
     calculate_fee,
     calculate_slippage_price,
     calculate_tax,
+    krx_tick_size,
 )
 from trading_engine.execution.execution_models import ExecutionBar, OrderIntent
-from trading_engine.execution.execution_simulator import ExecutionSimulator
+from trading_engine.execution.execution_simulator import (
+    LIMIT_DOWN_REJECTION_PREFIX,
+    ZERO_VOLUME_REJECTION_PREFIX,
+    ExecutionSimulator,
+)
 
-NOW = datetime(2024, 1, 15, 9, 0)
+NOW = datetime(2024, 1, 15, 9, 0, tzinfo=UTC)
 
 
 def _bar(open_price: int = 70000) -> ExecutionBar:
@@ -40,7 +45,7 @@ def _bar(open_price: int = 70000) -> ExecutionBar:
 
 
 # ---------------------------------------------------------------------------
-# §30 Test 1: Market Buy — 체결가 = 시가 × (1 + slippage)
+# §30 Test 1: Market Buy — 체결가 = 시가 x (1 + slippage)
 # ---------------------------------------------------------------------------
 
 
@@ -54,12 +59,12 @@ def test_market_buy_price() -> None:
     status, fill, _ = sim.execute(order, bar)
     assert status == ExecutionStatus.FILLED
     assert fill is not None
-    # 70000 × 1.0005 = 70035
+    # 70000 x 1.0005 = 70035
     assert fill.price == Decimal("70035.000")
 
 
 # ---------------------------------------------------------------------------
-# §30 Test 2: Market Sell — 체결가 = 시가 × (1 - slippage)
+# §30 Test 2: Market Sell — 체결가 = 시가 x (1 - slippage)
 # ---------------------------------------------------------------------------
 
 
@@ -72,7 +77,7 @@ def test_market_sell_price() -> None:
 
     status, fill, _ = sim.execute(order, bar)
     assert status == ExecutionStatus.FILLED
-    # 70000 × 0.9995 = 69965
+    # 70000 x 0.9995 = 69965
     assert fill is not None
     assert fill.price == Decimal("69965.000")
 
@@ -116,7 +121,7 @@ def test_buy_total_cost() -> None:
 
     _, fill, _ = sim.execute(order, bar)
     assert fill is not None
-    # gross=1,000,500, fee=1,000,500×0.00015≈150.075
+    # gross=1,000,500, fee=1,000,500x0.00015≈150.075
     total = fill.gross_value + fill.fee
     assert total == Decimal("1000650.075")
 
@@ -137,7 +142,7 @@ def test_sell_net_proceeds() -> None:
     assert fill is not None
     net = fill.gross_value - fill.fee - fill.tax
     # price=9995, gross=999,500
-    # fee=999500×0.00015=149.925, tax=999500×0.0018=1799.1
+    # fee=999500x0.00015=149.925, tax=999500x0.0018=1799.1
     # net=999500-149.925-1799.1=997550.975
     assert net == Decimal("997550.975")
 
@@ -251,3 +256,117 @@ def test_slippage_sell() -> None:
         Decimal("70000"), side_is_buy=False, slippage_rate=Decimal("0.0005")
     )
     assert price == Decimal("69965")
+
+
+def test_limit_down_locked_sell_rejected_and_unlocked_filled() -> None:
+    """점하한가(open <= -29.9% & high <= open) 매도 차단, 장중 해제 시 체결, 기본값 0-diff."""
+    locked_bar = ExecutionBar(
+        symbol="005930",
+        timestamp=NOW,
+        open=Decimal("7000"),
+        high=Decimal("7000"),
+        low=Decimal("7000"),
+        close=Decimal("7000"),
+        volume=Decimal("5000"),
+    )
+    unlocked_bar = ExecutionBar(
+        symbol="005930",
+        timestamp=NOW,
+        open=Decimal("7000"),
+        high=Decimal("7200"),
+        low=Decimal("7000"),
+        close=Decimal("7150"),
+        volume=Decimal("50000"),
+    )
+    sell_order = OrderIntent(
+        order_id="s-ld-1", symbol="005930", side=Side.SELL, quantity=Decimal("10")
+    )
+
+    # 기본값(False)은 기존 0-diff 유지
+    default_sim = ExecutionSimulator()
+    st_def, fill_def, _ = default_sim.execute(
+        sell_order, locked_bar, prev_close=Decimal("10000")
+    )
+    assert st_def == ExecutionStatus.FILLED
+    assert fill_def is not None
+
+    # block_limit_down_sell=True: 점하한가 매도 차단, 재시도 허용(_processed_orders 미등록)
+    strict_sim = ExecutionSimulator(block_limit_down_sell=True)
+    st_lock, fill_lock, reason = strict_sim.execute(
+        sell_order, locked_bar, prev_close=Decimal("10000")
+    )
+    assert st_lock == ExecutionStatus.REJECTED
+    assert fill_lock is None
+    assert (reason or "").startswith(LIMIT_DOWN_REJECTION_PREFIX)
+
+    # 장중 하한가 해제 시(high > open) 동일 order_id라도 체결 가능
+    st_unlock, fill_unlock, _ = strict_sim.execute(
+        sell_order, unlocked_bar, prev_close=Decimal("10000")
+    )
+    assert st_unlock == ExecutionStatus.FILLED
+    assert fill_unlock is not None
+
+
+def test_block_zero_volume_guard() -> None:
+    """block_zero_volume=True 시 거래량 0 체결 차단, 기본값(False)은 기존 동작 유지."""
+    zero_vol_bar = ExecutionBar(
+        symbol="005930",
+        timestamp=NOW,
+        open=Decimal("70000"),
+        high=Decimal("70000"),
+        low=Decimal("70000"),
+        close=Decimal("70000"),
+        volume=Decimal("0"),
+    )
+    order = OrderIntent(
+        order_id="o-zv", symbol="005930", side=Side.BUY, quantity=Decimal("5")
+    )
+
+    st_def, _, _ = ExecutionSimulator().execute(order, zero_vol_bar)
+    assert st_def == ExecutionStatus.FILLED
+
+    st_blk, fill_blk, reason = ExecutionSimulator(block_zero_volume=True).execute(
+        order, zero_vol_bar
+    )
+    assert st_blk == ExecutionStatus.REJECTED
+    assert fill_blk is None
+    assert (reason or "").startswith(ZERO_VOLUME_REJECTION_PREFIX)
+
+
+def test_cost_model_krx_tick_rounding_and_etf_tax_exemption() -> None:
+    """KRX 연도별 호가단위 라운딩(매수 올림/매도 내림)과 ETF 거래세 면제를 검증한다."""
+    assert krx_tick_size(15000, year=2022) == 50
+    assert krx_tick_size(15000, year=2023) == 10
+    assert krx_tick_size(70000, year=2024) == 100
+
+    cm = CostModel(
+        fee_rate=Decimal("0.00015"),
+        tax_rate=Decimal("0.0018"),
+        slippage_rate=Decimal("0.0005"),
+        round_to_krx_tick=True,
+        etf_symbols=frozenset({"102110"}),
+    )
+    sim = ExecutionSimulator(cost_model=cm)
+    buy_fill = sim.execute(
+        OrderIntent(order_id="b-tk", symbol="005930", side=Side.BUY, quantity=Decimal("10")),
+        _bar(70000),
+    )[1]
+    assert buy_fill is not None
+    # 70,000 * 1.0005 = 70,035 -> 100원 호가 올림 = 70,100
+    assert buy_fill.price == Decimal("70100")
+
+    sell_stock = sim.execute(
+        OrderIntent(order_id="s-tk", symbol="005930", side=Side.SELL, quantity=Decimal("10")),
+        _bar(70000),
+    )[1]
+    assert sell_stock is not None
+    # 70,000 * 0.9995 = 69,965 -> 100원 호가 내림 = 69,900
+    assert sell_stock.price == Decimal("69900")
+    assert sell_stock.tax > Decimal("0")
+
+    sell_etf = sim.execute(
+        OrderIntent(order_id="s-etf", symbol="102110", side=Side.SELL, quantity=Decimal("10")),
+        _bar(70000),
+    )[1]
+    assert sell_etf is not None
+    assert sell_etf.tax == Decimal("0")

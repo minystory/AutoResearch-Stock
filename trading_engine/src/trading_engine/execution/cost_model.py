@@ -8,8 +8,30 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+
+_KRX_TICK_PRE_2023: tuple[tuple[int, int], ...] = (
+    (1000, 1),
+    (5000, 5),
+    (10000, 10),
+    (50000, 50),
+    (100000, 100),
+    (500000, 500),
+)
+_KRX_TICK_2023_PLUS: tuple[tuple[int, int], ...] = (
+    (2000, 1),
+    (5000, 5),
+    (20000, 10),
+    (50000, 50),
+    (200000, 100),
+    (500000, 500),
+)
+_KRX_2023_TICK_REFORM_YEAR = 2023
+_KRX_ETF_LOW_PRICE = 2000
+_KRX_ETF_TICK_HIGH = 5
+_KRX_MAX_STOCK_TICK = 1000
 
 # KRX 개별주 연도별 매도 측 증권거래세율 (src/backtest/kr_guard.py 정합)
 KRX_SELL_TAX_BY_YEAR: dict[int, Decimal] = {
@@ -41,12 +63,47 @@ class CostModel:
     tax_rate: Decimal = Decimal("0.0018")
     slippage_rate: Decimal = Decimal("0.0005")
     sell_tax_by_year: Mapping[int, Decimal] | None = None
+    round_to_krx_tick: bool = False
+    etf_symbols: AbstractSet[str] = frozenset()
 
-    def resolve_tax_rate(self, year: int) -> Decimal:
-        """매도 연도별 세율 매핑이 있으면 조회하고, 없으면 기본 tax_rate를 반환한다."""
+    def resolve_tax_rate(self, year: int, *, symbol: str | None = None) -> Decimal:
+        """매도 연도별 세율 및 ETF 면세(0%)를 조회한다."""
+        if symbol is not None and symbol in self.etf_symbols:
+            return Decimal("0")
         if self.sell_tax_by_year is None:
             return self.tax_rate
         return self.sell_tax_by_year.get(year, self.tax_rate)
+
+
+def krx_tick_size(price: int, *, year: int = 2023, is_etf: bool = False) -> int:
+    """KRX 연도별(2023+ 개편 반영) 호가단위(원)를 반환한다."""
+    if price <= 0:
+        return 1
+    if is_etf:
+        if year >= _KRX_2023_TICK_REFORM_YEAR and price < _KRX_ETF_LOW_PRICE:
+            return 1
+        return _KRX_ETF_TICK_HIGH
+    table = _KRX_TICK_2023_PLUS if year >= _KRX_2023_TICK_REFORM_YEAR else _KRX_TICK_PRE_2023
+    for ceiling, tick in table:
+        if price < ceiling:
+            return tick
+    return _KRX_MAX_STOCK_TICK
+
+
+def round_price_to_krx_tick(
+    price: Decimal,
+    *,
+    side_is_buy: bool,
+    year: int = 2023,
+    is_etf: bool = False,
+) -> Decimal:
+    """체결가를 보수적 방향(매수 올림, 매도 내림)의 KRX 유효 호가단위로 맞춘다."""
+    tick = krx_tick_size(max(1, int(price)), year=year, is_etf=is_etf)
+    tick_dec = Decimal(tick)
+    rounding = ROUND_CEILING if side_is_buy else ROUND_FLOOR
+    units = (price / tick_dec).to_integral_value(rounding=rounding)
+    rounded = units * tick_dec
+    return rounded if rounded > Decimal("0") else tick_dec
 
 
 def calculate_slippage_price(
@@ -85,7 +142,12 @@ KRX_RESEARCH_FEE_RATE: Decimal = Decimal("0.00015")
 KRX_RESEARCH_SLIPPAGE_RATE: Decimal = Decimal("0.002")
 
 
-def build_research_cost_model(cost_mult: Decimal = Decimal("1")) -> CostModel:
+def build_research_cost_model(
+    cost_mult: Decimal = Decimal("1"),
+    *,
+    round_to_krx_tick: bool = False,
+    etf_symbols: AbstractSet[str] = frozenset(),
+) -> CostModel:
     """KRX 연도별 거래세·연구 표준 슬리피지(0.20%)를 적용한 CostModel을 반환한다."""
     if cost_mult <= 0:
         raise ValueError(f"cost_mult는 양수여야 합니다: {cost_mult}")
@@ -94,4 +156,6 @@ def build_research_cost_model(cost_mult: Decimal = Decimal("1")) -> CostModel:
         fee_rate=KRX_RESEARCH_FEE_RATE * cost_mult,
         slippage_rate=KRX_RESEARCH_SLIPPAGE_RATE * cost_mult,
         sell_tax_by_year=tax_map,
+        round_to_krx_tick=round_to_krx_tick,
+        etf_symbols=frozenset(etf_symbols),
     )

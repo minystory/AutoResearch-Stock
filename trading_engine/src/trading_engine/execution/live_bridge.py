@@ -14,12 +14,28 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_CEILING, ROUND_DOWN, ROUND_FLOOR, Decimal
 from enum import Enum
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from trading_engine.common import Fill, Side
+from trading_engine.execution.cost_model import krx_tick_size
 from trading_engine.execution.execution_models import OrderIntent
 
+if TYPE_CHECKING:
+    from trading_engine.strategy_def.schemas import StrategyDefinition
+
 TickRounder = Callable[[int, Side], int]
+
+
+def krx_tick_rounder(price: int, side: Side, *, is_etf: bool = False) -> int:
+    """현행 KRX(2023+) 호가단위 기준으로 지정가를 보수적 방향으로 라운딩한다."""
+    if price <= 0:
+        raise ValueError(f"price must be positive: {price}")
+    step = krx_tick_size(price, year=2023, is_etf=is_etf)
+    if side == Side.BUY:
+        floored = (price // step) * step
+        return max(step, floored)
+    ceiled = ((price + step - 1) // step) * step
+    return max(step, ceiled)
 
 
 class LiveOrderStatus(Enum):
@@ -211,6 +227,20 @@ class LiveExecutionBridge:
         self._broker = broker
         self._slippage_cap_pct = slippage_cap_pct
         self._tick_rounder = tick_rounder
+
+    @classmethod
+    def from_definition(
+        cls,
+        broker: LiveBrokerProtocol,
+        definition: StrategyDefinition,
+    ) -> LiveExecutionBridge:
+        """StrategyDefinition.execution 설정으로 브리지를 생성한다."""
+        e = definition.execution
+        return cls(
+            broker,
+            slippage_cap_pct=Decimal(str(e.slippage_cap_pct)),
+            tick_rounder=krx_tick_rounder if e.round_to_krx_tick else None,
+        )
 
     async def submit_intent(
         self,

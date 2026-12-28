@@ -19,12 +19,16 @@ from trading_engine.execution.cost_model import (
     calculate_fee,
     calculate_slippage_price,
     calculate_tax,
+    round_price_to_krx_tick,
 )
 from trading_engine.execution.execution_models import ExecutionBar, OrderIntent
 
 _LIMIT_UP_THRESHOLD = Decimal("0.299")
+_LIMIT_DOWN_THRESHOLD = Decimal("0.299")
 OPEN_GAP_REJECTION_PREFIX = "시가 갭 과열 진입 차단"
 LIMIT_UP_REJECTION_PREFIX = "시가 상한가 진입 차단"
+LIMIT_DOWN_REJECTION_PREFIX = "시가 하한가 매도 불가"
+ZERO_VOLUME_REJECTION_PREFIX = "거래량 0 체결 불가"
 
 
 class ExecutionSimulator:
@@ -34,17 +38,29 @@ class ExecutionSimulator:
     Portfolio를 직접 변경하지 않는다 — Fill만 반환.
     """
 
-    def __init__(self, cost_model: CostModel | None = None) -> None:
+    def __init__(
+        self,
+        cost_model: CostModel | None = None,
+        *,
+        block_limit_down_sell: bool = False,
+        block_zero_volume: bool = False,
+        require_locked_high_eq_open: bool = True,
+    ) -> None:
         self._cost_model = cost_model or CostModel()
         self._processed_orders: set[str] = set()
+        self._block_limit_down_sell = block_limit_down_sell
+        self._block_zero_volume = block_zero_volume
+        self._require_locked_high_eq_open = require_locked_high_eq_open
 
-    def execute(
+    def execute(  # noqa: PLR0911, PLR0913
         self,
         order: OrderIntent,
         bar: ExecutionBar,
         *,
         prev_close: Decimal | None = None,
         max_open_gap_pct: Decimal | None = None,
+        block_limit_down_sell: bool | None = None,
+        block_zero_volume: bool | None = None,
     ) -> tuple[ExecutionStatus, Fill | None, str | None]:
         """주문을 체결하여 (status, fill, reason)을 반환한다.
 
@@ -68,7 +84,7 @@ class ExecutionSimulator:
                 f"잘못된 수량: {order.quantity}",
             )
 
-        # 시장 가격 검증 (§16)
+        # 시장 가격·거래량 검증 (§16)
         market_price = bar.open
         if market_price <= 0:
             return (
@@ -77,38 +93,72 @@ class ExecutionSimulator:
                 f"유효하지 않은 시장가: {market_price}",
             )
 
+        blk_zv = self._block_zero_volume if block_zero_volume is None else block_zero_volume
+        if blk_zv and bar.volume <= 0:
+            return (
+                ExecutionStatus.REJECTED,
+                None,
+                f"{ZERO_VOLUME_REJECTION_PREFIX}: volume={bar.volume}",
+            )
+
         is_buy = order.side == Side.BUY
+        blk_ld = (
+            self._block_limit_down_sell
+            if block_limit_down_sell is None
+            else block_limit_down_sell
+        )
 
-        # D+1 시가 상한가 및 시가 갭 과열 진입 차단 가드 (전일 종가가 전달된 경우)
-        if is_buy and prev_close is not None and prev_close > 0:
+        # D+1 시가 상한가·갭 과열 진입 및 점하한가 매도 락 가드 (전일 종가가 전달된 경우)
+        if prev_close is not None and prev_close > 0:
             open_gap = market_price / prev_close - Decimal("1")
-            if open_gap >= _LIMIT_UP_THRESHOLD:
-                return (
-                    ExecutionStatus.REJECTED,
-                    None,
-                    f"{LIMIT_UP_REJECTION_PREFIX}: open={market_price}, prev_close={prev_close}",
+            if is_buy:
+                if open_gap >= _LIMIT_UP_THRESHOLD:
+                    return (
+                        ExecutionStatus.REJECTED,
+                        None,
+                        f"{LIMIT_UP_REJECTION_PREFIX}: open={market_price}, "
+                        f"prev_close={prev_close}",
+                    )
+                if max_open_gap_pct is not None and open_gap > max_open_gap_pct:
+                    return (
+                        ExecutionStatus.REJECTED,
+                        None,
+                        f"{OPEN_GAP_REJECTION_PREFIX}: gap={open_gap:.4f}, "
+                        f"limit={max_open_gap_pct}",
+                    )
+            elif blk_ld:
+                is_locked = open_gap <= -_LIMIT_DOWN_THRESHOLD and (
+                    not self._require_locked_high_eq_open or bar.high <= market_price
                 )
-            if max_open_gap_pct is not None and open_gap > max_open_gap_pct:
-                return (
-                    ExecutionStatus.REJECTED,
-                    None,
-                    f"{OPEN_GAP_REJECTION_PREFIX}: gap={open_gap:.4f}, limit={max_open_gap_pct}",
-                )
+                if is_locked:
+                    return (
+                        ExecutionStatus.REJECTED,
+                        None,
+                        f"{LIMIT_DOWN_REJECTION_PREFIX}: open={market_price}, "
+                        f"high={bar.high}, prev_close={prev_close}",
+                    )
 
-        # 체결 가격 = 다음날 시가 + 슬리피지 (§7.2, §8)
+        # 체결 가격 = 다음날 시가 + 슬리피지 (+ 선택적 KRX 호가단위 라운딩)
         execution_price = calculate_slippage_price(
             market_price=market_price,
             side_is_buy=is_buy,
             slippage_rate=self._cost_model.slippage_rate,
         )
+        if self._cost_model.round_to_krx_tick:
+            execution_price = round_price_to_krx_tick(
+                execution_price,
+                side_is_buy=is_buy,
+                year=bar.timestamp.year,
+                is_etf=order.symbol in self._cost_model.etf_symbols,
+            )
 
         gross_value = execution_price * order.quantity
 
         # 수수료 (§10)
         fee = calculate_fee(gross_value, self._cost_model.fee_rate)
 
-        # 거래세 (§11 — 연도별 세율 매핑 지원)
-        tax_rate = self._cost_model.resolve_tax_rate(bar.timestamp.year)
+        # 거래세 (§11 — 연도별 세율 및 ETF 면세 지원)
+        tax_rate = self._cost_model.resolve_tax_rate(bar.timestamp.year, symbol=order.symbol)
         tax = calculate_tax(gross_value, tax_rate, is_sell=not is_buy)
 
         # 슬리피지 금액 (시장가와의 차이)

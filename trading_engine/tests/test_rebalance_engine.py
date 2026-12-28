@@ -466,3 +466,87 @@ def test_rebalance_sector_and_participation_caps_accumulate_across_buys() -> Non
     assert by_sym["BBB"] == Decimal("50")
     assert "CCC" not in by_sym
 
+
+def test_backtest_limit_down_sell_skips_rebalance_and_retries_next_day() -> None:
+    """점하한가 매도 거절 시 유령 현금 없이 이월되며 익일 해제 시 청산·통계 집계를 검증한다."""
+    t0 = datetime(2023, 3, 2)
+    t1 = datetime(2023, 3, 3)
+    t2 = datetime(2023, 3, 6)
+    t3 = datetime(2023, 3, 7)
+    t4 = datetime(2023, 3, 8)
+    timeline = [t0, t1, t2, t3, t4]
+
+    pm = PortfolioManager(Decimal("1000000"))
+    engine = BacktestEngine(
+        BacktestConfig(initial_capital=Decimal("1000000"), start_date=t0, end_date=t4),
+        pm,
+        _zero_cost_sim(),
+        RiskManager(
+            RiskConfig(
+                max_positions=2,
+                max_position_pct=Decimal("1.0"),
+                max_total_invested_pct=Decimal("1.0"),
+                min_cash_pct=Decimal("0.0"),
+                max_order_pct=Decimal("1.0"),
+            )
+        ),
+    )
+
+    def get_bar(sym: str, ts: datetime) -> ExecutionBar:
+        if sym == "AAA" and ts == t2:
+            # t2 시가 점하한가 (-30%, open==high==low==close)
+            return ExecutionBar(
+                symbol="AAA",
+                timestamp=ts,
+                open=Decimal("7000"),
+                high=Decimal("7000"),
+                low=Decimal("7000"),
+                close=Decimal("7000"),
+                volume=Decimal("1000"),
+            )
+        if sym == "AAA" and ts in (t3, t4):
+            # t3 이후 하한가 해제 (high > open)
+            return ExecutionBar(
+                symbol="AAA",
+                timestamp=ts,
+                open=Decimal("7200"),
+                high=Decimal("7500"),
+                low=Decimal("7100"),
+                close=Decimal("7400"),
+                volume=Decimal("100000"),
+            )
+        return _bar(sym, ts, 10000)
+
+    def get_prev_close(sym: str, ts: datetime) -> Decimal | None:
+        if ts == t0:
+            return None
+        prev_ts = timeline[timeline.index(ts) - 1]
+        return get_bar(sym, prev_ts).close
+
+    def get_weights(ts: datetime, _s: object, _r: object) -> dict[str, Decimal]:
+        # t0: AAA 100% 매수, t1~t3: BBB로 교체 지시
+        return {"AAA": Decimal("0.99")} if ts == t0 else {"BBB": Decimal("0.99")}
+
+    res = engine.run(
+        timeline=timeline,
+        get_bar=get_bar,
+        get_prev_close=get_prev_close,
+        get_target_weights=get_weights,
+        rebalance_config=RebalanceConfig(
+            cadence_bars=1,
+            no_trade_band=Decimal("0.01"),
+            cost_buffer_pct=Decimal("0.003"),
+        ),
+        block_limit_down_sell=True,
+        block_zero_volume=True,
+    )
+
+    assert res.universe_stats["limit_down_skipped_count"] == 1
+    assert pm.get_position("AAA") is None
+    assert pm.get_position("BBB") is not None
+    # t2 점하한가 거절 후 t3 시가(7,200)에 AAA 매도 완료
+    sell_trades = [tr for tr in res.trades if tr.symbol == "AAA"]
+    assert len(sell_trades) == 1
+    assert sell_trades[0].exit_timestamp == t3
+    assert sell_trades[0].exit_price == Decimal("7200")
+

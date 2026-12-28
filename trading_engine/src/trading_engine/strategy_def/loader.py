@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from trading_engine.strategy_def.schemas import (
     BreakoutDefinition,
     CciTuningParameters,
+    ExecutionDefinition,
     RankingDefinition,
     RankingRule,
     RebalanceDefinition,
@@ -92,6 +93,7 @@ _TOP_KEYS = frozenset(
         "sizing",
         "breakout",
         "rebalance",
+        "execution",
     }
 )
 _UNIVERSE_KEYS = frozenset(
@@ -225,6 +227,15 @@ _REBALANCE_KEYS = frozenset(
         "trim_protected_above_max_pct",
         "max_position_pct",
         "weight_mode",
+    }
+)
+_EXECUTION_KEYS = frozenset(
+    {
+        "block_limit_down_sell",
+        "block_zero_volume",
+        "round_to_krx_tick",
+        "slippage_cap_pct",
+        "etf_symbols",
     }
 )
 
@@ -590,6 +601,33 @@ def _parse_rebalance(payload: Mapping[str, Any]) -> RebalanceDefinition:
     )
 
 
+def _parse_execution(payload: Mapping[str, Any]) -> ExecutionDefinition:
+    raw = _require_mapping("execution", payload.get("execution", {}))
+    _reject_unknown_keys("execution", raw, _EXECUTION_KEYS)
+    etf_raw = raw.get("etf_symbols", [])
+    if not isinstance(etf_raw, list) or not all(isinstance(s, str) and s.strip() for s in etf_raw):
+        raise ValueError("execution.etf_symbols는 비어 있지 않은 문자열 리스트여야 합니다.")
+    return ExecutionDefinition(
+        block_limit_down_sell=_require_bool(
+            "execution.block_limit_down_sell",
+            raw.get("block_limit_down_sell", False),
+        ),
+        block_zero_volume=_require_bool(
+            "execution.block_zero_volume",
+            raw.get("block_zero_volume", False),
+        ),
+        round_to_krx_tick=_require_bool(
+            "execution.round_to_krx_tick",
+            raw.get("round_to_krx_tick", False),
+        ),
+        slippage_cap_pct=_finite_float(
+            "execution.slippage_cap_pct",
+            raw.get("slippage_cap_pct", 0.005),
+        ),
+        etf_symbols=[s.strip() for s in etf_raw],
+    )
+
+
 def strategy_definition_from_dict(payload: Mapping[str, Any]) -> StrategyDefinition:
     """딕셔너리에서 StrategyDefinition을 파싱하고 fail-closed 검증을 수행한다."""
     _reject_unknown_keys("root", payload, _TOP_KEYS)
@@ -697,6 +735,7 @@ def strategy_definition_from_dict(payload: Mapping[str, Any]) -> StrategyDefinit
         sizing=sizing,
         breakout=_parse_breakout(payload),
         rebalance=_parse_rebalance(payload),
+        execution=_parse_execution(payload),
     )
     validate_strategy_definition(defn)
     return defn
@@ -795,6 +834,14 @@ def _validate_breakout_and_rebalance(defn: StrategyDefinition) -> None:
         )
 
 
+def _validate_execution(defn: StrategyDefinition) -> None:
+    e = defn.execution
+    if not (0.0 <= e.slippage_cap_pct < _MAX_REBALANCE_COST_BUFFER):
+        raise ValueError(
+            f"execution.slippage_cap_pct는 [0, 0.2) 범위여야 합니다: {e.slippage_cap_pct}"
+        )
+
+
 def validate_strategy_definition(defn: StrategyDefinition) -> None:
     """교차 제약 조건을 검증하고 위반 시 ValueError를 발생시킨다."""
     _validate_universe(defn)
@@ -803,6 +850,7 @@ def validate_strategy_definition(defn: StrategyDefinition) -> None:
     _validate_cci_tuning(defn)
     _validate_sizing(defn)
     _validate_breakout_and_rebalance(defn)
+    _validate_execution(defn)
 
 
 def _validate_cci_tuning(defn: StrategyDefinition) -> None:

@@ -434,7 +434,12 @@ def run_strategy_backtest(
     s = defn.sizing
 
     portfolio = PortfolioManager(capital)
-    cost_model = build_research_cost_model(cost_mult)
+    ex = defn.execution
+    cost_model = build_research_cost_model(
+        cost_mult,
+        round_to_krx_tick=ex.round_to_krx_tick,
+        etf_symbols=frozenset(ex.etf_symbols),
+    )
     execution = ExecutionSimulator(cost_model=cost_model)
 
     if strategy_override == "baseline":
@@ -775,6 +780,8 @@ def run_strategy_backtest(
             get_adtv_20=_adtv_decimal,
             get_sector=sector_cb,
             cost_buffer_pct=Decimal(str(s.cost_buffer_pct)),
+            block_limit_down_sell=ex.block_limit_down_sell,
+            block_zero_volume=ex.block_zero_volume,
         )
     else:
         result = engine.run(
@@ -803,6 +810,8 @@ def run_strategy_backtest(
             get_adtv_20=_adtv_decimal,
             get_sector=sector_cb,
             cost_buffer_pct=Decimal(str(s.cost_buffer_pct)),
+            block_limit_down_sell=ex.block_limit_down_sell,
+            block_zero_volume=ex.block_zero_volume,
         )
 
     eq = [float(e.total_equity) for e in result.equity_curve]

@@ -16,7 +16,9 @@ from trading_engine.execution.live_bridge import (
     LiveOrderStatus,
     compute_limit_price,
     floor_share_quantity,
+    krx_tick_rounder,
 )
+from trading_engine.strategy_def.loader import strategy_definition_from_dict
 
 
 class _FakeStatus(Enum):
@@ -215,3 +217,36 @@ async def test_bridge_sync_partial_cancelled_and_rejected() -> None:
     )
     assert missing_status == LiveOrderStatus.NOT_FOUND
     assert missing_fill is None
+
+
+@pytest.mark.asyncio
+async def test_krx_tick_rounder_and_from_definition_factory() -> None:
+    """현행 KRX(2023+) 호가 라운더와 LiveExecutionBridge.from_definition 팩토리를 검증한다."""
+    # 5,000~20,000 구간은 10원 호가 (BUY 내림, SELL 올림)
+    assert krx_tick_rounder(15_035, Side.BUY) == 15_030
+    assert krx_tick_rounder(15_035, Side.SELL) == 15_040
+    # 50,000~200,000 구간은 100원 호가
+    assert krx_tick_rounder(70_350, Side.BUY) == 70_300
+    assert krx_tick_rounder(69_650, Side.SELL) == 69_700
+
+    defn = strategy_definition_from_dict(
+        {
+            "strategy_id": "exec_def_bridge",
+            "execution": {
+                "block_limit_down_sell": True,
+                "block_zero_volume": True,
+                "round_to_krx_tick": True,
+                "slippage_cap_pct": 0.005,
+                "etf_symbols": ["102110"],
+            },
+        }
+    )
+    broker = _FakeLiveBroker(result_status=_FakeStatus.FILLED)
+    bridge = LiveExecutionBridge.from_definition(broker, defn)
+    out = await bridge.submit_intent(
+        OrderIntent(order_id="fd-1", symbol="005930", side=Side.BUY, quantity=Decimal("10")),
+        Decimal("15000"),
+        timestamp=datetime(2026, 12, 21, 9, 0, tzinfo=UTC),
+    )
+    # 15,000 * 1.005 = 15,075 -> 10원 호가 내림 = 15,070
+    assert out.limit_price == 15_070

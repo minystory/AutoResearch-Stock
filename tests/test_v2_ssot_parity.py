@@ -25,10 +25,14 @@ from trading_engine.backtest.rebalance import (
     rebalance_config_from_definition,
 )
 from trading_engine.common import Side
-from trading_engine.execution.cost_model import CostModel
-from trading_engine.execution.execution_models import ExecutionBar
+from trading_engine.execution.cost_model import CostModel, krx_tick_size
+from trading_engine.execution.execution_models import ExecutionBar, OrderIntent
 from trading_engine.execution.execution_simulator import ExecutionSimulator
-from trading_engine.execution.live_bridge import LiveExecutionBridge, LiveOrderStatus
+from trading_engine.execution.live_bridge import (
+    LiveExecutionBridge,
+    LiveOrderStatus,
+    krx_tick_rounder,
+)
 from trading_engine.features.engine import FeatureEngine
 from trading_engine.portfolio.portfolio_manager import (
     PortfolioManager as EnginePortfolioManager,
@@ -957,4 +961,64 @@ class TestSizingAndExtendedRiskParity:
         assert live_qty["005930"] == Decimal("250")
         assert live_qty["000660"] == Decimal("100")
         assert live_qty["005930"] + live_qty["000660"] <= Decimal("350")
+
+
+class TestStage6ExecutionParity:
+    @pytest.mark.asyncio
+    async def test_execution_definition_roundtrip_and_bridge_tick_parity(
+        self, tmp_path: Path
+    ) -> None:
+        """ExecutionDefinition이 CostModel·ExecutionSimulator·LiveExecutionBridge 간 정합."""
+        defn = strategy_definition_from_dict(
+            {
+                "strategy_id": "stage6_exec_parity",
+                "version": "1.0.0",
+                "strategy_kind": "quality_uptrend_rebalance",
+                "execution": {
+                    "block_limit_down_sell": True,
+                    "block_zero_volume": True,
+                    "round_to_krx_tick": True,
+                    "slippage_cap_pct": 0.005,
+                    "etf_symbols": ["102110"],
+                },
+            }
+        )
+        assert defn.execution.block_limit_down_sell is True
+        assert defn.execution.round_to_krx_tick is True
+        assert defn.execution.etf_symbols == ["102110"]
+
+        broker = AsyncMock()
+        broker.is_paper = True
+        broker.place_buy_order = AsyncMock(
+            return_value=OrderResult(
+                order_id="brk-exec-1",
+                code="005930",
+                side=OrderSide.BUY,
+                quantity=10,
+                price=15_070,
+                status=OrderStatusKind.FILLED,
+            )
+        )
+        bridge = LiveExecutionBridge.from_definition(broker, defn)
+        adapter = V2StrategyAdapter(
+            defn,
+            order_store=OrderStore(tmp_path / "exec_par.db"),
+            bridge=bridge,
+            broker=broker,
+            account_type_override="paper",
+        )
+        assert adapter.fingerprint
+
+        ts = datetime(2026, 6, 15, 9, 0, tzinfo=UTC)
+        out = await bridge.submit_intent(
+            # 15,000 * 1.005 = 15,075 -> 2023+ KRX 10원 호가 내림 = 15,070
+            OrderIntent(
+                order_id="exec-1", symbol="005930", side=Side.BUY, quantity=Decimal("10")
+            ),
+            Decimal("15000"),
+            timestamp=ts,
+        )
+        expected_tick_2026 = 10
+        assert out.limit_price == krx_tick_rounder(15_075, Side.BUY)
+        assert krx_tick_size(15_075, year=2026) == expected_tick_2026
 

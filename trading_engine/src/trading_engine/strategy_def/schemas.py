@@ -196,6 +196,17 @@ class RebalanceDefinition:
 
 
 @dataclass
+class ExecutionDefinition:
+    """체결·비용(ExecutionSimulator/CostModel/LiveExecutionBridge) 선언형 설정."""
+
+    block_limit_down_sell: bool = False
+    block_zero_volume: bool = False
+    round_to_krx_tick: bool = False
+    slippage_cap_pct: float = 0.005
+    etf_symbols: list[str] = field(default_factory=list)
+
+
+@dataclass
 class StrategyDefinition:
     """통합 선언형 전략 정의."""
 
@@ -209,6 +220,7 @@ class StrategyDefinition:
     sizing: SizingParameters = field(default_factory=SizingParameters)
     breakout: BreakoutDefinition = field(default_factory=BreakoutDefinition)
     rebalance: RebalanceDefinition = field(default_factory=RebalanceDefinition)
+    execution: ExecutionDefinition = field(default_factory=ExecutionDefinition)
 
 
 @dataclass

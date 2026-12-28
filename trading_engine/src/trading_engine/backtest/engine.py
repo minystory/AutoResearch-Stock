@@ -27,6 +27,7 @@ from trading_engine.backtest.rebalance import (
 from trading_engine.common import ExecutionStatus, Fill, Money, Side
 from trading_engine.execution.execution_models import ExecutionBar, OrderIntent
 from trading_engine.execution.execution_simulator import (
+    LIMIT_DOWN_REJECTION_PREFIX,
     LIMIT_UP_REJECTION_PREFIX,
     OPEN_GAP_REJECTION_PREFIX,
     ExecutionSimulator,
@@ -150,6 +151,8 @@ class BacktestEngine:
         get_adtv_20: Callable[[str, datetime], Decimal | None] | None = None,
         get_sector: Callable[[str], str] | None = None,
         cost_buffer_pct: Decimal = Decimal("0.003"),
+        block_limit_down_sell: bool = False,
+        block_zero_volume: bool = False,
     ) -> BacktestResult:
         if max_open_gap_pct is not None and max_open_gap_pct < Decimal("0"):
             raise ValueError(f"max_open_gap_pct는 0 이상이어야 합니다: {max_open_gap_pct}")
@@ -187,6 +190,7 @@ class BacktestEngine:
         daily_universe_counts: list[int] = []
         daily_buy_signal_counts: list[int] = []
         gap_skipped_count = 0
+        limit_down_skipped_count = 0
         delisted_forced_exits = 0
         missing_streaks: dict[str, int] = {}
         prev_sod_equity = self._risk.start_of_day_equity
@@ -202,24 +206,32 @@ class BacktestEngine:
                     self._risk.set_start_of_day_equity(sod_equity)
 
                 # 1. 이전 주문 체결 (§10 step 1-2)
-                gap_skipped_count += self._fill_pending_orders(
+                g_skip, ld_skip = self._fill_pending_orders(
                     pending_orders,
                     get_bar,
                     ts,
                     get_prev_close=get_prev_close,
                     on_trade_closed=on_trade_closed,
+                    block_limit_down_sell=block_limit_down_sell,
+                    block_zero_volume=block_zero_volume,
                 )
+                gap_skipped_count += g_skip
+                limit_down_skipped_count += ld_skip
                 pending_orders.clear()
                 pending_buy_symbols.clear()
 
                 # 1a. Open Phase 갭하락 비상 손절 (전일 이전 진입 보유분만, 인과적 시가 체결)
                 if gap_emergency_stop_pct is not None:
-                    self._handle_gap_emergency_stops(
+                    _trig, ld_gap_skip = self._handle_gap_emergency_stops(
                         ts=ts,
                         get_bar=get_bar,
                         stop_pct=gap_emergency_stop_pct,
                         on_trade_closed=on_trade_closed,
+                        get_prev_close=get_prev_close,
+                        block_limit_down_sell=block_limit_down_sell,
+                        block_zero_volume=block_zero_volume,
                     )
+                    limit_down_skipped_count += ld_gap_skip
 
                 # 1b. 장기 거래정지/상장폐지 포지션 강제 정리 가드
                 if max_missing_bars_for_delist is not None:
@@ -472,6 +484,7 @@ class BacktestEngine:
                 daily_universe_counts,
                 daily_buy_signal_counts,
                 gap_skipped_count=gap_skipped_count,
+                limit_down_skipped_count=limit_down_skipped_count,
                 delisted_forced_exits=delisted_forced_exits,
             ),
         )
@@ -532,7 +545,23 @@ class BacktestEngine:
         pending_orders.extend(plan.buy_orders)
         daily_buy_signal_counts.append(len(plan.buy_orders))
 
-    def _fill_pending_orders(
+    def _record_rejected_order(
+        self, order: OrderIntent, reason: str | None
+    ) -> tuple[int, int]:
+        if order.side == Side.SELL:
+            self._pending_exit_reasons.pop(order.symbol, None)
+            ld_skip = 1 if reason and reason.startswith(LIMIT_DOWN_REJECTION_PREFIX) else 0
+            logger.debug("sell order rejected: %s %s (%s)", order.order_id, order.symbol, reason)
+            return 0, ld_skip
+        gap_skip = 0
+        if reason:
+            is_limit_up = reason.startswith(LIMIT_UP_REJECTION_PREFIX)
+            if reason.startswith(OPEN_GAP_REJECTION_PREFIX) or is_limit_up:
+                gap_skip = 1
+            logger.debug("buy order rejected: %s %s (%s)", order.order_id, order.symbol, reason)
+        return gap_skip, 0
+
+    def _fill_pending_orders(  # noqa: PLR0913
         self,
         pending_orders: list[OrderIntent],
         get_bar: Callable[[str, datetime], ExecutionBar],
@@ -540,8 +569,11 @@ class BacktestEngine:
         *,
         get_prev_close: Callable[[str, datetime], Decimal | None] | None = None,
         on_trade_closed: Callable[[Trade], None] | None = None,
-    ) -> int:
+        block_limit_down_sell: bool = False,
+        block_zero_volume: bool = False,
+    ) -> tuple[int, int]:
         gap_skipped = 0
+        limit_down_skipped = 0
         gap_limit = self._run_max_open_gap_pct
         for order in pending_orders:
             bar = get_bar(order.symbol, ts)
@@ -551,15 +583,13 @@ class BacktestEngine:
                 bar,
                 prev_close=prev_close,
                 max_open_gap_pct=gap_limit,
+                block_limit_down_sell=block_limit_down_sell,
+                block_zero_volume=block_zero_volume,
             )
             if status != ExecutionStatus.FILLED or fill is None:
-                if order.side == Side.BUY and reason:
-                    is_limit_up_blocked = reason.startswith(LIMIT_UP_REJECTION_PREFIX)
-                    if reason.startswith(OPEN_GAP_REJECTION_PREFIX) or is_limit_up_blocked:
-                        gap_skipped += 1
-                    logger.debug(
-                        "buy order rejected: %s %s (%s)", order.order_id, order.symbol, reason
-                    )
+                g_add, ld_add = self._record_rejected_order(order, reason)
+                gap_skipped += g_add
+                limit_down_skipped += ld_add
                 continue
             try:
                 if fill.side == Side.BUY:
@@ -628,18 +658,22 @@ class BacktestEngine:
                             on_trade_closed(trade)
             except (InsufficientCashError, PositionNotFoundError, ExcessiveSellError) as e:
                 logger.warning("order skipped: %s %s (%s)", order.order_id, order.symbol, e)
-        return gap_skipped
+        return gap_skipped, limit_down_skipped
 
-    def _handle_gap_emergency_stops(
+    def _handle_gap_emergency_stops(  # noqa: PLR0913
         self,
         *,
         ts: datetime,
         get_bar: Callable[[str, datetime], ExecutionBar],
         stop_pct: Decimal,
         on_trade_closed: Callable[[Trade], None] | None,
-    ) -> int:
+        get_prev_close: Callable[[str, datetime], Decimal | None] | None = None,
+        block_limit_down_sell: bool = False,
+        block_zero_volume: bool = False,
+    ) -> tuple[int, int]:
         """전일 이전 진입 포지션이 당일 시가에서 -stop_pct 이하로 갭하락 시 시가 즉시 청산."""
         triggered = 0
+        limit_down_skipped = 0
         for pos in self._portfolio.get_positions():
             if pos.entry_timestamp is None or pos.entry_timestamp >= ts:
                 continue
@@ -655,8 +689,17 @@ class BacktestEngine:
                 side=Side.SELL,
                 quantity=pos.quantity,
             )
-            status, fill, reason = self._execution.execute(order, bar)
+            prev_close = get_prev_close(pos.symbol, ts) if get_prev_close is not None else None
+            status, fill, reason = self._execution.execute(
+                order,
+                bar,
+                prev_close=prev_close,
+                block_limit_down_sell=block_limit_down_sell,
+                block_zero_volume=block_zero_volume,
+            )
             if status != ExecutionStatus.FILLED or fill is None:
+                if reason and reason.startswith(LIMIT_DOWN_REJECTION_PREFIX):
+                    limit_down_skipped += 1
                 logger.debug("gap_emergency_stop skipped: %s (%s)", pos.symbol, reason)
                 continue
             res = self._portfolio.apply_sell(fill)
@@ -687,7 +730,7 @@ class BacktestEngine:
             if on_trade_closed is not None:
                 on_trade_closed(trade)
             triggered += 1
-        return triggered
+        return triggered, limit_down_skipped
 
     def _handle_delisted_positions(  # noqa: PLR0913
         self,
@@ -847,6 +890,7 @@ def _build_universe_stats(
     daily_buy_signal_counts: list[int],
     *,
     gap_skipped_count: int = 0,
+    limit_down_skipped_count: int = 0,
     delisted_forced_exits: int = 0,
 ) -> dict[str, float | int]:
     """일별 유니버스 및 매수 신호 발생 기업수 요약 통계를 산출한다."""
@@ -860,6 +904,7 @@ def _build_universe_stats(
             "zero_universe_days": 0,
             "avg_daily_buy_signals": 0.0,
             "gap_skipped_count": gap_skipped_count,
+            "limit_down_skipped_count": limit_down_skipped_count,
             "delisted_forced_exits": delisted_forced_exits,
         }
     n_days = len(daily_universe_counts)
@@ -877,5 +922,6 @@ def _build_universe_stats(
         "zero_universe_days": sum(1 for c in daily_universe_counts if c == 0),
         "avg_daily_buy_signals": avg_buy,
         "gap_skipped_count": gap_skipped_count,
+        "limit_down_skipped_count": limit_down_skipped_count,
         "delisted_forced_exits": delisted_forced_exits,
     }

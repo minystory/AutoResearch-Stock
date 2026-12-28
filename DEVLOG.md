@@ -2,6 +2,25 @@
 
 ---
 
+## [2026-12-28] 작업자: AI Agent — Stage 6 체결 & 비용(점하한가 매도 불가·거래량 0 차단·KRX 호가·ETF 면세·`LiveExecutionBridge.from_definition`) 구현
+
+### 변경 파일
+- `trading_engine/src/trading_engine/execution/cost_model.py` — 연도별 KRX 호가단위(`krx_tick_size`, 2023+ 개편 반영)·보수적 라운딩(`round_price_to_krx_tick`)·`CostModel.round_to_krx_tick` 및 `etf_symbols` 거래세 면제(`resolve_tax_rate(..., symbol=...)`) 추가 (기본값 비활성으로 기존 `0-diff` 유지)
+- `trading_engine/src/trading_engine/execution/execution_simulator.py` — `block_limit_down_sell`(점하한가 `open <= -29.9%` & `high <= open` 매도 차단, 재시도 허용) 및 `block_zero_volume`(거래량 `0` 차단) 가드 구현 (`LIMIT_DOWN_REJECTION_PREFIX`, `ZERO_VOLUME_REJECTION_PREFIX`)
+- `trading_engine/src/trading_engine/execution/live_bridge.py` — 현행(2023+) KRX 호가 라운더 `krx_tick_rounder()` 및 `LiveExecutionBridge.from_definition()` 팩토리 추가
+- `trading_engine/src/trading_engine/strategy_def/schemas.py`, `loader.py` — `ExecutionDefinition` 선언형 섹션(`block_limit_down_sell`, `block_zero_volume`, `round_to_krx_tick`, `slippage_cap_pct`, `etf_symbols`) 파싱 및 범위 검증 추가
+- `trading_engine/src/trading_engine/backtest/engine.py`, `trading_engine/scripts/run_cci_tuned_study.py` — `BacktestEngine.run()`에 `block_limit_down_sell`/`block_zero_volume` 전달, `_fill_pending_orders`·`_handle_gap_emergency_stops` 점하한가 거부 시 `_pending_exit_reasons` 정리 및 `universe_stats["limit_down_skipped_count"]` 집계 연동
+- `trading_engine/tests/test_execution.py`, `test_live_bridge.py`, `test_rebalance_engine.py`, `tests/test_v2_ssot_parity.py` — 점하한가 차단·익일 해제 청산·유령 현금 차단, 거래량 `0` 차단, KRX 연도별 호가단위·ETF 면세, `LiveExecutionBridge.from_definition` 정합 단위/패리티 테스트 추가
+
+### 검증 및 거버넌스
+- [x] `ruff check --no-cache` (수정 대상 파일): **All checks passed!**
+- [x] `mypy --ignore-missing-imports --no-incremental` (수정 src·스크립트 11파일): **Success: no issues found in 11 source files**
+- [x] `pytest tests/test_v2_ssot_parity.py tests/test_no_legacy_rule_engine_in_live.py -q --no-cov`: **15 passed**
+- [x] `pytest trading_engine/tests -q --no-cov`: **330 passed**
+- [x] 보호 파일(`docs/research/experiment_ledger.jsonl`, `cci_tuned_fr_b60_defensive.json`, `cci_tuned_fr_b60_tp1_trail.json`, `src/regime/core_regime.py`, `src/rule_engine/`, `src/broker/`) **0줄 변경**, `OOS(2024+)` 미열람
+
+---
+
 ## [2026-12-28] 작업자: AI Agent — Stage 5 사이징 & 리스크(SSOT PositionSizer + 확장 방어막 + 옵션 B Fail-Closed) 구현 및 정합성 검증
 
 ### 변경 파일
