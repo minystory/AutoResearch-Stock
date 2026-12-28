@@ -2,6 +2,48 @@
 
 ---
 
+## [2026-12-28] 작업자: AI Agent — 우상향 우량주 유니버스·필터·횡단면 랭킹 엔진 확장 구현
+
+### 변경 파일
+- `trading_engine/src/trading_engine/features/engine.py` — `FeatureSnapshot` 및 `FeatureEngine.compute()`에 `ma120`, `close_ma120`, `signed_er_60`(부호 보존 효율비), `high_252_ratio` additive 추가 (기존 `er_60` 포함 26개 컬럼 `0-diff` 유지)
+- `trading_engine/src/trading_engine/strategy_def/schemas.py` — `UniverseMode`에 `"quality_uptrend"` 추가, `WeightedFactorRule`·`RankReference` 도입, `UniverseDefinition`(MA120/`signed_er_60`/`high_252_ratio`/순이익·부채비율·신선도·`max_credit_ratio` 선택화) 및 `RankingDefinition`(`score_factors`, `rank_reference`) 확장
+- `trading_engine/src/trading_engine/strategy_def/loader.py` — 신규 스키마 키·범위 fail-closed 파싱 및 검증 추가
+- `trading_engine/src/trading_engine/strategy/candidate_ranker.py` — 임의 `(feature, weight, higher_is_better)` 규칙을 `RankPct(0, 1]`로 fail-closed 합성하는 `score_weighted_factors()` 추가 (기존 `rank()`/`score_quality_cross_sectional()` 공용 헬퍼 통합)
+- `trading_engine/src/trading_engine/strategy/universe_selector.py` — `FundamentalSnapshot` 확장(`net_income_ttm`, `equity`, `debt_ratio`, `roa_op`, `d_roa_op`, `roe`, `asof_date`), `pit_universe` 주입, `"quality_uptrend"` 모드 분기(CCI 비의존), `extract_factor_features()`, `select_with_details()`(`SelectionResult` + 단계별 탈락 사유 카운트) 추가
+- `trading_engine/tests/test_quality_uptrend_selector.py` (신규) — `signed_er_60` 방향성, `quality_uptrend` 필터·탈락 사유, `score_weighted_factors` 역방향(저부채)·결측 배제, `loader` 왕복 및 `select_with_details` 통합 단위 테스트 4건 (TDD RED→GREEN)
+
+### 검증 및 거버넌스
+- [x] `pytest trading_engine/tests -q --no-cov`: **303 passed** (기존 299 + 신규 4)
+- [x] `pytest tests/test_v2_ssot_parity.py tests/test_no_legacy_rule_engine_in_live.py -q --no-cov`: **11 passed**
+- [x] `ruff check` (수정/신규 6파일): **All checks passed!**, `mypy` (수정 5파일): **Success: no issues found in 5 source files**
+- [x] 실전 경계(`src/executor/`, `src/broker/`, `src/rule_engine/`) 및 보호 파일(`experiment_ledger.jsonl`, `cci_tuned_fr_b60_*.json`, `src/regime/core_regime.py`) **0줄 변경**, `OOS(2024+)` 미열람
+
+---
+
+## [2026-12-28] 작업자: AI Agent — 0-Trial Step0: 기계적 우상향 우량주 3계층 전략(`H-029` 후보) 진단 및 `NOGO` 확정
+
+### 변경 파일
+- `trading_engine/scripts/diagnose_quality_uptrend_rank.py` (신규) — IS 전용(`2016-04-01 ~ 2023-12-31`, `OOS 2024+` 파일 미접근) `0-trial` 3계층 전략 진단 스크립트 (`compute_pit_mcap_universe`, `compute_ttm_metrics`, `FeatureEngine`, `signed_er_60`, `CCI9 A2` 결합)
+- `docs/research/quality-uptrend-rank-step0-20261228.{md,json}` (신규) — Step0 진단 보고서 및 원시 결과 (`verdict=NOGO`)
+
+### 핵심 진단 결과 (`0-trial`, `n_trials=53` 불변)
+- **생존 분포 (`PIT Top-150` 합집합 `292`종목, 스냅샷 `31`회)**: `Layer 2` 일별 중앙값 `22.0`종목(`2016~2023` 연도별 `17.0~31.0`), `CCI9 A2` 결합 시 `0거래 연도 = []`(`raw 733`, 고유일 `489`, `gap20/40 = 78/44`; `CoreRegime v2` 가드 시 `raw 477`, 고유일 `317`, `gap20/40 = 50/31`)
+- **Part A-1 (6대 지표 단독 Rank IC, `102110` 대비 초과수익)**:
+  - `RS_60`: `L1 t+40 -0.0518 (t=-3.12)` / `L2 t+40 -0.0631 (t=-2.93)` (유의한 음(-)의 IC)
+  - `signed_er_60`: `L1 t+40 -0.0536 (t=-3.16)` / `L2 t+40 -0.0379 (t=-1.76)` (음(-)의 IC)
+  - `d_roa_op`: `L1 t+40 -0.0397 (t=-2.37)` / `L2 t+60 -0.0609 (t=-2.25)` (음(-)의 IC)
+  - `flow_score_5`: `L1 t+60 -0.0307 (t=-3.24)` / `L2` `Q5-Q1` 전 구간 음수(`-0.15% ~ -1.01%`)
+  - `buy_pressure`: 전 구간 무유의(`|t| < 1.0`), `roa_op`: `L2` `t+40 Q5-Q1 +1.08%`이나 `t=+0.20` (무유의)
+- **Part A-2 (합성 랭킹 5분위)**: `Comp_Trend3F`·`Comp_QualTrend4F`·`Comp_Flow4F` 3종 전 호라이즌(`t+20/40/60`)에서 `Q1~Q5` 전 분위가 `102110` 대비 음수(`-0.44% ~ -3.65%`), `Q5-Q1` 전부 음수(`-0.17% ~ -1.41%`, 단조성 전패)
+- **Part B (`ADR-039` `CCI9 A2`)**: `AllRegimes_QualTrend4F_Top5` `t+20` 초과평균/중앙 `-1.10% / -2.13%` (`2x`순 `-2.46% / -3.49%`), `t+40` `-2.08% / -3.69%` (`2x`순 `-3.44% / -5.05%`); `CoreRegimeV2` 적용 시 `t+20` `-0.99% / -2.19%`, `t+40` `-2.25% / -4.33%` → Kill-Switch에 따라 `n_trials` 소진 없이 **`NOGO` 중단**
+
+### 검증 및 거버넌스
+- [x] `ruff check --no-cache trading_engine/scripts/diagnose_quality_uptrend_rank.py`: **All checks passed!**
+- [x] `prefix_invariance=True (ok)` 확인 (`cut=n//2`, `cut=2n//3` 피처 및 `compute_ttm_metrics` `0-diff`)
+- [x] 보호 파일(`experiment_ledger.jsonl` `n_trials=53`, `cci_tuned_fr_b60_*.json`, `src/regime/core_regime.py`) 및 실전 경계(`src/executor/`, `src/broker/`, `src/rule_engine/`), `trading_engine/src/` **0줄 변경**, `OOS(2024+)` 파일 미접근
+
+---
+
 ## [2026-12-25] 작업자: AI Agent — 파이프라인 Component 1 선행 버그 3건 수정 (정수 수량·`flow_score_5` 전달·상한가 거부 집계)
 
 ### 변경 파일

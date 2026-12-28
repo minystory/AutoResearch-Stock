@@ -34,11 +34,13 @@ class FeatureSnapshot:
     range_pct: float | None = None
     close_position: float | None = None
 
-    # Trend (5)
+    # Trend (5 + 장기 추세선 MA120 additive)
     ma20: float | None = None
     ma60: float | None = None
+    ma120: float | None = None
     close_ma20: float | None = None
     close_ma60: float | None = None
+    close_ma120: float | None = None
     ma20_slope_5d: float | None = None
 
     # Momentum (2 + CCI9/14/40 additive)
@@ -58,13 +60,15 @@ class FeatureSnapshot:
     volume_change_1d: float | None = None
     adtv_20: float | None = None
 
-    # v2.0 Engine Condition Features (6 additive)
+    # v2.0 Engine Condition Features (6 additive + 우상향 방향성 2 additive)
     return_60d: float | None = None
     pullback_depth_atr: float | None = None
     rvol_med_20: float | None = None
     log_vol_z_20: float | None = None
     buy_pressure: float | None = None
     er_60: float | None = None
+    signed_er_60: float | None = None
+    high_252_ratio: float | None = None
 
 
 WARMUP_BARS = 120
@@ -101,13 +105,18 @@ class FeatureEngine:
         # Trend
         ma20 = _sma(close, 20)
         ma60 = _sma(close, 60)
+        ma120 = _sma(close, 120)
         result["ma20"] = ma20
         result["ma60"] = ma60
+        result["ma120"] = ma120
         result["close_ma20"] = np.divide(
             close - ma20, ma20, out=np.full_like(close, np.nan), where=ma20 != 0.0
         )
         result["close_ma60"] = np.divide(
             close - ma60, ma60, out=np.full_like(close, np.nan), where=ma60 != 0.0
+        )
+        result["close_ma120"] = np.divide(
+            close - ma120, ma120, out=np.full_like(close, np.nan), where=ma120 != 0.0
         )
         result["ma20_slope_5d"] = _slope(ma20, 5)
 
@@ -144,7 +153,9 @@ class FeatureEngine:
         log_vol_z = _log_volume_zscore(vol, 20)
         result["log_vol_z_20"] = log_vol_z
         result["buy_pressure"] = _buy_pressure(high, low, close, log_vol_z)
-        result["er_60"] = _efficiency_ratio(close, 60)
+        result["er_60"] = _efficiency_ratio(close, 60, signed=False)
+        result["signed_er_60"] = _efficiency_ratio(close, 60, signed=True)
+        result["high_252_ratio"] = _high_ratio(high, close, 252)
 
         return result
 
@@ -314,18 +325,32 @@ def _buy_pressure(
     return out
 
 
-def _efficiency_ratio(close: np.ndarray, period: int) -> np.ndarray:
-    """Kaufman 효율성 비율(|C[t]-C[t-N]| / sum|diff(C)|)을 인과 계산한다."""
+def _efficiency_ratio(
+    close: np.ndarray, period: int, *, signed: bool = False
+) -> np.ndarray:
+    """Kaufman 효율성 비율을 인과 계산한다(signed=True면 상승/하락 방향 부호 보존)."""
     out = np.full(len(close), np.nan)
     if len(close) <= period:
         return out
     net_move = np.full(len(close), np.nan)
     valid_ends = np.isfinite(close[period:]) & np.isfinite(close[:-period])
     net_slice = np.full(len(close) - period, np.nan)
-    net_slice[valid_ends] = np.abs(close[period:][valid_ends] - close[:-period][valid_ends])
+    raw_diff = close[period:][valid_ends] - close[:-period][valid_ends]
+    net_slice[valid_ends] = raw_diff if signed else np.abs(raw_diff)
     net_move[period:] = net_slice
 
     path_sum = pd.Series(close).diff().abs().rolling(period).sum().to_numpy(dtype=float)
     valid = np.isfinite(net_move) & np.isfinite(path_sum) & (path_sum > 0.0)
     np.divide(net_move, path_sum, out=out, where=valid)
+    return out
+
+
+def _high_ratio(high: np.ndarray, close: np.ndarray, window: int) -> np.ndarray:
+    """최근 window봉 최고가 대비 현재 종가 비율(Close / High_N)을 인과 계산한다."""
+    out = np.full(len(close), np.nan)
+    if len(close) < window:
+        return out
+    roll_high = pd.Series(high).rolling(window).max().to_numpy(dtype=float)
+    valid = np.isfinite(roll_high) & (roll_high > 0.0) & np.isfinite(close)
+    np.divide(close, roll_high, out=out, where=valid)
     return out

@@ -19,6 +19,7 @@ from trading_engine.strategy_def.schemas import (
     StrategyDefinition,
     StrategyParameters,
     UniverseDefinition,
+    WeightedFactorRule,
 )
 
 _SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.]+)?$")
@@ -27,10 +28,11 @@ _MAX_RISK_PER_TRADE = 0.20
 _MAX_TP1_COST_BUFFER = 0.20
 _FACTOR_WEIGHTS_LEN = 4
 
-_VALID_UNIVERSE_MODES = frozenset({"fixed", "cci9_pullback", "cci_tuned"})
+_VALID_UNIVERSE_MODES = frozenset({"fixed", "cci9_pullback", "cci_tuned", "quality_uptrend"})
 _VALID_STRATEGY_KINDS = frozenset({"baseline", "cci9_pullback", "cci_tuned"})
 _VALID_TIMING_MODES = frozenset({"a2_cross", "a2_confirm", "hook_rebound", "multi_cci_sync"})
 _VALID_SIZING_MODES = frozenset({"fixed_qty", "equal_slot", "atr_risk_budget"})
+_VALID_RANK_REFERENCES = frozenset({"stage1", "stage2"})
 _VALID_CCI_PERIODS = frozenset({9, 14, 20, 40})
 _VALID_RANKING_FEATURES = frozenset(
     {
@@ -49,6 +51,18 @@ _VALID_RANKING_FEATURES = frozenset(
         "log_vol_z_20",
         "buy_pressure",
         "er_60",
+        "signed_er_60",
+        "ma120",
+        "close_ma120",
+        "high_252_ratio",
+        "flow_score_5",
+        "operating_income_ttm",
+        "net_income_ttm",
+        "equity",
+        "debt_ratio",
+        "roa_op",
+        "d_roa_op",
+        "roe",
         "symbol",
     }
 )
@@ -96,10 +110,19 @@ _UNIVERSE_KEYS = frozenset(
         "min_rvol_med20",
         "use_fundamental_guard",
         "max_credit_ratio",
+        "require_above_ma120",
+        "min_signed_er_60",
+        "min_high_252_ratio",
+        "require_positive_net_income",
+        "max_debt_ratio",
+        "max_fundamental_stale_days",
     }
 )
-_RANKING_KEYS = frozenset({"rules", "max_candidates", "factor_weights"})
+_RANKING_KEYS = frozenset(
+    {"rules", "max_candidates", "factor_weights", "score_factors", "rank_reference"}
+)
 _RULE_KEYS = frozenset({"feature", "ascending"})
+_SCORE_FACTOR_KEYS = frozenset({"feature", "weight", "higher_is_better"})
 _PARAMS_KEYS = frozenset(
     {
         "entry_threshold",
@@ -272,10 +295,80 @@ def _parse_universe(payload: Mapping[str, Any]) -> UniverseDefinition:
         use_fundamental_guard=_require_bool(
             "universe.use_fundamental_guard", uni_raw.get("use_fundamental_guard", False)
         ),
-        max_credit_ratio=_finite_float(
+        max_credit_ratio=_opt_float(
             "universe.max_credit_ratio", uni_raw.get("max_credit_ratio", 0.05)
         ),
+        require_above_ma120=_require_bool(
+            "universe.require_above_ma120", uni_raw.get("require_above_ma120", False)
+        ),
+        min_signed_er_60=_opt_float(
+            "universe.min_signed_er_60", uni_raw.get("min_signed_er_60")
+        ),
+        min_high_252_ratio=_opt_float(
+            "universe.min_high_252_ratio", uni_raw.get("min_high_252_ratio")
+        ),
+        require_positive_net_income=_require_bool(
+            "universe.require_positive_net_income",
+            uni_raw.get("require_positive_net_income", False),
+        ),
+        max_debt_ratio=_opt_float("universe.max_debt_ratio", uni_raw.get("max_debt_ratio")),
+        max_fundamental_stale_days=(
+            None
+            if uni_raw.get("max_fundamental_stale_days") is None
+            else _require_int(
+                "universe.max_fundamental_stale_days",
+                uni_raw.get("max_fundamental_stale_days"),
+            )
+        ),
     )
+
+
+def _parse_score_factors(rank_raw: Mapping[str, Any]) -> list[WeightedFactorRule]:
+    score_factors_raw = rank_raw.get("score_factors", [])
+    if not isinstance(score_factors_raw, list):
+        raise ValueError("ranking.score_factors는 리스트여야 합니다.")
+    score_factors: list[WeightedFactorRule] = []
+    for idx, item in enumerate(score_factors_raw):
+        fm = _require_mapping(f"ranking.score_factors[{idx}]", item)
+        _reject_unknown_keys(f"ranking.score_factors[{idx}]", fm, _SCORE_FACTOR_KEYS)
+        feat = fm.get("feature")
+        if feat not in _VALID_RANKING_FEATURES or feat == "symbol":
+            raise ValueError(f"허용되지 않은 score_factors 피처입니다: {feat!r}")
+        weight = _finite_float(f"ranking.score_factors[{idx}].weight", fm.get("weight"))
+        if weight < 0.0:
+            raise ValueError("ranking.score_factors weight는 0 이상이어야 합니다.")
+        higher = _require_bool(
+            f"ranking.score_factors[{idx}].higher_is_better",
+            fm.get("higher_is_better", True),
+        )
+        score_factors.append(
+            WeightedFactorRule(feature=str(feat), weight=weight, higher_is_better=higher)
+        )
+    if score_factors and sum(f.weight for f in score_factors) <= 0.0:
+        raise ValueError("ranking.score_factors 중 최소 1개 이상 weight > 0이어야 합니다.")
+    return score_factors
+
+
+def _parse_factor_weights(
+    rank_raw: Mapping[str, Any],
+) -> tuple[float, float, float, float] | None:
+    factor_weights_raw = rank_raw.get("factor_weights")
+    if factor_weights_raw is None:
+        return None
+    if (
+        not isinstance(factor_weights_raw, (list, tuple))
+        or len(factor_weights_raw) != _FACTOR_WEIGHTS_LEN
+    ):
+        raise ValueError("ranking.factor_weights는 길이 4의 숫자 시퀀스여야 합니다.")
+    parsed_w = [
+        _finite_float(f"ranking.factor_weights[{i}]", val)
+        for i, val in enumerate(factor_weights_raw)
+    ]
+    if any(w < 0.0 for w in parsed_w):
+        raise ValueError("ranking.factor_weights 각 원소는 0 이상이어야 합니다.")
+    if sum(parsed_w) <= 0.0:
+        raise ValueError("ranking.factor_weights 중 최소 1개 이상은 양수여야 합니다.")
+    return (parsed_w[0], parsed_w[1], parsed_w[2], parsed_w[3])
 
 
 def _parse_ranking(payload: Mapping[str, Any]) -> RankingDefinition:
@@ -302,24 +395,16 @@ def _parse_ranking(payload: Mapping[str, Any]) -> RankingDefinition:
     max_cand = rank_raw.get("max_candidates")
     if max_cand is not None:
         max_cand = _require_int("ranking.max_candidates", max_cand)
-    factor_weights_raw = rank_raw.get("factor_weights")
-    factor_weights: tuple[float, float, float, float] | None = None
-    if factor_weights_raw is not None:
-        if (
-            not isinstance(factor_weights_raw, (list, tuple))
-            or len(factor_weights_raw) != _FACTOR_WEIGHTS_LEN
-        ):
-            raise ValueError("ranking.factor_weights는 길이 4의 숫자 시퀀스여야 합니다.")
-        parsed_w = [
-            _finite_float(f"ranking.factor_weights[{i}]", val)
-            for i, val in enumerate(factor_weights_raw)
-        ]
-        if any(w < 0.0 for w in parsed_w):
-            raise ValueError("ranking.factor_weights 각 원소는 0 이상이어야 합니다.")
-        if sum(parsed_w) <= 0.0:
-            raise ValueError("ranking.factor_weights 중 최소 1개 이상은 양수여야 합니다.")
-        factor_weights = (parsed_w[0], parsed_w[1], parsed_w[2], parsed_w[3])
-    return RankingDefinition(rules=rules, max_candidates=max_cand, factor_weights=factor_weights)
+    rank_reference = rank_raw.get("rank_reference", "stage1")
+    if rank_reference not in _VALID_RANK_REFERENCES:
+        raise ValueError(f"지원하지 않는 ranking.rank_reference입니다: {rank_reference!r}")
+    return RankingDefinition(
+        rules=rules,
+        max_candidates=max_cand,
+        factor_weights=_parse_factor_weights(rank_raw),
+        score_factors=_parse_score_factors(rank_raw),
+        rank_reference=rank_reference,
+    )
 
 
 def _parse_cci_tuning(payload: Mapping[str, Any]) -> CciTuningParameters:
@@ -515,8 +600,21 @@ def _validate_universe_v2_guards(defn: StrategyDefinition) -> None:
         raise ValueError("max_atr_pct, max_rvol_med20, min_rvol_med20은 양수여야 합니다.")
     if not (0.0 <= u.min_clv <= 1.0):
         raise ValueError(f"min_clv는 [0, 1] 범위여야 합니다: {u.min_clv}")
-    if not (0.0 <= u.max_credit_ratio <= 1.0):
+    if u.max_credit_ratio is not None and not (0.0 <= u.max_credit_ratio <= 1.0):
         raise ValueError(f"max_credit_ratio는 [0, 1] 범위여야 합니다: {u.max_credit_ratio}")
+    if u.min_signed_er_60 is not None and not (-1.0 <= u.min_signed_er_60 <= 1.0):
+        raise ValueError(f"min_signed_er_60은 [-1, 1] 범위여야 합니다: {u.min_signed_er_60}")
+    if u.min_high_252_ratio is not None and not (0.0 < u.min_high_252_ratio <= 1.0):
+        raise ValueError(
+            f"min_high_252_ratio는 (0, 1] 범위여야 합니다: {u.min_high_252_ratio}"
+        )
+    if u.max_debt_ratio is not None and u.max_debt_ratio < 0.0:
+        raise ValueError(f"max_debt_ratio는 0 이상이어야 합니다: {u.max_debt_ratio}")
+    if u.max_fundamental_stale_days is not None and u.max_fundamental_stale_days < 1:
+        raise ValueError(
+            "max_fundamental_stale_days는 1 이상이어야 합니다: "
+            f"{u.max_fundamental_stale_days}"
+        )
 
 
 def validate_strategy_definition(defn: StrategyDefinition) -> None:

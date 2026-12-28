@@ -8,7 +8,11 @@ from typing import Any
 
 import pandas as pd
 
-from trading_engine.strategy_def.schemas import RankingDefinition, RankingRule
+from trading_engine.strategy_def.schemas import (
+    RankingDefinition,
+    RankingRule,
+    WeightedFactorRule,
+)
 
 _FACTOR_COUNT = 4
 _FACTOR_ALIASES: tuple[tuple[str, ...], ...] = (
@@ -34,6 +38,11 @@ class CandidateRanker:
     def __init__(self, definition: RankingDefinition | None = None) -> None:
         self._def = definition or RankingDefinition()
         self._rules = list(self._def.rules) if self._def.rules else _default_rules()
+
+    @property
+    def definition(self) -> RankingDefinition:
+        """랭킹 정의 설정을 반환한다."""
+        return self._def
 
     def rank(self, candidates_features: Mapping[str, Mapping[str, Any]]) -> list[str]:
         """후보별 feature 딕셔너리를 받아 결측 없는 후보만 규칙 순서대로 정렬한다."""
@@ -100,34 +109,95 @@ class CandidateRanker:
         하나라도 None/NaN/Inf가 포함된 종목은 0 또는 0.5로 대체하지 않고 명시적으로 제외한다.
         """
         w_vals, total_w = _resolve_factor_weights(weights, self._def.factor_weights)
-        active_indices = [idx for idx, w in enumerate(w_vals) if w > 0.0]
-        valid_symbols, factor_columns = _collect_valid_stage1_factors(
-            stage1_features, active_indices
-        )
-        n_valid = len(valid_symbols)
-        if n_valid == 0:
-            return []
-
-        scores = [0.0] * n_valid
-        for idx in active_indices:
-            rank_pct = (
-                pd.Series(factor_columns[idx], dtype=float).rank(ascending=True, method="average")
-                / n_valid
-            )
-            w_norm = w_vals[idx] / total_w
-            for pos, rp in enumerate(rank_pct.to_numpy(dtype=float)):
-                scores[pos] += w_norm * float(rp)
-
-        score_by_symbol = dict(zip(valid_symbols, scores, strict=True))
-        scored = [
-            (sym, float(score_by_symbol[sym]))
-            for sym in set(stage2_symbols)
-            if sym in score_by_symbol
+        specs = [
+            (_FACTOR_ALIASES[idx], w / total_w, True)
+            for idx, w in enumerate(w_vals)
+            if w > 0.0
         ]
-        scored.sort(key=lambda item: (-item[1], item[0]))
-        if self._def.max_candidates is not None:
-            return scored[: self._def.max_candidates]
-        return scored
+        return _score_rank_pct_specs(
+            stage1_features,
+            stage2_symbols,
+            specs,
+            max_candidates=self._def.max_candidates,
+        )
+
+    def score_weighted_factors(
+        self,
+        reference_features: Mapping[str, Mapping[str, Any]],
+        candidate_symbols: Iterable[str],
+        factor_rules: Sequence[WeightedFactorRule] | None = None,
+        *,
+        max_candidates: int | None = None,
+    ) -> list[tuple[str, float]]:
+        """임의의 가중 팩터 규칙(higher_is_better 포함)으로 RankPct 점수를 계산한다."""
+        rules = list(factor_rules) if factor_rules is not None else list(self._def.score_factors)
+        if not rules:
+            raise ValueError("factor_rules 또는 RankingDefinition.score_factors가 필요합니다.")
+        active: list[tuple[tuple[str, ...], float, bool]] = []
+        total_w = 0.0
+        for r in rules:
+            w = float(r.weight)
+            if not math.isfinite(w) or w < 0.0:
+                raise ValueError(f"팩터 가중치는 0 이상의 유한 숫자여야 합니다: {r}")
+            if w > 0.0:
+                total_w += w
+                active.append(((r.feature,), w, r.higher_is_better))
+        if total_w <= 0.0:
+            raise ValueError("최소 1개 이상의 팩터 weight가 양수여야 합니다.")
+        norm_specs = [(aliases, w / total_w, hib) for aliases, w, hib in active]
+        limit = max_candidates if max_candidates is not None else self._def.max_candidates
+        return _score_rank_pct_specs(
+            reference_features,
+            candidate_symbols,
+            norm_specs,
+            max_candidates=limit,
+        )
+
+
+def _score_rank_pct_specs(
+    reference_features: Mapping[str, Mapping[str, Any]],
+    candidate_symbols: Iterable[str],
+    specs: Sequence[tuple[tuple[str, ...], float, bool]],
+    *,
+    max_candidates: int | None,
+) -> list[tuple[str, float]]:
+    valid_symbols: list[str] = []
+    columns: list[list[float]] = [[] for _ in specs]
+    for sym in sorted(reference_features):
+        feat_map = reference_features[sym]
+        row_vals = [_extract_finite_factor(feat_map, aliases) for aliases, _, _ in specs]
+        if any(val is None for val in row_vals):
+            continue
+        valid_symbols.append(sym)
+        for pos, val in enumerate(row_vals):
+            assert val is not None
+            columns[pos].append(val)
+
+    n_valid = len(valid_symbols)
+    if n_valid == 0:
+        return []
+
+    scores = [0.0] * n_valid
+    for pos, (_, norm_w, higher_is_better) in enumerate(specs):
+        rank_pct = (
+            pd.Series(columns[pos], dtype=float).rank(
+                ascending=higher_is_better, method="average"
+            )
+            / n_valid
+        )
+        for idx, rp in enumerate(rank_pct.to_numpy(dtype=float)):
+            scores[idx] += norm_w * float(rp)
+
+    score_by_symbol = dict(zip(valid_symbols, scores, strict=True))
+    scored = [
+        (sym, float(score_by_symbol[sym]))
+        for sym in set(candidate_symbols)
+        if sym in score_by_symbol
+    ]
+    scored.sort(key=lambda item: (-item[1], item[0]))
+    if max_candidates is not None:
+        return scored[:max_candidates]
+    return scored
 
 
 def _resolve_factor_weights(
@@ -146,27 +216,6 @@ def _resolve_factor_weights(
     if total_w <= 0.0:
         raise ValueError("factor_weights 중 최소 1개 이상은 양수여야 합니다.")
     return w_vals, total_w
-
-
-def _collect_valid_stage1_factors(
-    stage1_features: Mapping[str, Mapping[str, Any]],
-    active_indices: list[int],
-) -> tuple[list[str], dict[int, list[float]]]:
-    valid_symbols: list[str] = []
-    factor_columns: dict[int, list[float]] = {idx: [] for idx in active_indices}
-    for sym in sorted(stage1_features):
-        feat_map = stage1_features[sym]
-        row_vals = [
-            _extract_finite_factor(feat_map, _FACTOR_ALIASES[idx])
-            for idx in active_indices
-        ]
-        if any(val is None for val in row_vals):
-            continue
-        valid_symbols.append(sym)
-        for idx, val in zip(active_indices, row_vals, strict=True):
-            assert val is not None
-            factor_columns[idx].append(val)
-    return valid_symbols, factor_columns
 
 
 def _extract_finite_factor(feat_map: Mapping[str, Any], aliases: tuple[str, ...]) -> float | None:

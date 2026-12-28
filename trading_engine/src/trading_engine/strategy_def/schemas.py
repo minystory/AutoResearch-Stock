@@ -8,10 +8,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-UniverseMode = Literal["fixed", "cci9_pullback", "cci_tuned"]
+UniverseMode = Literal["fixed", "cci9_pullback", "cci_tuned", "quality_uptrend"]
 StrategyKind = Literal["baseline", "cci9_pullback", "cci_tuned"]
 TimingMode = Literal["a2_cross", "a2_confirm", "hook_rebound", "multi_cci_sync"]
 SizingMode = Literal["fixed_qty", "equal_slot", "atr_risk_budget"]
+RankReference = Literal["stage1", "stage2"]
 
 
 @dataclass
@@ -47,7 +48,14 @@ class UniverseDefinition:
     min_clv: float = 0.50
     min_rvol_med20: float = 1.0
     use_fundamental_guard: bool = False
-    max_credit_ratio: float = 0.05
+    max_credit_ratio: float | None = 0.05
+    # 순수 우상향·우량주 유니버스 필터 확장 (기본값 비활성, 0-diff 유지)
+    require_above_ma120: bool = False
+    min_signed_er_60: float | None = None
+    min_high_252_ratio: float | None = None
+    require_positive_net_income: bool = False
+    max_debt_ratio: float | None = None
+    max_fundamental_stale_days: int | None = None
 
 
 @dataclass
@@ -58,6 +66,15 @@ class RankingRule:
     ascending: bool = False
 
 
+@dataclass(frozen=True)
+class WeightedFactorRule:
+    """가중 횡단면 RankPct 팩터 규칙."""
+
+    feature: str
+    weight: float
+    higher_is_better: bool = True
+
+
 @dataclass
 class RankingDefinition:
     """후보 종목 횡단면 랭킹 정의."""
@@ -66,6 +83,9 @@ class RankingDefinition:
     max_candidates: int | None = None
     # v2.0 4-팩터 횡단면 가중치: (w_rs60, w_flow5, w_buy_pressure, w_er60)
     factor_weights: tuple[float, float, float, float] | None = None
+    # 범용 가중 팩터 목록 및 RankPct 정규화 기준 모수
+    score_factors: list[WeightedFactorRule] = field(default_factory=list)
+    rank_reference: RankReference = "stage1"
 
 
 @dataclass

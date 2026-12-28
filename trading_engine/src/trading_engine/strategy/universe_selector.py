@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
-from datetime import datetime
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass, field
+from datetime import date, datetime
 from typing import Any, Protocol
 
 import numpy as np
 import pandas as pd
 
-from trading_engine.strategy_def.schemas import UniverseDefinition
+from trading_engine.strategy.candidate_ranker import CandidateRanker
+from trading_engine.strategy_def.schemas import RankingDefinition, UniverseDefinition
 
 _KRX_CODE_LEN = 6
 
@@ -60,11 +63,30 @@ class InstrumentMetadata:
 
 @dataclass(frozen=True)
 class FundamentalSnapshot:
-    """종목 펀더멘털/신용 메타데이터 스냅샷 (v2.0 펀더멘털 가드용)."""
+    """종목 펀더멘털/신용 메타데이터 스냅샷 (v2.0 펀더멘털 및 우량 필터용)."""
 
     symbol: str
     operating_income_ttm: float | None = None
     credit_ratio: float | None = None
+    net_income_ttm: float | None = None
+    equity: float | None = None
+    debt_ratio: float | None = None
+    roa_op: float | None = None
+    d_roa_op: float | None = None
+    roe: float | None = None
+    asof_date: date | datetime | None = None
+
+
+@dataclass(frozen=True)
+class SelectionResult:
+    """단계별 유니버스·우량우상향 필터·횡단면 랭킹 감사 결과."""
+
+    timestamp: datetime
+    stage1_symbols: list[str]
+    stage2_symbols: list[str]
+    ranked_symbols: list[str]
+    scores: dict[str, float] = field(default_factory=dict)
+    rejection_counts: dict[str, int] = field(default_factory=dict)
 
 
 class UniverseSelector(Protocol):
@@ -157,10 +179,29 @@ def _array_val(arrays: dict[str, np.ndarray], col: str, idx: int) -> float | Non
     return val if math.isfinite(val) else None
 
 
+def _is_positive_finite(raw: float | None) -> bool:
+    if raw is None:
+        return False
+    val = float(raw)
+    return math.isfinite(val) and val > 0.0
+
+
+def _is_in_unit_range(raw: float | None, upper: float) -> bool:
+    if raw is None:
+        return False
+    val = float(raw)
+    return math.isfinite(val) and 0.0 <= val <= upper
+
+
+def _is_positive_val(arrays: dict[str, np.ndarray], col: str, idx: int) -> bool:
+    val = _array_val(arrays, col, idx)
+    return val is not None and val > 0.0
+
+
 class CciTunedUniverseSelector:
     """Layer 1(실행 hygiene) + Layer 2(다중 기간 CCI 눌림 관찰군) 유니버스 선정기."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         definition: UniverseDefinition,
         *,
@@ -170,6 +211,12 @@ class CciTunedUniverseSelector:
         fundamentals: (
             Mapping[str, FundamentalSnapshot]
             | Callable[[str, datetime], FundamentalSnapshot | None]
+            | None
+        ) = None,
+        pit_universe: (
+            AbstractSet[str]
+            | Mapping[datetime, AbstractSet[str]]
+            | Callable[[datetime], AbstractSet[str]]
             | None
         ) = None,
     ) -> None:
@@ -183,6 +230,7 @@ class CciTunedUniverseSelector:
             cache=cache,
             metadata=metadata,
             fundamentals=fundamentals,
+            pit_universe=pit_universe,
         )
 
     @classmethod
@@ -197,6 +245,12 @@ class CciTunedUniverseSelector:
             | Callable[[str, datetime], FundamentalSnapshot | None]
             | None
         ) = None,
+        pit_universe: (
+            AbstractSet[str]
+            | Mapping[datetime, AbstractSet[str]]
+            | Callable[[datetime], AbstractSet[str]]
+            | None
+        ) = None,
     ) -> CciTunedUniverseSelector:
         """사전 구축된 SelectorPanelCache를 재사용해 선정기 인스턴스를 생성한다."""
         return cls(
@@ -204,6 +258,7 @@ class CciTunedUniverseSelector:
             prices=cache,
             metadata=metadata,
             fundamentals=fundamentals,
+            pit_universe=pit_universe,
         )
 
     def _init_with_cache(
@@ -217,12 +272,19 @@ class CciTunedUniverseSelector:
             | Callable[[str, datetime], FundamentalSnapshot | None]
             | None
         ),
+        pit_universe: (
+            AbstractSet[str]
+            | Mapping[datetime, AbstractSet[str]]
+            | Callable[[datetime], AbstractSet[str]]
+            | None
+        ) = None,
     ) -> None:
         self._def = definition
         self._cache = cache
         self._metadata = metadata or {}
         self._known_etf_codes = DEFAULT_KNOWN_ETF_CODES
         self._fundamentals = fundamentals
+        self._pit_universe = pit_universe
 
     def _passes_metadata(self, symbol: str) -> bool:
         meta = self._metadata.get(symbol)
@@ -257,17 +319,46 @@ class CciTunedUniverseSelector:
             return False
         return atr_val <= self._def.max_atr_pct and rvol_val <= self._def.max_rvol_med20
 
+    def _is_fresh_fundamental(self, snap: FundamentalSnapshot, ts: datetime) -> bool:
+        max_stale = self._def.max_fundamental_stale_days
+        if max_stale is None:
+            return True
+        if snap.asof_date is None:
+            return False
+        asof_day = snap.asof_date.date() if isinstance(snap.asof_date, datetime) else snap.asof_date
+        age_days = (ts.date() - asof_day).days
+        return 0 <= age_days <= max_stale
+
+    def _passes_debt_and_credit(self, snap: FundamentalSnapshot) -> bool:
+        debt_ok = self._def.max_debt_ratio is None or (
+            _is_positive_finite(snap.equity)
+            and _is_in_unit_range(snap.debt_ratio, self._def.max_debt_ratio)
+        )
+        credit_ok = self._def.max_credit_ratio is None or _is_in_unit_range(
+            snap.credit_ratio, self._def.max_credit_ratio
+        )
+        return debt_ok and credit_ok
+
     def _passes_fundamental_guard(self, symbol: str, ts: datetime) -> bool:
         if not self._def.use_fundamental_guard:
             return True
         snap = self._resolve_fundamental(symbol, ts)
-        if snap is None or snap.operating_income_ttm is None or snap.credit_ratio is None:
+        if snap is None or not self._is_fresh_fundamental(snap, ts):
             return False
-        op_inc = float(snap.operating_income_ttm)
-        cred = float(snap.credit_ratio)
-        if not (math.isfinite(op_inc) and math.isfinite(cred)):
+        if not _is_positive_finite(snap.operating_income_ttm):
             return False
-        return op_inc > 0.0 and 0.0 <= cred <= self._def.max_credit_ratio
+        if self._def.require_positive_net_income and not _is_positive_finite(snap.net_income_ttm):
+            return False
+        return self._passes_debt_and_credit(snap)
+
+    def _resolve_pit_universe(self, ts: datetime) -> AbstractSet[str] | None:
+        if self._pit_universe is None:
+            return None
+        if callable(self._pit_universe):
+            return self._pit_universe(ts)
+        if isinstance(self._pit_universe, Mapping):
+            return self._pit_universe.get(ts, frozenset())
+        return self._pit_universe
 
     def _valid_positive_ohlcv_idx(self, p_arr: dict[str, np.ndarray], idx: int) -> float | None:
         o_px = float(p_arr["open"][idx])
@@ -290,29 +381,46 @@ class CciTunedUniverseSelector:
             return c_px
         return None
 
-    def _evaluate_stage1(self, symbol: str, ts: datetime) -> int | None:
+    def _check_price_and_guards(
+        self, symbol: str, ts: datetime, idx: int
+    ) -> str | None:
+        close_px = self._valid_positive_ohlcv_idx(self._cache.price_arrays[symbol], idx)
+        if close_px is None:
+            return "UNTRADABLE"
+        if (self._def.min_price is not None and close_px < self._def.min_price) or (
+            self._def.max_price is not None and close_px > self._def.max_price
+        ):
+            return "PRICE_BOUNDS"
+        f_arr = self._cache.feature_arrays[symbol]
+        if not self._passes_liquidity(f_arr, idx):
+            return "ILLIQUID"
+        if not self._passes_overheat_guard(f_arr, idx):
+            return "OVERHEAT"
+        if not self._passes_fundamental_guard(symbol, ts):
+            return "FUND_FAILED"
+        return None
+
+    def _evaluate_stage1_with_reason(
+        self,
+        symbol: str,
+        ts: datetime,
+        pit_members: AbstractSet[str] | None,
+    ) -> tuple[int | None, str | None]:
         if not self._passes_metadata(symbol):
-            return None
+            return None, "NON_COMMON"
+        if pit_members is not None and symbol not in pit_members:
+            return None, "NOT_IN_PIT_TOP_N"
         idx = self._cache.row_index.get(symbol, {}).get(ts)
         f_len = self._cache.feature_lengths.get(symbol, 0)
         if idx is None or idx + 1 < self._def.min_history_bars or idx < 1 or idx >= f_len:
-            return None
+            return None, "WARMUP"
+        err = self._check_price_and_guards(symbol, ts, idx)
+        return (None, err) if err is not None else (idx, None)
 
-        p_arr = self._cache.price_arrays[symbol]
-        close_px = self._valid_positive_ohlcv_idx(p_arr, idx)
-        price_ok = (
-            close_px is not None
-            and (self._def.min_price is None or close_px >= self._def.min_price)
-            and (self._def.max_price is None or close_px <= self._def.max_price)
-        )
-        f_arr = self._cache.feature_arrays[symbol]
-        guards_ok = (
-            price_ok
-            and self._passes_liquidity(f_arr, idx)
-            and self._passes_overheat_guard(f_arr, idx)
-            and self._passes_fundamental_guard(symbol, ts)
-        )
-        return idx if guards_ok else None
+    def _evaluate_stage1(self, symbol: str, ts: datetime) -> int | None:
+        pit_members = self._resolve_pit_universe(ts)
+        idx, _ = self._evaluate_stage1_with_reason(symbol, ts, pit_members)
+        return idx
 
     def _passes_liquidity(self, f_arr: dict[str, np.ndarray], idx: int) -> bool:
         if self._def.min_adtv20 is not None:
@@ -348,24 +456,42 @@ class CciTunedUniverseSelector:
             and rvol_val >= self._def.min_rvol_med20
         )
 
-    def _passes_stage2_structure(self, symbol: str, idx: int) -> bool:
-        p_arr = self._cache.price_arrays[symbol]
-        f_arr = self._cache.feature_arrays[symbol]
-        if self._def.require_above_ma60:
-            c_ma60 = _array_val(f_arr, "close_ma60", idx)
-            if c_ma60 is None or c_ma60 <= 0.0:
-                return False
+    def _uptrend_rejection_reason(self, f_arr: dict[str, np.ndarray], idx: int) -> str | None:
+        if self._def.require_above_ma60 and not _is_positive_val(f_arr, "close_ma60", idx):
+            return "BELOW_MA60"
+        if self._def.require_above_ma120 and not _is_positive_val(f_arr, "close_ma120", idx):
+            return "BELOW_MA120"
         if self._def.require_ma20_slope:
             slope_20 = _array_val(f_arr, "ma20_slope_5d", idx)
             min_slope = self._def.min_ma20_slope_pct
             if slope_20 is None or (slope_20 <= 0.0 if min_slope == 0.0 else slope_20 < min_slope):
-                return False
-        if not (
-            self._passes_pullback_depth(f_arr, idx)
-            and self._passes_vol_guard(p_arr, f_arr, idx)
-        ):
-            return False
-        return self._passes_cci_qualification(f_arr, idx)
+                return "MA20_SLOPE"
+        if self._def.min_signed_er_60 is not None:
+            s_er = _array_val(f_arr, "signed_er_60", idx)
+            if s_er is None or s_er < self._def.min_signed_er_60:
+                return "SIGNED_ER_BELOW_MIN"
+        if self._def.min_high_252_ratio is not None:
+            h_ratio = _array_val(f_arr, "high_252_ratio", idx)
+            if h_ratio is None or h_ratio < self._def.min_high_252_ratio:
+                return "HIGH_252_BELOW_MIN"
+        return None
+
+    def _stage2_rejection_reason(self, symbol: str, idx: int) -> str | None:
+        p_arr = self._cache.price_arrays[symbol]
+        f_arr = self._cache.feature_arrays[symbol]
+        trend_err = self._uptrend_rejection_reason(f_arr, idx)
+        if trend_err is not None:
+            return trend_err
+        if not self._passes_pullback_depth(f_arr, idx):
+            return "PULLBACK_RANGE"
+        if not self._passes_vol_guard(p_arr, f_arr, idx):
+            return "VOL_GUARD"
+        if self._def.mode == "quality_uptrend":
+            return None
+        return None if self._passes_cci_qualification(f_arr, idx) else "CCI_QUALIFICATION"
+
+    def _passes_stage2_structure(self, symbol: str, idx: int) -> bool:
+        return self._stage2_rejection_reason(symbol, idx) is None
 
     def _passes_cci_qualification(self, f_arr: dict[str, np.ndarray], idx: int) -> bool:
         fast_col = _cci_col_name(self._def.cci_pullback_period)
@@ -389,15 +515,132 @@ class CciTunedUniverseSelector:
         valid_prev = prev_slice[np.isfinite(prev_slice)]
         return len(valid_prev) > 0 and float(np.min(valid_prev)) <= self._def.cci_oversold_level
 
+    def extract_factor_features(
+        self,
+        ts: datetime,
+        symbols: Sequence[str],
+    ) -> dict[str, dict[str, Any]]:
+        """종목별 기술적 피처와 PIT 펀더멘털 필드를 횡단면 랭킹용 딕셔너리로 결합한다."""
+        out: dict[str, dict[str, Any]] = {}
+        for sym in symbols:
+            idx = self._cache.row_index.get(sym, {}).get(ts)
+            if idx is None:
+                continue
+            f_arr = self._cache.feature_arrays[sym]
+            feat_map: dict[str, Any] = {
+                col: _array_val(f_arr, col, idx) for col in f_arr
+            }
+            snap = self._resolve_fundamental(sym, ts)
+            if snap is not None:
+                feat_map.update(
+                    {
+                        "operating_income_ttm": snap.operating_income_ttm,
+                        "credit_ratio": snap.credit_ratio,
+                        "net_income_ttm": snap.net_income_ttm,
+                        "equity": snap.equity,
+                        "debt_ratio": snap.debt_ratio,
+                        "roa_op": snap.roa_op,
+                        "d_roa_op": snap.d_roa_op,
+                        "roe": snap.roe,
+                    }
+                )
+            out[sym] = feat_map
+        return out
+
+    def _collect_staged_with_counts(
+        self, ts: datetime
+    ) -> tuple[list[str], list[str], dict[str, int]]:
+        counts: Counter[str] = Counter()
+        if self._def.mode == "fixed":
+            fixed_stage1: list[str] = []
+            for sym in self._def.symbols:
+                if self._passes_metadata(sym):
+                    fixed_stage1.append(sym)
+                else:
+                    counts["NON_COMMON"] += 1
+            return fixed_stage1, list(fixed_stage1), dict(counts)
+
+        pit_members = self._resolve_pit_universe(ts)
+        stage1: list[str] = []
+        stage2: list[str] = []
+        for sym in self._cache.date_to_symbols.get(ts, ()):
+            idx, s1_reason = self._evaluate_stage1_with_reason(sym, ts, pit_members)
+            if idx is None:
+                if s1_reason is not None:
+                    counts[s1_reason] += 1
+                continue
+            stage1.append(sym)
+            s2_reason = self._stage2_rejection_reason(sym, idx)
+            if s2_reason is None:
+                stage2.append(sym)
+            else:
+                counts[s2_reason] += 1
+        return stage1, stage2, dict(counts)
+
+    def _apply_ranking(
+        self,
+        ts: datetime,
+        stage1_symbols: list[str],
+        stage2_symbols: list[str],
+        ranker: CandidateRanker | None,
+        ranking_def: RankingDefinition | None,
+    ) -> tuple[list[str], dict[str, float]]:
+        active_def = ranking_def or (ranker.definition if ranker is not None else None)
+        if active_def is None or not stage2_symbols:
+            limit = active_def.max_candidates if active_def is not None else None
+            return (list(stage2_symbols[:limit]) if limit is not None else list(stage2_symbols)), {}
+
+        effective_ranker = ranker or CandidateRanker(active_def)
+        ref_symbols = stage2_symbols if active_def.rank_reference == "stage2" else stage1_symbols
+        if active_def.score_factors:
+            ref_feats = self.extract_factor_features(ts, ref_symbols)
+            scored = effective_ranker.score_weighted_factors(
+                ref_feats,
+                stage2_symbols,
+                active_def.score_factors,
+                max_candidates=active_def.max_candidates,
+            )
+            return [sym for sym, _ in scored], dict(scored)
+        if active_def.factor_weights is not None:
+            s1_factors, _ = self.extract_ranking_features(ts, ref_symbols, stage2_symbols)
+            scored = effective_ranker.score_quality_cross_sectional(
+                s1_factors, stage2_symbols, weights=active_def.factor_weights
+            )
+            return [sym for sym, _ in scored], dict(scored)
+        _, s2_cands = self.extract_ranking_features(ts, ref_symbols, stage2_symbols)
+        return effective_ranker.rank(s2_cands), {}
+
+    def select_with_details(
+        self,
+        ts: datetime,
+        ranker: CandidateRanker | None = None,
+        *,
+        ranking_def: RankingDefinition | None = None,
+    ) -> SelectionResult:
+        """Stage 1 -> Stage 2 -> Stage 3 횡단면 랭킹과 탈락 사유 통계를 반환한다."""
+        stage1_symbols, stage2_symbols, rejection_counts = self._collect_staged_with_counts(ts)
+        ranked_symbols, scores_map = self._apply_ranking(
+            ts, stage1_symbols, stage2_symbols, ranker, ranking_def
+        )
+        return SelectionResult(
+            timestamp=ts,
+            stage1_symbols=stage1_symbols,
+            stage2_symbols=stage2_symbols,
+            ranked_symbols=ranked_symbols,
+            scores=scores_map,
+            rejection_counts=rejection_counts,
+        )
+
     def select_staged(self, ts: datetime) -> tuple[list[str], list[str]]:
         """ts 시점 Stage 1 통과 전체 모수와 Stage 2 구조 필터 통과 후보를 분리 반환한다."""
         if self._def.mode == "fixed":
             fixed = [s for s in self._def.symbols if self._passes_metadata(s)]
             return fixed, list(fixed)
+        pit_members = self._resolve_pit_universe(ts)
         stage1_symbols: list[str] = []
         stage2_symbols: list[str] = []
         for sym in self._cache.date_to_symbols.get(ts, ()):
-            idx = self._evaluate_stage1(sym, ts)
+            idx, _ = self._evaluate_stage1_with_reason(sym, ts, pit_members)
             if idx is None:
                 continue
             stage1_symbols.append(sym)
