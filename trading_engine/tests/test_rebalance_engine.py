@@ -23,6 +23,7 @@ from trading_engine.portfolio.portfolio_manager import PortfolioManager
 from trading_engine.portfolio.portfolio_snapshot import PortfolioSnapshot
 from trading_engine.risk.risk_manager import RiskManager
 from trading_engine.risk.risk_models import RiskConfig
+from trading_engine.strategy.models import Signal, SignalAction
 
 
 def _bar(sym: str, ts: datetime, price: int) -> ExecutionBar:
@@ -549,4 +550,67 @@ def test_backtest_limit_down_sell_skips_rebalance_and_retries_next_day() -> None
     assert len(sell_trades) == 1
     assert sell_trades[0].exit_timestamp == t3
     assert sell_trades[0].exit_price == Decimal("7200")
+
+
+def test_rebalance_day_also_runs_non_rebalance_exits_without_duplicate_sell() -> None:
+    """리밸런싱 당일 보호종목(AAA)도 allow_non_rebalance_exits 시 당일 손절 신호를 놓치지 않는다."""
+    t0 = datetime(2023, 1, 2)
+    t1 = datetime(2023, 1, 3)
+    t2 = datetime(2023, 1, 4)
+    t3 = datetime(2023, 1, 5)
+    timeline = [t0, t1, t2, t3]
+    prices = {
+        "AAA": {t0: 10000, t1: 10000, t2: 11000, t3: 10800},
+        "BBB": {t0: 10000, t1: 10000, t2: 11000, t3: 11000},
+        "CCC": {t0: 10000, t1: 10000, t2: 10000, t3: 10000},
+    }
+    pm = PortfolioManager(Decimal("1000000"))
+    engine = BacktestEngine(
+        BacktestConfig(initial_capital=Decimal("1000000"), start_date=t0, end_date=t3),
+        pm,
+        _zero_cost_sim(),
+        RiskManager(
+            RiskConfig(
+                max_positions=3,
+                max_position_pct=Decimal("0.60"),
+                max_total_invested_pct=Decimal("1.0"),
+                min_cash_pct=Decimal("0.0"),
+                max_order_pct=Decimal("0.60"),
+            )
+        ),
+    )
+
+    def get_weights(ts: datetime, _s: object, _r: object) -> dict[str, Decimal]:
+        if ts == t0:
+            return {"AAA": Decimal("0.5"), "BBB": Decimal("0.5")}
+        return {"CCC": Decimal("1.0")}
+
+    def get_signal(sym: str, ts: datetime) -> Signal | None:
+        # t2는 리밸런싱 당일(reb_due=True): AAA는 리밸런싱 보호, BBB는 리밸런싱 매도 대상
+        if ts == t2 and sym in ("AAA", "BBB"):
+            return Signal(sym, ts, SignalAction.SELL, "dist_day_stop: body=-3.0%")
+        return None
+
+    res = engine.run(
+        timeline=timeline,
+        get_bar=lambda s, t: _bar(s, t, prices[s][t]),
+        get_target_weights=get_weights,
+        get_signal=get_signal,
+        rebalance_config=RebalanceConfig(
+            cadence_bars=2,
+            no_trade_band=Decimal("0.02"),
+            cost_buffer_pct=Decimal("0"),
+            protect_profitable_uptrend=True,
+            allow_non_rebalance_exits=True,
+        ),
+        get_uptrend_symbols=lambda _ts: {"AAA", "CCC"},
+    )
+    aaa_sells = [tr for tr in res.trades if tr.symbol == "AAA"]
+    bbb_sells = [tr for tr in res.trades if tr.symbol == "BBB"]
+    # AAA는 t2 당일 get_signal 손절로 t3 시가 청산, BBB는 리밸런싱 매도와 중복 없이 1건만 체결
+    assert len(aaa_sells) == 1
+    assert aaa_sells[0].exit_timestamp == t3
+    assert aaa_sells[0].exit_reason == "dist_day_stop: body=-3.0%"
+    assert len(bbb_sells) == 1
+    assert bbb_sells[0].exit_reason == "rebalance_exit"
 

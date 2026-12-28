@@ -349,3 +349,28 @@ def test_orthogonal_exit_decouples_from_any_entry_kind() -> None:
     df = _ohlcv(80)
     full = FeatureEngine().compute(df)
     assert full["hl2"].iloc[79] == pytest.approx(50_000.0)
+
+
+def test_effective_atr_stop_mult_uses_exit_section_for_mechanical_strategies() -> None:
+    """기계적 청산 활성화 시 사이징 ATR 손절 배수도 exit.atr_stop_mult를 따라야 한다."""
+    from trading_engine.strategy_def.loader import (  # noqa: PLC0415
+        resolve_effective_atr_stop_mult,
+    )
+
+    mech_defn = strategy_definition_from_dict(
+        {
+            "strategy_id": "mech_sizing_atr",
+            "strategy_kind": "cci_tuned",
+            "cci_tuning": {"atr_stop_mult": 1.5},
+            "exit": {"atr_stop_mult": 3.0},
+        }
+    )
+    legacy_defn = strategy_definition_from_dict(
+        {
+            "strategy_id": "legacy_sizing_atr",
+            "strategy_kind": "cci_tuned",
+            "cci_tuning": {"atr_stop_mult": 1.5},
+        }
+    )
+    assert resolve_effective_atr_stop_mult(mech_defn) == pytest.approx(3.0)
+    assert resolve_effective_atr_stop_mult(legacy_defn) == pytest.approx(1.5)

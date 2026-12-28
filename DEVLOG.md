@@ -2,6 +2,24 @@
 
 ---
 
+## [2026-12-29] 작업자: AI Agent — 전주기 교차 연결 보완 (`MAJOR-1~3` · `MINOR-1` 수정)
+
+### 변경 파일
+- `trading_engine/scripts/run_cci_tuned_study.py` — `StockPanel` 및 `get_signal()`에 `close_ma120`·`high_252_ratio` 복사 전달(`MAJOR-1`), 공용 `resolve_effective_atr_stop_mult`·`is_stop_lockout_reason` 연동(`MAJOR-2`·`MAJOR-3`)
+- `trading_engine/src/trading_engine/strategy_def/loader.py` — SSOT 공용 헬퍼 `resolve_effective_atr_stop_mult()`·`is_stop_lockout_reason()` 추가(`dist_day_stop`, `stale_loss_time_stop`, `crisis_liquidation` 포함)
+- `src/executor/v2_strategy_adapter.py` — `AdapterDecision.triggers_stop_lockout`, `_add_weekdays()`, `_compute_atr_risk_qty()` 실효 손절배수 적용(`MAJOR-2`), `submit_decision()` 실전 손절 체결 시 `OrderStore.set_stop_lockout()` 영속 기록(`MAJOR-3`)
+- `trading_engine/src/trading_engine/backtest/engine.py` — 리밸런싱 당일(`reb_due=True`)에도 `allow_non_rebalance_exits=True` 시 `skip_symbols`로 중복 매도 없이 비리밸런싱 손절·트레일링 당일 평가(`MINOR-1`)
+- `trading_engine/tests/test_rebalance_engine.py`, `test_trend_exit.py`, `tests/test_v2_ssot_parity.py` — TDD RED→GREEN 단위·패리티 테스트 3건 추가
+
+### 검증 및 거버넌스
+- [x] `ruff check --no-cache` (수정 7파일): **All checks passed**
+- [x] `mypy --ignore-missing-imports --no-incremental --follow-imports=silent` (수정 src·스크립트 4파일): **Success: no issues found in 4 source files**
+- [x] `pytest trading_engine/tests -q --no-cov`: **337 passed**
+- [x] `pytest tests/test_v2_ssot_parity.py tests/test_no_legacy_rule_engine_in_live.py -v --no-cov`: **18 passed**
+- [x] 보호 파일 6건 0줄 변경, `OOS(2024+)` 미열람
+
+---
+
 ## [2026-12-29] 작업자: AI Agent — Stage 7 고도화 (`P0-10`/`P0-11` 진입 지표 비의존 2분리 청산 · `StepHalf` · `Donchian 10 ∧ SuperTrend 2.5×ATR` 이중 추세 이탈) 구현
 
 ### 변경 파일

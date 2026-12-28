@@ -14,7 +14,7 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Protocol
 
@@ -58,6 +58,8 @@ from trading_engine.strategy.universe_selector import (
 )
 from trading_engine.strategy_def.loader import (
     build_risk_config_from_definition,
+    is_stop_lockout_reason,
+    resolve_effective_atr_stop_mult,
     strategy_definition_fingerprint,
 )
 from trading_engine.strategy_def.schemas import StrategyDefinition
@@ -137,6 +139,17 @@ def map_engine_regime_to_market_state(state: EngineRegime) -> MarketState:
     return MarketState.UNKNOWN
 
 
+def _add_weekdays(start: date, trading_days: int) -> date:
+    """주말을 제외한 거래일(월~금) 기준 재진입 락아웃 만료일을 계산한다."""
+    cur = start
+    remaining = max(0, trading_days)
+    while remaining > 0:
+        cur = cur + timedelta(days=1)
+        if cur.weekday() < 5:  # noqa: PLR2004
+            remaining -= 1
+    return cur
+
+
 @dataclass(frozen=True)
 class AdapterDecision:
     """단일 종목·일자의 V2 어댑터 산출 결과."""
@@ -149,6 +162,7 @@ class AdapterDecision:
     intent: OrderIntent | None = None
     sell_ratio: float = 1.0
     is_tp1_partial: bool = False
+    triggers_stop_lockout: bool = False
     reference_price: Decimal = Decimal("0")
 
 
@@ -235,7 +249,7 @@ class V2StrategyAdapter:
                 cash=cash,
                 price=price,
                 sizing=self._def.sizing,
-                cci_atr_stop_mult=self._def.cci_tuning.atr_stop_mult,
+                cci_atr_stop_mult=resolve_effective_atr_stop_mult(self._def),
                 participation_cap=self._def.universe.participation_cap,
                 atr_pct=atr_pct,
                 adtv_20=adtv_20,
@@ -300,6 +314,7 @@ class V2StrategyAdapter:
                 market_state=market_state,
                 intent=intent,
                 sell_ratio=1.0,
+                triggers_stop_lockout=True,
                 reference_price=Decimal(str(round(current_price))),
             )
 
@@ -411,6 +426,10 @@ class V2StrategyAdapter:
                 if 1 <= floored < position_qty:
                     sell_qty = Decimal(floored)
             is_tp1 = sig.reason.startswith(("tp1_partial:", "profit_tp1_partial:"))
+            triggers_lockout = (not is_tp1) and (
+                is_stop_lockout_reason(sig.reason)
+                or (entry_price > 0.0 and 0.0 < current_price < entry_price)
+            )
             intent = OrderIntent(
                 order_id=f"{symbol}-S-{ts.isoformat()}",
                 symbol=symbol,
@@ -426,6 +445,7 @@ class V2StrategyAdapter:
                 intent=intent,
                 sell_ratio=raw_ratio,
                 is_tp1_partial=is_tp1,
+                triggers_stop_lockout=triggers_lockout,
                 reference_price=ref_px,
             )
 
@@ -726,4 +746,23 @@ class V2StrategyAdapter:
             exit_policy = self._strategy.exit_policy
             if hasattr(exit_policy, "confirm_tp1_fill"):
                 exit_policy.confirm_tp1_fill(decision.symbol)
+
+        sell_filled = outcome.status == LiveOrderStatus.FILLED or (
+            outcome.status == LiveOrderStatus.PARTIAL
+            and outcome.fill is not None
+            and int(outcome.fill.quantity) > 0
+        )
+        if (
+            decision.intent.side == Side.SELL
+            and not decision.is_tp1_partial
+            and sell_filled
+            and decision.triggers_stop_lockout
+            and self._def.cci_tuning.stop_lockout_bars > 0
+        ):
+            lockout_until = _add_weekdays(
+                decision.as_of, self._def.cci_tuning.stop_lockout_bars
+            )
+            self._store.set_stop_lockout(
+                decision.symbol, lockout_until, reason=decision.reason
+            )
         return outcome

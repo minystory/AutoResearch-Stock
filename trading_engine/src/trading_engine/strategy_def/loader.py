@@ -1133,6 +1133,31 @@ def build_risk_config_from_definition(defn: StrategyDefinition) -> RiskConfig:
     )
 
 
+_LOCKOUT_EXIT_KEYWORDS = (
+    "atr_stop",
+    "hard_stop",
+    "dist_day_stop",
+    "stale_loss_time_stop",
+    "trend_break",
+    "crisis_liquidation",
+)
+
+
+def resolve_effective_atr_stop_mult(defn: StrategyDefinition) -> float:
+    """활성 청산 정책(기계적 2분리 vs 레거시)과 일치하는 ATR 손절 배수를 반환한다."""
+    if (
+        defn.strategy_kind in ("breakout", "quality_uptrend_rebalance")
+        or defn.exit.use_trend_exit
+    ):
+        return defn.exit.atr_stop_mult
+    return defn.cci_tuning.atr_stop_mult
+
+
+def is_stop_lockout_reason(reason: str) -> bool:
+    """재진입 락아웃 대상 손절·위기 청산 사유 여부를 판정한다."""
+    return any(kw in reason for kw in _LOCKOUT_EXIT_KEYWORDS)
+
+
 def load_strategy_definition(path: Path) -> StrategyDefinition:
     """JSON 파일에서 StrategyDefinition을 읽어 검증 후 반환한다."""
     raw = json.loads(path.read_text(encoding="utf-8"))

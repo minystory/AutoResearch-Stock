@@ -1237,3 +1237,137 @@ class TestStage7TrendExitAndLatchParity:
         assert d2.action == SignalAction.SELL
         assert d2.reason.startswith("dual_trend_exit_10:")
 
+
+class TestCrossStageLinkageFixes:
+    async def test_sizing_uses_exit_atr_stop_mult_and_submit_persists_lockout(
+        self, tmp_path: Path
+    ) -> None:
+        """기계적 청산 시 exit.atr_stop_mult 사이징 연동 및 실전 손절 체결 시 stop_lockout 기록."""
+        defn = strategy_definition_from_dict(
+            {
+                "strategy_id": "cross_stage_fixes",
+                "version": "1.0.0",
+                "strategy_kind": "breakout",
+                "sizing": {
+                    "mode": "atr_risk_budget",
+                    "regime_scaling_mode": "portfolio_cap_only",
+                    "risk_per_trade_pct": 0.01,
+                    "max_position_pct": 1.0,
+                    "max_order_pct": 1.0,
+                    "max_total_invested_pct": 1.0,
+                    "min_cash_pct": 0.0,
+                },
+                "cci_tuning": {"atr_stop_mult": 1.5, "stop_lockout_bars": 5},
+                "breakout": {
+                    "lookback_bars": 20,
+                    "min_rvol_med20": 1.0,
+                    "min_close_position": 0.5,
+                    "require_bullish_bar": True,
+                },
+                "exit": {
+                    "atr_stop_mult": 3.0,
+                    "max_stop_loss_pct": 0.15,
+                    "use_dist_day_stop": True,
+                },
+            }
+        )
+        t0 = datetime(2023, 5, 2, tzinfo=UTC)
+        db = tmp_path / "cross.db"
+        store = OrderStore(db)
+        broker = AsyncMock()
+        broker.is_paper = True
+        broker.place_sell_order = AsyncMock(
+            return_value=OrderResult(
+                order_id="brk-sl-1",
+                code="005930",
+                side=OrderSide.SELL,
+                quantity=66,
+                price=9552,
+                status=OrderStatusKind.FILLED,
+            )
+        )
+        adapter = V2StrategyAdapter(
+            defn,
+            order_store=store,
+            bridge=LiveExecutionBridge(broker),
+            broker=broker,
+            account_type_override="paper",
+        )
+        # 1) exit.atr_stop_mult=3.0, atr=0.05 -> stop_dist=0.15 -> 1% 리스크(100,000)/1500 = 66주
+        # (cci_tuning=1.5 기준이면 133주가 되어버림)
+        buy_dec = adapter.evaluate_symbol(
+            symbol="005930",
+            ts=t0,
+            market_state=MarketState.TREND_UP,
+            forced_reduce_pct=0.0,
+            exposure_scale=1.0,
+            features={
+                "close": 10_500.0,
+                "prev_high_20": 10_000.0,
+                "rvol_med_20": 1.5,
+                "close_position": 0.8,
+                "body_pct": 0.03,
+                "atr_pct": 0.05,
+            },
+            current_price=10_000.0,
+            equity=Decimal("10000000"),
+            cash=Decimal("10000000"),
+            position_qty=Decimal("0"),
+            adtv_20=5_000_000_000.0,
+            atr_pct=0.05,
+        )
+        assert buy_dec.action == SignalAction.BUY
+        assert buy_dec.intent is not None
+        assert buy_dec.intent.quantity == Decimal("66")
+
+        # 2) 손절(dist_day_stop) 체결 시 OrderStore에 stop_lockout 영속 기록 -> 이후 매수 차단
+        store.set_position_meta(PositionMeta("005930", t0.date(), "IT", 10_000, 66))
+        sell_dec = adapter.evaluate_symbol(
+            symbol="005930",
+            ts=t0 + timedelta(days=1),
+            market_state=MarketState.TREND_UP,
+            forced_reduce_pct=0.0,
+            exposure_scale=1.0,
+            features={
+                "entry_atr_pct": 0.05,
+                "body_pct": -0.04,
+                "rvol_med_20": 2.5,
+                "close_position": 0.1,
+            },
+            current_price=9_600.0,
+            entry_price=10_000.0,
+            entry_timestamp=None,
+            bars_since_entry=1,
+            equity=Decimal("10000000"),
+            cash=Decimal("9340000"),
+            position_qty=Decimal("66"),
+        )
+        assert sell_dec.action == SignalAction.SELL
+        assert sell_dec.triggers_stop_lockout is True
+        await adapter.submit_decision(sell_dec, ts=t0 + timedelta(days=1))
+
+        # 재시작 후 익일(2023-05-04) 신규 매수 시도 시 stop_lockout 차단
+        adapter2 = V2StrategyAdapter(
+            defn,
+            order_store=OrderStore(db),
+            bridge=LiveExecutionBridge(broker),
+            broker=broker,
+            account_type_override="paper",
+        )
+        blocked = adapter2.evaluate_symbol(
+            symbol="005930",
+            ts=t0 + timedelta(days=2),
+            market_state=MarketState.TREND_UP,
+            forced_reduce_pct=0.0,
+            exposure_scale=1.0,
+            features={"close": 10_500.0, "prev_high_20": 10_000.0},
+            current_price=10_500.0,
+            equity=Decimal("10000000"),
+            cash=Decimal("10000000"),
+            position_qty=Decimal("0"),
+            adtv_20=5_000_000_000.0,
+            atr_pct=0.05,
+        )
+        assert blocked.action == SignalAction.HOLD
+        assert blocked.reason == "stop_lockout"
+

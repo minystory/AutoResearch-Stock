@@ -288,11 +288,12 @@ class BacktestEngine:
                             daily_universe_counts=daily_universe_counts,
                             daily_buy_signal_counts=daily_buy_signal_counts,
                         )
-                    elif active_reb_cfg.allow_non_rebalance_exits and get_signal is not None:
+                    if active_reb_cfg.allow_non_rebalance_exits and get_signal is not None:
                         self._schedule_held_exits(
                             ts=ts,
                             get_signal=get_signal,
                             pending_orders=pending_orders,
+                            skip_symbols={o.symbol for o in pending_orders},
                         )
                     continue
 
@@ -497,10 +498,13 @@ class BacktestEngine:
         ts: datetime,
         get_signal: Callable[[str, datetime], Any],
         pending_orders: list[OrderIntent],
+        skip_symbols: AbstractSet[str] = frozenset(),
     ) -> set[str]:
         held_symbols = [p.symbol for p in self._portfolio.get_positions()]
         pending_sell_symbols: set[str] = set()
         for symbol in held_symbols:
+            if symbol in skip_symbols:
+                continue
             signal = get_signal(symbol, ts)
             if signal is None or signal.action.value != "SELL":
                 continue

@@ -62,7 +62,9 @@ from trading_engine.strategy.universe_selector import (  # noqa: E402
 )
 from trading_engine.strategy_def.loader import (  # noqa: E402
     build_risk_config_from_definition,
+    is_stop_lockout_reason,
     load_strategy_definition,
+    resolve_effective_atr_stop_mult,
     strategy_definition_fingerprint,
     validate_strategy_definition,
 )
@@ -148,6 +150,7 @@ class StockPanel:
                 "atr_pct": f["atr_pct"].to_numpy(dtype=float),
                 "close_ma20": f["close_ma20"].to_numpy(dtype=float),
                 "close_ma60": f["close_ma60"].to_numpy(dtype=float),
+                "close_ma120": f["close_ma120"].to_numpy(dtype=float),
                 "ma20_slope_5d": f["ma20_slope_5d"].to_numpy(dtype=float),
                 "volume_ratio_20": f["volume_ratio_20"].to_numpy(dtype=float),
                 "close_position": f["close_position"].to_numpy(dtype=float),
@@ -159,6 +162,7 @@ class StockPanel:
                 "buy_pressure": f["buy_pressure"].to_numpy(dtype=float),
                 "er_60": f["er_60"].to_numpy(dtype=float),
                 "signed_er_60": f["signed_er_60"].to_numpy(dtype=float),
+                "high_252_ratio": f["high_252_ratio"].to_numpy(dtype=float),
                 "prev_high_20": f["prev_high_20"].to_numpy(dtype=float),
                 "prev_high_55": f["prev_high_55"].to_numpy(dtype=float),
                 "prev_low_10": f["prev_low_10"].to_numpy(dtype=float),
@@ -299,12 +303,7 @@ def _should_lockout_on_close(trade: Trade, stop_lockout_bars: int) -> bool:
         return False
     reason = trade.exit_reason or ""
     pnl_val = trade.roundtrip_net_pnl if trade.roundtrip_net_pnl is not None else trade.net_pnl
-    return (
-        pnl_val < 0
-        or "atr_stop" in reason
-        or "hard_stop" in reason
-        or "trend_break" in reason
-    )
+    return pnl_val < 0 or is_stop_lockout_reason(reason)
 
 
 def _build_entry_diagnostics(
@@ -655,6 +654,8 @@ def run_strategy_backtest(
             "entry_atr_pct": entry_atr_val,
             "close_ma20": _f(arr["close_ma20"][idx]),
             "close_ma60": _f(arr["close_ma60"][idx]),
+            "close_ma120": _opt("close_ma120"),
+            "high_252_ratio": _opt("high_252_ratio"),
             "volume_ratio_20": _f(arr["volume_ratio_20"][idx]),
             "close_position": _f(arr["close_position"][idx]),
             "body_pct": _f(arr["body_pct"][idx]),
@@ -715,7 +716,7 @@ def run_strategy_backtest(
                 cash=snap.cash,
                 price=px,
                 sizing=s,
-                cci_atr_stop_mult=c.atr_stop_mult,
+                cci_atr_stop_mult=resolve_effective_atr_stop_mult(defn),
                 participation_cap=u.participation_cap,
                 atr_pct=atr_pct_val if math.isfinite(atr_pct_val) else None,
                 adtv_20=adtv_val if math.isfinite(adtv_val) else None,
