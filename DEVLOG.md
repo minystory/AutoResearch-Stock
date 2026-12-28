@@ -2,6 +2,24 @@
 
 ---
 
+## [2026-12-28] 작업자: AI Agent — 기본 엔진 2-Pass 정기 리밸런싱(수익 추세주 보호 포함) 및 `BreakoutCandidate` 구현
+
+### 변경 파일
+- `trading_engine/src/trading_engine/backtest/rebalance.py` (신규) — `RebalanceConfig`, `RebalanceRequest`, `plan_rebalance_orders()` 구현: 2-Pass(`SELL 먼저 -> BUY 나중`), `no_trade_band`, `protect_profitable_uptrend` + 잔여 자본 비례 배분(`Lock & Allocate Remainder`), `trim_protected_above_max_pct` 상한 초과분 축소, `RiskManager` 정수 주 검증 연동
+- `trading_engine/src/trading_engine/backtest/engine.py` — `BacktestEngine.run()`에 선택적 `get_target_weights`, `rebalance_config`, `is_rebalance_day`, `get_uptrend_symbols` 통합(미지정 시 기존 `0-diff`), `_schedule_held_exits` 및 `_schedule_rebalance_step` 분리
+- `trading_engine/src/trading_engine/features/engine.py` — `FeatureSnapshot` 및 `FeatureEngine.compute()`에 당일 고점 제외 인과 지표 `prev_high_20`, `prev_high_55` additive 추가
+- `trading_engine/src/trading_engine/strategy/breakout.py` (신규) — `BreakoutParameters`, `BreakoutCandidate(CandidateDetector)` 구현 (직전 N봉 고점 돌파 + 상대거래량·마감강도·양봉·ATR 이격 상한)
+- `trading_engine/src/trading_engine/strategy/universe_selector.py`, `trading_engine/src/trading_engine/strategy_def/loader.py`, `trading_engine/scripts/run_cci_tuned_study.py` — `select_with_details(..., entry_filter=...)`, 기보유 슬롯 점유 버그 수정, `score_factors` 연동, `MA120/252` 예열 검증
+- `trading_engine/tests/test_rebalance_engine.py`, `trading_engine/tests/test_breakout_candidate.py`, `trading_engine/tests/test_quality_uptrend_selector.py` — 정기 리밸런싱·수익 추세주 보호·부분축소 회계·`BreakoutCandidate`·`entry_filter`·예열 검증 단위 테스트 9건 추가 (TDD RED→GREEN)
+
+### 검증 및 거버넌스
+- [x] `pytest trading_engine/tests -q --no-cov`: **312 passed** (기존 303 + 신규 9)
+- [x] `pytest tests/test_v2_ssot_parity.py tests/test_no_legacy_rule_engine_in_live.py -q --no-cov`: **11 passed**
+- [x] `ruff check` (수정/신규 파일): **All checks passed!**, `mypy` (수정/신규 src 파일): **Success: no issues found**
+- [x] 실전 경계(`src/executor/`, `src/broker/`, `src/rule_engine/`) 및 보호 파일(`experiment_ledger.jsonl`, `cci_tuned_fr_b60_*.json`, `src/regime/core_regime.py`) **0줄 변경**, `OOS(2024+)` 미열람
+
+---
+
 ## [2026-12-28] 작업자: AI Agent — 우상향 우량주 유니버스·필터·횡단면 랭킹 엔진 확장 구현
 
 ### 변경 파일

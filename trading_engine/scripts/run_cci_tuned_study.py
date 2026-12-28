@@ -514,13 +514,27 @@ def run_strategy_backtest(
             and (
                 strategy_override == "cci9_orig"
                 or not pre_filter_before_rank
-                or portfolio.get_position(sym) is not None
                 or (
-                    (sig := get_signal(sym, ts)) is not None
+                    portfolio.get_position(sym) is None
+                    and (sig := get_signal(sym, ts)) is not None
                     and sig.action.value == "BUY"
                 )
             )
         ]
+        if defn.ranking.score_factors and strategy_override != "cci9_orig":
+            ref_syms = stage2_syms if defn.ranking.rank_reference == "stage2" else stage1_syms
+            ref_feats = selector.extract_factor_features(ts, ref_syms)
+            scored = ranker.score_weighted_factors(
+                ref_feats,
+                eligible,
+                defn.ranking.score_factors,
+                max_candidates=defn.ranking.max_candidates,
+            )
+            ranked = [sym for sym, _ in scored]
+            l2_counts.append(len(eligible))
+            ranked_counts.append(len(ranked))
+            return ranked
+
         stage1_factors, candidates = selector.extract_ranking_features(
             ts,
             stage1_syms,
@@ -537,7 +551,12 @@ def run_strategy_backtest(
             ranked_counts.append(len(out))
             return out
         if defn.ranking.factor_weights is not None:
-            scored = ranker.score_quality_cross_sectional(stage1_factors, list(candidates.keys()))
+            ref_factors = (
+                stage1_factors
+                if defn.ranking.rank_reference == "stage1"
+                else {k: stage1_factors[k] for k in stage2_syms if k in stage1_factors}
+            )
+            scored = ranker.score_quality_cross_sectional(ref_factors, list(candidates.keys()))
             ranked = [sym for sym, _ in scored]
         else:
             ranked = [str(s) for s in ranker.rank(candidates)]

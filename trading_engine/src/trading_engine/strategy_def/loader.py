@@ -24,6 +24,8 @@ from trading_engine.strategy_def.schemas import (
 
 _SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.]+)?$")
 _MIN_HISTORY_BARS = 20
+_MA120_WARMUP_BARS = 120
+_HIGH_252_WARMUP_BARS = 252
 _MAX_RISK_PER_TRADE = 0.20
 _MAX_TP1_COST_BUFFER = 0.20
 _FACTOR_WEIGHTS_LEN = 4
@@ -614,6 +616,16 @@ def _validate_universe_v2_guards(defn: StrategyDefinition) -> None:
         raise ValueError(
             "max_fundamental_stale_days는 1 이상이어야 합니다: "
             f"{u.max_fundamental_stale_days}"
+        )
+    if u.require_above_ma120 and u.min_history_bars < _MA120_WARMUP_BARS:
+        raise ValueError(
+            "require_above_ma120 사용 시 min_history_bars는 120 이상이어야 합니다: "
+            f"{u.min_history_bars}"
+        )
+    if u.min_high_252_ratio is not None and u.min_history_bars < _HIGH_252_WARMUP_BARS:
+        raise ValueError(
+            "min_high_252_ratio 사용 시 min_history_bars는 252 이상이어야 합니다: "
+            f"{u.min_history_bars}"
         )
 
 

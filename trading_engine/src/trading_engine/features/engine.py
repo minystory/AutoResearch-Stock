@@ -60,7 +60,7 @@ class FeatureSnapshot:
     volume_change_1d: float | None = None
     adtv_20: float | None = None
 
-    # v2.0 Engine Condition Features (6 additive + 우상향 방향성 2 additive)
+    # v2.0 Engine Condition Features (6 additive + 우상향/돌파 4 additive)
     return_60d: float | None = None
     pullback_depth_atr: float | None = None
     rvol_med_20: float | None = None
@@ -69,6 +69,8 @@ class FeatureSnapshot:
     er_60: float | None = None
     signed_er_60: float | None = None
     high_252_ratio: float | None = None
+    prev_high_20: float | None = None
+    prev_high_55: float | None = None
 
 
 WARMUP_BARS = 120
@@ -156,6 +158,8 @@ class FeatureEngine:
         result["er_60"] = _efficiency_ratio(close, 60, signed=False)
         result["signed_er_60"] = _efficiency_ratio(close, 60, signed=True)
         result["high_252_ratio"] = _high_ratio(high, close, 252)
+        result["prev_high_20"] = _prev_rolling_high(high, 20)
+        result["prev_high_55"] = _prev_rolling_high(high, 55)
 
         return result
 
@@ -353,4 +357,13 @@ def _high_ratio(high: np.ndarray, close: np.ndarray, window: int) -> np.ndarray:
     roll_high = pd.Series(high).rolling(window).max().to_numpy(dtype=float)
     valid = np.isfinite(roll_high) & (roll_high > 0.0) & np.isfinite(close)
     np.divide(close, roll_high, out=out, where=valid)
+    return out
+
+
+def _prev_rolling_high(high: np.ndarray, window: int) -> np.ndarray:
+    """당일(t)을 제외한 직전 window봉(t-window..t-1) 최고가를 인과 계산한다."""
+    out = np.full(len(high), np.nan)
+    if len(high) <= window:
+        return out
+    out[window:] = pd.Series(high).shift(1).rolling(window).max().to_numpy(dtype=float)[window:]
     return out

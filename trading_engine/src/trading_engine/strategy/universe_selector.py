@@ -580,15 +580,17 @@ class CciTunedUniverseSelector:
     def _apply_ranking(
         self,
         ts: datetime,
-        stage1_symbols: list[str],
-        stage2_symbols: list[str],
+        staged: tuple[list[str], list[str]],
+        candidates: list[str],
+        *,
         ranker: CandidateRanker | None,
         ranking_def: RankingDefinition | None,
     ) -> tuple[list[str], dict[str, float]]:
+        stage1_symbols, stage2_symbols = staged
         active_def = ranking_def or (ranker.definition if ranker is not None else None)
-        if active_def is None or not stage2_symbols:
+        if active_def is None or not candidates:
             limit = active_def.max_candidates if active_def is not None else None
-            return (list(stage2_symbols[:limit]) if limit is not None else list(stage2_symbols)), {}
+            return (candidates[:limit] if limit is not None else candidates), {}
 
         effective_ranker = ranker or CandidateRanker(active_def)
         ref_symbols = stage2_symbols if active_def.rank_reference == "stage2" else stage1_symbols
@@ -596,18 +598,18 @@ class CciTunedUniverseSelector:
             ref_feats = self.extract_factor_features(ts, ref_symbols)
             scored = effective_ranker.score_weighted_factors(
                 ref_feats,
-                stage2_symbols,
+                candidates,
                 active_def.score_factors,
                 max_candidates=active_def.max_candidates,
             )
             return [sym for sym, _ in scored], dict(scored)
         if active_def.factor_weights is not None:
-            s1_factors, _ = self.extract_ranking_features(ts, ref_symbols, stage2_symbols)
+            s1_factors, _ = self.extract_ranking_features(ts, ref_symbols, candidates)
             scored = effective_ranker.score_quality_cross_sectional(
-                s1_factors, stage2_symbols, weights=active_def.factor_weights
+                s1_factors, candidates, weights=active_def.factor_weights
             )
             return [sym for sym, _ in scored], dict(scored)
-        _, s2_cands = self.extract_ranking_features(ts, ref_symbols, stage2_symbols)
+        _, s2_cands = self.extract_ranking_features(ts, ref_symbols, candidates)
         return effective_ranker.rank(s2_cands), {}
 
     def select_with_details(
@@ -616,11 +618,21 @@ class CciTunedUniverseSelector:
         ranker: CandidateRanker | None = None,
         *,
         ranking_def: RankingDefinition | None = None,
+        entry_filter: Callable[[str], bool] | None = None,
     ) -> SelectionResult:
         """Stage 1 -> Stage 2 -> Stage 3 횡단면 랭킹과 탈락 사유 통계를 반환한다."""
         stage1_symbols, stage2_symbols, rejection_counts = self._collect_staged_with_counts(ts)
+        candidates = (
+            [sym for sym in stage2_symbols if entry_filter(sym)]
+            if entry_filter is not None
+            else list(stage2_symbols)
+        )
         ranked_symbols, scores_map = self._apply_ranking(
-            ts, stage1_symbols, stage2_symbols, ranker, ranking_def
+            ts,
+            (stage1_symbols, stage2_symbols),
+            candidates,
+            ranker=ranker,
+            ranking_def=ranking_def,
         )
         return SelectionResult(
             timestamp=ts,

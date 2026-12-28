@@ -287,3 +287,83 @@ def test_select_with_details_end_to_end_ranking_and_loader_roundtrip() -> None:
     assert res.stage2_symbols == ["000660", "005930"]
     assert res.ranked_symbols == ["000660"]
     assert res.scores["000660"] == pytest.approx(1.0, rel=1e-9)
+
+
+def test_select_with_details_entry_filter_preserves_reference_and_skips_held() -> None:
+    """entry_filter는 stage2 모수 기준을 유지하면서 기보유·미신호 종목을 제외해야 한다."""
+    fe = FeatureEngine()
+    symbols = ["005930", "000660", "035420"]
+    prices = {
+        sym: _make_trend_ohlcv(150, symbol=sym, drift=120.0, noise=5.0, seed=40 + i)
+        for i, sym in enumerate(symbols)
+    }
+    idx_t = 145
+    features = {}
+    for sym, df in prices.items():
+        f = fe.compute(df)
+        f.loc[idx_t, "adtv_20"] = 2_000_000_000.0
+        f.loc[idx_t, "close_ma60"] = 0.05
+        f.loc[idx_t, "ma20_slope_5d"] = 0.02
+        features[sym] = f
+    features["005930"].loc[idx_t, "signed_er_60"] = 0.90  # 1위지만 이미 보유 중 가정
+    features["000660"].loc[idx_t, "signed_er_60"] = 0.60  # 2위 (신규 진입 가능)
+    features["035420"].loc[idx_t, "signed_er_60"] = 0.30  # 3위
+
+    ts = prices["005930"]["timestamp"].iloc[idx_t].to_pydatetime()
+    selector = CciTunedUniverseSelector(
+        UniverseDefinition(
+            mode="quality_uptrend",
+            min_history_bars=120,
+            min_adtv20=1_000_000_000.0,
+            require_above_ma60=True,
+            require_ma20_slope=True,
+            min_signed_er_60=0.1,
+        ),
+        prices=prices,
+        features=features,
+    )
+    ranker = CandidateRanker(
+        RankingDefinition(
+            score_factors=[WeightedFactorRule(feature="signed_er_60", weight=1.0)],
+            rank_reference="stage2",
+            max_candidates=1,
+        )
+    )
+
+    held = {"005930"}
+    res = selector.select_with_details(
+        ts,
+        ranker=ranker,
+        entry_filter=lambda sym: sym not in held,
+    )
+    assert res.stage2_symbols == ["000660", "005930", "035420"]
+    # 005930은 제외되어 000660이 Top-1 슬롯을 차지하되, 점수는 stage2 전체 3종목 기준(2/3)으로 유지
+    assert res.ranked_symbols == ["000660"]
+    assert res.scores["000660"] == pytest.approx(2.0 / 3.0, rel=1e-9)
+
+
+def test_loader_rejects_insufficient_warmup_for_ma120_or_high252() -> None:
+    """MA120/252봉 고점 비율 사용 시 min_history_bars가 부족하면 ValueError를 발생시켜야 한다."""
+    with pytest.raises(ValueError, match="252"):
+        strategy_definition_from_dict(
+            {
+                "strategy_id": "bad_high252_warmup",
+                "universe": {
+                    "mode": "quality_uptrend",
+                    "min_history_bars": 120,
+                    "min_high_252_ratio": 0.75,
+                },
+            }
+        )
+
+    with pytest.raises(ValueError, match="120"):
+        strategy_definition_from_dict(
+            {
+                "strategy_id": "bad_ma120_warmup",
+                "universe": {
+                    "mode": "quality_uptrend",
+                    "min_history_bars": 60,
+                    "require_above_ma120": True,
+                },
+            }
+        )

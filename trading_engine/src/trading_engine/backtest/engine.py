@@ -11,13 +11,19 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from statistics import median
 from typing import Any
 
+from trading_engine.backtest.rebalance import (
+    RebalanceConfig,
+    RebalanceRequest,
+    plan_rebalance_orders,
+)
 from trading_engine.common import ExecutionStatus, Fill, Money, Side
 from trading_engine.execution.execution_models import ExecutionBar, OrderIntent
 from trading_engine.execution.execution_simulator import (
@@ -134,6 +140,13 @@ class BacktestEngine:
         max_missing_bars_for_delist: int | None = None,
         delist_recovery_ratio: Decimal = Decimal("0"),
         gap_emergency_stop_pct: Decimal | None = None,
+        get_target_weights: (
+            Callable[[datetime, PortfolioSnapshot, RegimeGate | None], Mapping[str, Decimal]]
+            | None
+        ) = None,
+        rebalance_config: RebalanceConfig | None = None,
+        is_rebalance_day: Callable[[datetime, int], bool] | None = None,
+        get_uptrend_symbols: Callable[[datetime], AbstractSet[str]] | None = None,
     ) -> BacktestResult:
         if max_open_gap_pct is not None and max_open_gap_pct < Decimal("0"):
             raise ValueError(f"max_open_gap_pct는 0 이상이어야 합니다: {max_open_gap_pct}")
@@ -164,8 +177,9 @@ class BacktestEngine:
         missing_streaks: dict[str, int] = {}
         prev_sod_equity = self._risk.start_of_day_equity
         self._run_max_open_gap_pct = max_open_gap_pct
+        active_reb_cfg = rebalance_config or RebalanceConfig()
         try:
-            for ts in timeline:
+            for bar_idx, ts in enumerate(timeline):
                 if enable_daily_loss_guard:
                     sod_equity = (
                         self._equity_curve[-1].total_equity
@@ -214,40 +228,54 @@ class BacktestEngine:
                     pending_orders.extend(self._crisis_sell_orders(ts))
                     continue
 
+                # 3b. 정기 리밸런싱 모드 (get_target_weights 제공 시, 기존 run() 0-diff 유지)
+                if get_target_weights is not None:
+                    reb_due = (
+                        is_rebalance_day(ts, bar_idx)
+                        if is_rebalance_day is not None
+                        else (
+                            active_reb_cfg.cadence_bars is not None
+                            and bar_idx % active_reb_cfg.cadence_bars == 0
+                        )
+                    )
+                    if reb_due:
+                        self._schedule_rebalance_step(
+                            RebalanceRequest(
+                                ts=ts,
+                                snapshot=self._portfolio.snapshot(ts),
+                                positions=self._portfolio.get_positions(),
+                                target_weights=get_target_weights(
+                                    ts, self._portfolio.snapshot(ts), regime
+                                ),
+                                get_bar=get_bar,
+                                risk_manager=self._risk,
+                                config=active_reb_cfg,
+                                uptrend_symbols=(
+                                    get_uptrend_symbols(ts)
+                                    if get_uptrend_symbols is not None
+                                    else None
+                                ),
+                            ),
+                            pending_orders=pending_orders,
+                            daily_universe_counts=daily_universe_counts,
+                        )
+                    elif active_reb_cfg.allow_non_rebalance_exits and get_signal is not None:
+                        self._schedule_held_exits(
+                            ts=ts,
+                            get_signal=get_signal,
+                            pending_orders=pending_orders,
+                        )
+                    continue
+
                 if not get_signal:
                     continue
 
                 # 4. Exit 우선 평가 (보유 포지션은 유니버스 이탈과 무관하게 청산 기회 보장)
-                held_symbols = [p.symbol for p in self._portfolio.get_positions()]
-                pending_sell_symbols: set[str] = set()
-                for symbol in held_symbols:
-                    signal = get_signal(symbol, ts)
-                    if signal is not None and signal.action.value == "SELL":
-                        pos = self._portfolio.get_position(symbol)
-                        if pos is None:
-                            continue
-                        reason = getattr(signal, "reason", "") or "signal_exit"
-                        raw_ratio = getattr(signal, "sell_ratio", 1.0)
-                        sell_qty = pos.quantity
-                        if (
-                            isinstance(raw_ratio, (int, float))
-                            and not isinstance(raw_ratio, bool)
-                            and math.isfinite(raw_ratio)
-                            and 0.0 < float(raw_ratio) < 1.0
-                        ):
-                            floored = int(pos.quantity * Decimal(str(raw_ratio)))
-                            if 1 <= floored < pos.quantity:
-                                sell_qty = Decimal(floored)
-                        self._pending_exit_reasons[symbol] = str(reason)
-                        pending_orders.append(
-                            OrderIntent(
-                                order_id=f"{symbol}-S-{ts.isoformat()}",
-                                symbol=symbol,
-                                side=Side.SELL,
-                                quantity=sell_qty,
-                            )
-                        )
-                        pending_sell_symbols.add(symbol)
+                pending_sell_symbols = self._schedule_held_exits(
+                    ts=ts,
+                    get_signal=get_signal,
+                    pending_orders=pending_orders,
+                )
 
                 # 5. Entry 평가 (동적 유니버스 또는 고정 symbols)
                 candidate_symbols = (
@@ -393,6 +421,60 @@ class BacktestEngine:
                 delisted_forced_exits=delisted_forced_exits,
             ),
         )
+
+    def _schedule_held_exits(
+        self,
+        *,
+        ts: datetime,
+        get_signal: Callable[[str, datetime], Any],
+        pending_orders: list[OrderIntent],
+    ) -> set[str]:
+        held_symbols = [p.symbol for p in self._portfolio.get_positions()]
+        pending_sell_symbols: set[str] = set()
+        for symbol in held_symbols:
+            signal = get_signal(symbol, ts)
+            if signal is None or signal.action.value != "SELL":
+                continue
+            pos = self._portfolio.get_position(symbol)
+            if pos is None:
+                continue
+            reason = getattr(signal, "reason", "") or "signal_exit"
+            raw_ratio = getattr(signal, "sell_ratio", 1.0)
+            sell_qty = pos.quantity
+            if (
+                isinstance(raw_ratio, (int, float))
+                and not isinstance(raw_ratio, bool)
+                and math.isfinite(raw_ratio)
+                and 0.0 < float(raw_ratio) < 1.0
+            ):
+                floored = int(pos.quantity * Decimal(str(raw_ratio)))
+                if 1 <= floored < pos.quantity:
+                    sell_qty = Decimal(floored)
+            self._pending_exit_reasons[symbol] = str(reason)
+            pending_orders.append(
+                OrderIntent(
+                    order_id=f"{symbol}-S-{ts.isoformat()}",
+                    symbol=symbol,
+                    side=Side.SELL,
+                    quantity=sell_qty,
+                )
+            )
+            pending_sell_symbols.add(symbol)
+        return pending_sell_symbols
+
+    def _schedule_rebalance_step(
+        self,
+        request: RebalanceRequest,
+        *,
+        pending_orders: list[OrderIntent],
+        daily_universe_counts: list[int],
+    ) -> None:
+        daily_universe_counts.append(len(request.target_weights))
+        plan = plan_rebalance_orders(request)
+        for sell_order, reason in plan.sell_orders:
+            self._pending_exit_reasons[sell_order.symbol] = reason
+            pending_orders.append(sell_order)
+        pending_orders.extend(plan.buy_orders)
 
     def _fill_pending_orders(
         self,
