@@ -144,6 +144,7 @@ class StockPanel:
                 "cci_20": f["cci_20"].to_numpy(dtype=float),
                 "cci_40": f["cci_40"].to_numpy(dtype=float),
                 "adtv_20": f["adtv_20"].to_numpy(dtype=float),
+                "atr_14": f["atr_14"].to_numpy(dtype=float),
                 "atr_pct": f["atr_pct"].to_numpy(dtype=float),
                 "close_ma20": f["close_ma20"].to_numpy(dtype=float),
                 "close_ma60": f["close_ma60"].to_numpy(dtype=float),
@@ -157,6 +158,13 @@ class StockPanel:
                 "log_vol_z_20": f["log_vol_z_20"].to_numpy(dtype=float),
                 "buy_pressure": f["buy_pressure"].to_numpy(dtype=float),
                 "er_60": f["er_60"].to_numpy(dtype=float),
+                "signed_er_60": f["signed_er_60"].to_numpy(dtype=float),
+                "prev_high_20": f["prev_high_20"].to_numpy(dtype=float),
+                "prev_high_55": f["prev_high_55"].to_numpy(dtype=float),
+                "prev_low_10": f["prev_low_10"].to_numpy(dtype=float),
+                "prev_low_15": f["prev_low_15"].to_numpy(dtype=float),
+                "prev_low_20": f["prev_low_20"].to_numpy(dtype=float),
+                "hl2": f["hl2"].to_numpy(dtype=float),
             }
         for syms in self.date_to_symbols.values():
             syms.sort()
@@ -513,6 +521,14 @@ def run_strategy_backtest(
         px = float(panel.arrays[symbol]["close"][idx - 1])
         return Decimal(str(round(px))) if px > 0 else None
 
+    def on_sell_filled(trade: Trade) -> None:
+        if trade.exit_reason and trade.exit_reason.startswith(
+            ("tp1_partial:", "profit_tp1_partial:")
+        ):
+            ep = getattr(strategy, "exit_policy", None)
+            if ep is not None and hasattr(ep, "confirm_tp1_fill"):
+                ep.confirm_tp1_fill(trade.symbol)
+
     def get_regime(ts: datetime) -> CoreRegimeGate | None:
         return CoreRegimeGate(regime_snapshots.get(ts.date()))
 
@@ -645,6 +661,10 @@ def run_strategy_backtest(
             "close": _opt("close"),
             "prev_high_20": _opt("prev_high_20"),
             "prev_high_55": _opt("prev_high_55"),
+            "prev_low_10": _opt("prev_low_10"),
+            "prev_low_15": _opt("prev_low_15"),
+            "prev_low_20": _opt("prev_low_20"),
+            "hl2": _opt("hl2"),
             "rvol_med_20": _opt("rvol_med_20"),
             "atr_14": _opt("atr_14"),
         }
@@ -767,6 +787,7 @@ def run_strategy_backtest(
             get_regime=get_regime,
             get_prev_close=get_prev_close,
             on_trade_closed=on_trade_closed,
+            on_sell_filled=on_sell_filled,
             enable_daily_mtm=True,
             max_open_gap_pct=(
                 Decimal(str(s.max_open_gap_pct)) if s.max_open_gap_pct is not None else None
@@ -800,6 +821,7 @@ def run_strategy_backtest(
             ),
             get_prev_close=get_prev_close,
             on_trade_closed=on_trade_closed,
+            on_sell_filled=on_sell_filled,
             enable_daily_mtm=True,
             max_open_gap_pct=(
                 Decimal(str(s.max_open_gap_pct)) if s.max_open_gap_pct is not None else None

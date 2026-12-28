@@ -244,6 +244,17 @@ class V2StrategyAdapter:
             )
         )
 
+    def _has_trail_state_enabled(self) -> bool:
+        if (
+            self._def.strategy_kind in ("breakout", "quality_uptrend_rebalance")
+            or self._def.exit.use_trend_exit
+        ):
+            return True
+        return (
+            self._def.cci_tuning.tp1_sell_ratio is not None
+            or self._def.cci_tuning.trail_atr_mult is not None
+        )
+
     def evaluate_symbol(  # noqa: PLR0911, PLR0912, PLR0913
         self,
         *,
@@ -312,10 +323,7 @@ class V2StrategyAdapter:
                 meta_before is not None
                 and hasattr(exit_policy, "get_trail_state")
                 and hasattr(exit_policy, "restore_trail_state")
-                and (
-                    self._def.cci_tuning.tp1_sell_ratio is not None
-                    or self._def.cci_tuning.trail_atr_mult is not None
-                )
+                and self._has_trail_state_enabled()
                 and exit_policy.get_trail_state(symbol) is None
             ):
                 entry_key: datetime | float = (
@@ -335,7 +343,21 @@ class V2StrategyAdapter:
                     tp1_taken=meta_before.tp1_taken,
                     trail_level=meta_before.trail_level,
                 )
+                if (
+                    hasattr(exit_policy, "restore_trend_band_state")
+                    and meta_before.supertrend_level is not None
+                ):
+                    exit_policy.restore_trend_band_state(symbol, meta_before.supertrend_level)
 
+        effective_entry_ts = (
+            entry_timestamp
+            if entry_timestamp is not None
+            else (
+                canonical_entry_timestamp(meta_before.entry_date)
+                if meta_before is not None
+                else None
+            )
+        )
         ctx = StrategyContext(
             timestamp=ts,
             symbol=symbol,
@@ -346,7 +368,7 @@ class V2StrategyAdapter:
             features=features,
             entry_price=entry_price,
             current_price=current_price,
-            entry_timestamp=entry_timestamp,
+            entry_timestamp=effective_entry_ts,
         )
         sig = self._strategy.on_bar(ctx)
         # 갱신된 peak_close/trail_level/entry_atr_pct만 영속 저장
@@ -362,6 +384,11 @@ class V2StrategyAdapter:
                     and not isinstance(raw_entry_atr, bool)
                     else None
                 )
+                st_band = (
+                    exit_policy.get_trend_band_state(symbol)
+                    if hasattr(exit_policy, "get_trend_band_state")
+                    else None
+                )
                 self._store.update_position_trail_state(
                     symbol,
                     peak_close=st_peak,
@@ -372,6 +399,7 @@ class V2StrategyAdapter:
                         if meta_before.entry_atr_pct is not None
                         else fallback_atr
                     ),
+                    supertrend_level=st_band,
                 )
         ref_px = Decimal(str(round(current_price))) if current_price > 0 else Decimal("0")
 
@@ -382,7 +410,7 @@ class V2StrategyAdapter:
                 floored = int(position_qty * Decimal(str(raw_ratio)))
                 if 1 <= floored < position_qty:
                     sell_qty = Decimal(floored)
-            is_tp1 = sig.reason.startswith("tp1_partial:")
+            is_tp1 = sig.reason.startswith(("tp1_partial:", "profit_tp1_partial:"))
             intent = OrderIntent(
                 order_id=f"{symbol}-S-{ts.isoformat()}",
                 symbol=symbol,
@@ -694,6 +722,8 @@ class V2StrategyAdapter:
         elif outcome.status == LiveOrderStatus.REJECTED:
             self._store.transition_order(order_id, StoredOrderState.FAILED)
 
-        if decision.is_tp1_partial:
-            self._store.commit_tp1_if_filled(decision.symbol, order_id)
+        if decision.is_tp1_partial and self._store.commit_tp1_if_filled(decision.symbol, order_id):
+            exit_policy = self._strategy.exit_policy
+            if hasattr(exit_policy, "confirm_tp1_fill"):
+                exit_policy.confirm_tp1_fill(decision.symbol)
         return outcome

@@ -19,6 +19,7 @@ from trading_engine.strategy.models import (
     MarketState,
     StrategyConfig,
 )
+from trading_engine.strategy.trend_exit import TrendExitParameters, TrendTrailingExitPolicy
 from trading_engine.strategy_def.schemas import CciTuningParameters, StrategyDefinition
 
 
@@ -179,6 +180,14 @@ class CciTunedExitPolicy(ExitPolicy):
         self._min_stop_pct = max(0.0, min_stop_pct)
         self._trail_states: dict[str, _PositionTrailState] = {}
 
+    def confirm_tp1_fill(self, symbol: str) -> bool:
+        """실제 매도 체결 확정 시에만 tp1_taken=True를 확정한다."""
+        st = self._trail_states.get(symbol)
+        if st is None:
+            return False
+        st.tp1_taken = True
+        return True
+
     def get_trail_state(
         self, symbol: str
     ) -> tuple[datetime | float, float, bool, float | None] | None:
@@ -329,7 +338,8 @@ class CciTunedExitPolicy(ExitPolicy):
                                 ),
                                 sell_ratio=1.0,
                             )
-                    state.tp1_taken = True
+                    if not self._p.defer_tp1_latch:
+                        state.tp1_taken = True
                     return ExitDecision(
                         should_exit=True,
                         reason=f"tp1_partial: {cur_fast:.1f}",
@@ -400,29 +410,70 @@ def create_default_strategy(params: CciTuningParameters | None = None) -> Strate
     return create_cci_tuned(params)
 
 
+def _build_trend_exit_policy(defn: StrategyDefinition) -> TrendTrailingExitPolicy:
+    ex = defn.exit
+    return TrendTrailingExitPolicy(
+        TrendExitParameters(
+            atr_stop_mult=ex.atr_stop_mult,
+            min_stop_pct=ex.min_stop_pct,
+            max_stop_loss_pct=ex.max_stop_loss_pct,
+            step_stop_trigger_atr=ex.step_stop_trigger_atr,
+            step_stop_target_atr=ex.step_stop_target_atr,
+            use_dist_day_stop=ex.use_dist_day_stop,
+            dist_day_body_max=ex.dist_day_body_max,
+            dist_day_rvol_min=ex.dist_day_rvol_min,
+            dist_day_clv_max=ex.dist_day_clv_max,
+            stale_time_stop_bars=ex.stale_time_stop_bars,
+            stale_profit_hold_bars=ex.stale_profit_hold_bars,
+            stale_profit_min_pnl=ex.stale_profit_min_pnl,
+            stale_profit_floor=ex.stale_profit_floor,
+            profit_activate_pct=ex.profit_activate_pct,
+            profit_lock_pct=ex.profit_lock_pct,
+            trail_atr_mult=ex.trail_atr_mult,
+            trail_use_current_atr=ex.trail_use_current_atr,
+            supertrend_atr_mult=ex.supertrend_atr_mult,
+            exit_channel_bars=ex.exit_channel_bars,
+            require_both_trend_breaks=ex.require_both_trend_breaks,
+            tp1_sell_ratio=ex.tp1_sell_ratio,
+            tp1_trigger_pct=ex.tp1_trigger_pct,
+            defer_tp1_latch=ex.defer_tp1_latch,
+        )
+    )
+
+
 def create_strategy_for_definition(defn: StrategyDefinition) -> StrategyEngine:
-    """StrategyDefinition.strategy_kind에 따라 백테스트·실전 공용 StrategyEngine을 생성한다."""
+    """진입 모듈과 비-CCI 기계적 청산 모듈을 직교 조합해 공용 StrategyEngine을 생성한다."""
+    use_mechanical_exit = (
+        defn.strategy_kind in ("breakout", "quality_uptrend_rebalance")
+        or defn.exit.use_trend_exit
+    )
+    if not use_mechanical_exit:
+        return create_cci_tuned(defn.cci_tuning)
+
+    candidate: CandidateDetector
     if defn.strategy_kind == "breakout":
         b = defn.breakout
-        c = defn.cci_tuning
-        return StrategyEngine(
-            candidate_detector=BreakoutCandidate(
-                BreakoutParameters(
-                    lookback_bars=b.lookback_bars,
-                    min_rvol_med20=b.min_rvol_med20,
-                    min_close_position=b.min_close_position,
-                    require_bullish_bar=b.require_bullish_bar,
-                    max_extension_atr=b.max_extension_atr,
-                )
-            ),
-            entry_policy=CciTunedEntryPolicy(),
-            exit_policy=CciTunedExitPolicy(c, min_stop_pct=defn.sizing.min_stop_pct),
-            config=StrategyConfig(
-                min_history_bars=defn.universe.min_history_bars,
-                allow_short=False,
-                allow_pyramiding=False,
-                cooldown_bars=max(1, c.stop_lockout_bars),
-                min_confidence=0.5,
-            ),
+        candidate = BreakoutCandidate(
+            BreakoutParameters(
+                lookback_bars=b.lookback_bars,
+                min_rvol_med20=b.min_rvol_med20,
+                min_close_position=b.min_close_position,
+                require_bullish_bar=b.require_bullish_bar,
+                max_extension_atr=b.max_extension_atr,
+            )
         )
-    return create_cci_tuned(defn.cci_tuning)
+    else:
+        candidate = CciTunedCandidate(defn.cci_tuning)
+
+    return StrategyEngine(
+        candidate_detector=candidate,
+        entry_policy=CciTunedEntryPolicy(),
+        exit_policy=_build_trend_exit_policy(defn),
+        config=StrategyConfig(
+            min_history_bars=defn.universe.min_history_bars,
+            allow_short=False,
+            allow_pyramiding=False,
+            cooldown_bars=max(1, defn.cci_tuning.stop_lockout_bars),
+            min_confidence=0.5,
+        ),
+    )

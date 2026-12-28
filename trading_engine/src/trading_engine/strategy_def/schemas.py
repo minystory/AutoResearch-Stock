@@ -139,6 +139,7 @@ class CciTuningParameters:
     tp1_cost_buffer_pct: float = 0.008
     trail_breakeven_floor: bool = False
     time_stop_only_before_tp1: bool = False
+    defer_tp1_latch: bool = False
 
 
 @dataclass
@@ -207,6 +208,36 @@ class ExecutionDefinition:
 
 
 @dataclass
+class TrendExitDefinition:
+    """P0-10/P0-11 기계적 청산(손실 청산 vs 수익 청산 2분리, 진입 지표 비의존) 설정."""
+
+    use_trend_exit: bool = False
+    atr_stop_mult: float = 2.5
+    min_stop_pct: float = 0.02
+    max_stop_loss_pct: float | None = 0.15
+    step_stop_trigger_atr: float | None = 1.2
+    step_stop_target_atr: float = 1.0
+    use_dist_day_stop: bool = True
+    dist_day_body_max: float = -0.025
+    dist_day_rvol_min: float = 2.0
+    dist_day_clv_max: float = 0.25
+    stale_time_stop_bars: int | None = 15
+    stale_profit_hold_bars: int | None = 25
+    stale_profit_min_pnl: float = 0.008
+    stale_profit_floor: float = 0.003
+    profit_activate_pct: float = 0.05
+    profit_lock_pct: float = 0.020
+    trail_atr_mult: float | None = None
+    trail_use_current_atr: bool = True
+    supertrend_atr_mult: float | None = 2.5
+    exit_channel_bars: int | None = 10
+    require_both_trend_breaks: bool = True
+    tp1_sell_ratio: float | None = None
+    tp1_trigger_pct: float | None = None
+    defer_tp1_latch: bool = False
+
+
+@dataclass
 class StrategyDefinition:
     """통합 선언형 전략 정의."""
 
@@ -221,6 +252,7 @@ class StrategyDefinition:
     breakout: BreakoutDefinition = field(default_factory=BreakoutDefinition)
     rebalance: RebalanceDefinition = field(default_factory=RebalanceDefinition)
     execution: ExecutionDefinition = field(default_factory=ExecutionDefinition)
+    exit: TrendExitDefinition = field(default_factory=TrendExitDefinition)
 
 
 @dataclass

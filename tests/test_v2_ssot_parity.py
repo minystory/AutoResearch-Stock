@@ -1022,3 +1022,218 @@ class TestStage6ExecutionParity:
         assert out.limit_price == krx_tick_rounder(15_075, Side.BUY)
         assert krx_tick_size(15_075, year=2026) == expected_tick_2026
 
+
+class TestStage7TrendExitAndLatchParity:
+    def test_breakout_2zone_exit_parity_without_cci_and_restart_entry_ts_none(
+        self, tmp_path: Path
+    ) -> None:
+        """CCI 없는 breakout 2-Zone 청산이 백테스트·실전(재시작+entry_timestamp=None) 간 0-diff."""
+        defn = strategy_definition_from_dict(
+            {
+                "strategy_id": "stage7_breakout_2zone",
+                "version": "1.0.0",
+                "strategy_kind": "breakout",
+                "exit": {
+                    "atr_stop_mult": 2.5,
+                    "max_stop_loss_pct": 0.15,
+                    "use_dist_day_stop": True,
+                    "stale_time_stop_bars": 15,
+                    "profit_activate_pct": 0.04,
+                    "profit_lock_pct": 0.008,
+                    "exit_channel_bars": 15,
+                },
+            }
+        )
+        t0 = datetime(2023, 5, 2, tzinfo=UTC)
+        db = tmp_path / "s7_2zone.db"
+        store1 = OrderStore(db)
+        store1.set_position_meta(PositionMeta("005930", t0.date(), "IT", 10_000, 10))
+        broker = _paper_broker()
+        adapter1 = V2StrategyAdapter(
+            defn,
+            order_store=store1,
+            bridge=LiveExecutionBridge(broker),
+            broker=broker,
+            account_type_override="paper",
+        )
+        direct = create_strategy_for_definition(defn)
+
+        # Day 5: +5% (10,500) -> Zone 2 진입, trail_level 저장 (CCI 피처 전혀 없음!)
+        feats_up: dict[str, object] = {
+            "entry_atr_pct": 0.03,
+            "atr_pct": 0.03,
+            "prev_low_15": 10_200.0,
+            "body_pct": 0.03,
+            "rvol_med_20": 1.3,
+            "close_position": 0.8,
+        }
+        d_ad1 = adapter1.evaluate_symbol(
+            symbol="005930",
+            ts=t0 + timedelta(days=5),
+            market_state=MarketState.TREND_UP,
+            forced_reduce_pct=0.0,
+            exposure_scale=1.0,
+            features=feats_up,
+            current_price=10_500.0,
+            entry_price=10_000.0,
+            entry_timestamp=None,  # 리뷰 #2: entry_timestamp=None 전달 시에도 meta 복원 유지
+            bars_since_entry=5,
+            equity=Decimal("10000000"),
+            cash=Decimal("9900000"),
+            position_qty=Decimal("10"),
+        )
+        s_dir1 = direct.on_bar(
+            StrategyContext(
+                timestamp=t0 + timedelta(days=5),
+                symbol="005930",
+                market_state=MarketState.TREND_UP,
+                position_held=True,
+                bars_since_entry=5,
+                entry_price=10_000.0,
+                current_price=10_500.0,
+                entry_timestamp=canonical_entry_timestamp(t0.date()),
+                features=feats_up,
+            )
+        )
+        assert d_ad1.action == s_dir1.action == SignalAction.HOLD
+        meta_saved = store1.get_position_meta("005930")
+        assert meta_saved is not None and meta_saved.trail_level is not None
+
+        # 프로세스 재시작 후 bars=18 (> stale 15일): Zone 2라 시간손절 면제,
+        # prev_low_15 이탈 시 청산
+        store2 = OrderStore(db)
+        adapter2 = V2StrategyAdapter(
+            defn,
+            order_store=store2,
+            bridge=LiveExecutionBridge(broker),
+            broker=broker,
+            account_type_override="paper",
+        )
+        feats_hold = dict(feats_up, prev_low_15=10_200.0)
+        d_hold = adapter2.evaluate_symbol(
+            symbol="005930",
+            ts=t0 + timedelta(days=18),
+            market_state=MarketState.TREND_UP,
+            forced_reduce_pct=0.0,
+            exposure_scale=1.0,
+            features=feats_hold,
+            current_price=10_300.0,
+            entry_price=10_000.0,
+            entry_timestamp=None,
+            bars_since_entry=18,
+            equity=Decimal("10000000"),
+            cash=Decimal("9900000"),
+            position_qty=Decimal("10"),
+        )
+        assert d_hold.action == SignalAction.HOLD
+
+        d_exit = adapter2.evaluate_symbol(
+            symbol="005930",
+            ts=t0 + timedelta(days=19),
+            market_state=MarketState.TREND_UP,
+            forced_reduce_pct=0.0,
+            exposure_scale=1.0,
+            features=dict(feats_up, prev_low_15=10_200.0),
+            current_price=10_150.0,
+            entry_price=10_000.0,
+            entry_timestamp=None,
+            bars_since_entry=19,
+            equity=Decimal("10000000"),
+            cash=Decimal("9900000"),
+            position_qty=Decimal("10"),
+        )
+        assert d_exit.action == SignalAction.SELL
+        assert d_exit.reason.startswith("donchian_exit_15:")
+
+    def test_dual_supertrend_band_persists_across_restart_for_orthogonal_exit(
+        self, tmp_path: Path
+    ) -> None:
+        """SuperTrend 밴드 상태가 재시작 후에도 OrderStore에서 복원되어 백테스트와 0-diff 일치."""
+        defn = strategy_definition_from_dict(
+            {
+                "strategy_id": "stage7_ortho_dual",
+                "version": "1.0.0",
+                "strategy_kind": "cci_tuned",
+                "exit": {
+                    "atr_stop_mult": 2.5,
+                    "max_stop_loss_pct": 0.15,
+                    "stale_time_stop_bars": 15,
+                    "stale_profit_hold_bars": 25,
+                    "step_stop_trigger_atr": 1.2,
+                    "step_stop_target_atr": 1.0,
+                    "profit_activate_pct": 0.05,
+                    "profit_lock_pct": 0.02,
+                    "supertrend_atr_mult": 2.5,
+                    "exit_channel_bars": 10,
+                },
+            }
+        )
+        t0 = datetime(2023, 5, 2, tzinfo=UTC)
+        db = tmp_path / "s7_dual.db"
+        store1 = OrderStore(db)
+        store1.set_position_meta(PositionMeta("005930", t0.date(), "IT", 10_000, 10))
+        broker = _paper_broker()
+        adapter1 = V2StrategyAdapter(
+            defn,
+            order_store=store1,
+            bridge=LiveExecutionBridge(broker),
+            broker=broker,
+            account_type_override="paper",
+        )
+        # Day 10: +15% 급등 (hl2=11,500 -> st_band = 10,637.5)
+        d1 = adapter1.evaluate_symbol(
+            symbol="005930",
+            ts=t0 + timedelta(days=10),
+            market_state=MarketState.TREND_UP,
+            forced_reduce_pct=0.0,
+            exposure_scale=1.0,
+            features={
+                "entry_atr_pct": 0.03,
+                "atr_pct": 0.03,
+                "hl2": 11_500.0,
+                "prev_low_10": 10_900.0,
+            },
+            current_price=11_500.0,
+            entry_price=10_000.0,
+            entry_timestamp=None,
+            bars_since_entry=10,
+            equity=Decimal("10000000"),
+            cash=Decimal("9900000"),
+            position_qty=Decimal("10"),
+        )
+        assert d1.action == SignalAction.HOLD
+        saved = store1.get_position_meta("005930")
+        assert saved is not None and saved.supertrend_level == pytest.approx(10_637.5)
+
+        # 재시작 후 주가가 일중 하락해도 과거 높은 st_band(10,637.5) 기억 -> 동시 이탈 시 즉시 청산
+        store2 = OrderStore(db)
+        adapter2 = V2StrategyAdapter(
+            defn,
+            order_store=store2,
+            bridge=LiveExecutionBridge(broker),
+            broker=broker,
+            account_type_override="paper",
+        )
+        d2 = adapter2.evaluate_symbol(
+            symbol="005930",
+            ts=t0 + timedelta(days=11),
+            market_state=MarketState.TREND_UP,
+            forced_reduce_pct=0.0,
+            exposure_scale=1.0,
+            features={
+                "entry_atr_pct": 0.03,
+                "atr_pct": 0.03,
+                "hl2": 10_500.0,
+                "prev_low_10": 10_900.0,
+            },
+            current_price=10_500.0,
+            entry_price=10_000.0,
+            entry_timestamp=None,
+            bars_since_entry=11,
+            equity=Decimal("10000000"),
+            cash=Decimal("9900000"),
+            position_qty=Decimal("10"),
+        )
+        assert d2.action == SignalAction.SELL
+        assert d2.reason.startswith("dual_trend_exit_10:")
+

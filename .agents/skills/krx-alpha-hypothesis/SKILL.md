@@ -77,7 +77,7 @@ Before drafting a spec, cross-check against `H-001`~`H-010` and Strategy Discove
 
 A hypothesis is NOT ready for implementation until all four artifacts/rules are satisfied:
 
-1. **Preregistration Spec**: Draft `docs/research/hNNN-<slug>-prereg-YYYYMMDD.md` following every section of `docs/research/hypothesis-prereg-template.md` (falsifiable one-sentence claim, economic mechanism, frozen universe/features/costs, 3-stage protocol, abort rules, fingerprint placeholder).
+1. **Preregistration Spec**: Draft `docs/research/hNNN-<slug>-prereg-YYYYMMDD.md` following every section of `docs/research/hypothesis-prereg-template.md` (falsifiable one-sentence claim, economic mechanism, frozen universe/features/costs, 3-stage protocol, abort rules, fingerprint placeholder). Note: any `CCI` indicator (`CCI9`, `cci_fast`, `cci_slow`) is strictly **entry-only** and MUST NOT be used in exit logic (loss/profit/trailing/trend-break exits must be non-CCI price/ATR/volume/channel rules).
 2. **Registry Entry**: Add the new row with status `registered` to `docs/research/hypothesis-registry.md` (IS window `2016~2023`, OOS sealed).
 3. **Stage 1 Seven-Gate Seal**: All 7 Stage 1 IS gates (`G1` Signal/IC, `G2` Sharpe & MDD, `G3` `cost_2x > 0`, `G4` 4-way Parameter Jitter, `G5` 5-Seed Placebo, `G6` Residual Alpha `t >= 2.0`, `G7` Block WFO `>= 0.50`) must pass on IS (`end <= 2023-12-31`, NO `--allow-oos`) before requesting human approval for Stage 2.
 4. **OOS Policy Compliance**: Explicitly commit to `docs/research/oos-policy-20261205.md` v2.0 — zero post-hoc edits after viewing `2024-01-01+` holdout, and exact 1-row append to `docs/research/experiment_ledger.jsonl` on official evaluation.

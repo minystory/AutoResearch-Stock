@@ -153,6 +153,7 @@ class BacktestEngine:
         cost_buffer_pct: Decimal = Decimal("0.003"),
         block_limit_down_sell: bool = False,
         block_zero_volume: bool = False,
+        on_sell_filled: Callable[[Trade], None] | None = None,
     ) -> BacktestResult:
         if max_open_gap_pct is not None and max_open_gap_pct < Decimal("0"):
             raise ValueError(f"max_open_gap_pct는 0 이상이어야 합니다: {max_open_gap_pct}")
@@ -212,6 +213,7 @@ class BacktestEngine:
                     ts,
                     get_prev_close=get_prev_close,
                     on_trade_closed=on_trade_closed,
+                    on_sell_filled=on_sell_filled,
                     block_limit_down_sell=block_limit_down_sell,
                     block_zero_volume=block_zero_volume,
                 )
@@ -569,6 +571,7 @@ class BacktestEngine:
         *,
         get_prev_close: Callable[[str, datetime], Decimal | None] | None = None,
         on_trade_closed: Callable[[Trade], None] | None = None,
+        on_sell_filled: Callable[[Trade], None] | None = None,
         block_limit_down_sell: bool = False,
         block_zero_volume: bool = False,
     ) -> tuple[int, int]:
@@ -606,59 +609,62 @@ class BacktestEngine:
                         meta["entry_price"] = pos.average_entry_price if pos else fill.price
                         meta["buy_fee"] = meta["buy_fee"] + fill.fee
                 else:
-                    pos_before = self._portfolio.get_position(fill.symbol)
-                    pre_qty = pos_before.quantity if pos_before is not None else fill.quantity
-                    res = self._portfolio.apply_sell(fill)
-                    exit_reason = self._pending_exit_reasons.pop(fill.symbol, "signal_exit")
-                    meta = self._open_trade_meta.get(fill.symbol)
-                    is_partial = fill.quantity < pre_qty and meta is not None
-                    if is_partial and meta is not None:
-                        share = meta["buy_fee"] * fill.quantity / pre_qty
-                        leg_pnl = res.realized_pnl - share
-                        meta["buy_fee"] = meta["buy_fee"] - share
-                        meta["leg_pnl_sum"] = meta.get("leg_pnl_sum", Decimal("0")) + leg_pnl
-                        trade = Trade(
-                            trade_id=fill.order_id,
-                            symbol=fill.symbol,
-                            entry_timestamp=meta["entry_timestamp"],
-                            entry_price=meta["entry_price"],
-                            entry_quantity=fill.quantity,
-                            exit_timestamp=fill.timestamp,
-                            exit_price=fill.price,
-                            exit_reason=exit_reason,
-                            net_pnl=leg_pnl,
-                            roundtrip_net_pnl=None,
-                        )
-                        self._trades.append(trade)
-                    else:
-                        meta = self._open_trade_meta.pop(fill.symbol, None)
-                        buy_fee = meta["buy_fee"] if meta is not None else Decimal("0")
-                        entry_ts = meta["entry_timestamp"] if meta is not None else fill.timestamp
-                        entry_px = meta["entry_price"] if meta is not None else fill.price
-                        leg_pnl = res.realized_pnl - buy_fee
-                        roundtrip_pnl = (
-                            meta.get("leg_pnl_sum", Decimal("0")) + leg_pnl
-                            if meta is not None
-                            else None
-                        )
-                        trade = Trade(
-                            trade_id=fill.order_id,
-                            symbol=fill.symbol,
-                            entry_timestamp=entry_ts,
-                            entry_price=entry_px,
-                            entry_quantity=fill.quantity,
-                            exit_timestamp=fill.timestamp,
-                            exit_price=fill.price,
-                            exit_reason=exit_reason,
-                            net_pnl=leg_pnl,
-                            roundtrip_net_pnl=roundtrip_pnl,
-                        )
-                        self._trades.append(trade)
-                        if on_trade_closed is not None:
-                            on_trade_closed(trade)
+                    self._apply_filled_sell(
+                        fill,
+                        on_sell_filled=on_sell_filled,
+                        on_trade_closed=on_trade_closed,
+                    )
             except (InsufficientCashError, PositionNotFoundError, ExcessiveSellError) as e:
                 logger.warning("order skipped: %s %s (%s)", order.order_id, order.symbol, e)
         return gap_skipped, limit_down_skipped
+
+    def _apply_filled_sell(
+        self,
+        fill: Fill,
+        *,
+        on_sell_filled: Callable[[Trade], None] | None,
+        on_trade_closed: Callable[[Trade], None] | None,
+    ) -> None:
+        pos_before = self._portfolio.get_position(fill.symbol)
+        pre_qty = pos_before.quantity if pos_before is not None else fill.quantity
+        res = self._portfolio.apply_sell(fill)
+        exit_reason = self._pending_exit_reasons.pop(fill.symbol, "signal_exit")
+        meta = self._open_trade_meta.get(fill.symbol)
+        is_partial = fill.quantity < pre_qty and meta is not None
+        if is_partial and meta is not None:
+            share = meta["buy_fee"] * fill.quantity / pre_qty
+            leg_pnl = res.realized_pnl - share
+            meta["buy_fee"] = meta["buy_fee"] - share
+            meta["leg_pnl_sum"] = meta.get("leg_pnl_sum", Decimal("0")) + leg_pnl
+            entry_ts = meta["entry_timestamp"]
+            entry_px = meta["entry_price"]
+            roundtrip_pnl: Decimal | None = None
+        else:
+            meta = self._open_trade_meta.pop(fill.symbol, None)
+            buy_fee = meta["buy_fee"] if meta is not None else Decimal("0")
+            entry_ts = meta["entry_timestamp"] if meta is not None else fill.timestamp
+            entry_px = meta["entry_price"] if meta is not None else fill.price
+            leg_pnl = res.realized_pnl - buy_fee
+            roundtrip_pnl = (
+                meta.get("leg_pnl_sum", Decimal("0")) + leg_pnl if meta is not None else None
+            )
+        trade = Trade(
+            trade_id=fill.order_id,
+            symbol=fill.symbol,
+            entry_timestamp=entry_ts,
+            entry_price=entry_px,
+            entry_quantity=fill.quantity,
+            exit_timestamp=fill.timestamp,
+            exit_price=fill.price,
+            exit_reason=exit_reason,
+            net_pnl=leg_pnl,
+            roundtrip_net_pnl=roundtrip_pnl,
+        )
+        self._trades.append(trade)
+        if on_sell_filled is not None:
+            on_sell_filled(trade)
+        if not is_partial and on_trade_closed is not None:
+            on_trade_closed(trade)
 
     def _handle_gap_emergency_stops(  # noqa: PLR0913
         self,

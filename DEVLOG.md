@@ -2,6 +2,48 @@
 
 ---
 
+## [2026-12-29] 작업자: AI Agent — Stage 7 고도화 (`P0-10`/`P0-11` 진입 지표 비의존 2분리 청산 · `StepHalf` · `Donchian 10 ∧ SuperTrend 2.5×ATR` 이중 추세 이탈) 구현
+
+### 변경 파일
+- `AGENTS.md`, `AGENT_GUIDELINES.md`, `docs/research/hypothesis-generation-rule-20261220.md`, `.agents/skills/krx-alpha-hypothesis/SKILL.md` — **`P0-10`(진입 지표 비의존 청산 · `CCI` 청산 절대 금지)** 및 **`P0-11`(청산 2분리 원칙: 손실 청산 vs 수익 청산 엄격 분리)** 정본 규칙 명기
+- `trading_engine/src/trading_engine/features/engine.py`, `trading_engine/scripts/run_cci_tuned_study.py` — 인과적 일중 중간가 피처 `hl2 = 0.5 * (high + low)` 추가 및 `StockPanel`/`get_signal` 전달
+- `trading_engine/src/trading_engine/strategy/trend_exit.py` — `TrendTrailingExitPolicy` 전면 고도화 (`_eval_loss_exit`와 `_eval_initial_profit_hold`/`_eval_trend_profit_exit` 엄격 2분리):
+  - 손실 구간: `2.5×ATR` + `StepHalf`(`MFE >= 1.2×ATR` 시 `-1.0×ATR` 완충 상향) + `15%` 캡 + `Distribution-Day` 선제 손절 + `15`일 정체 손절(`pnl <= +0.8%`만 정리)
+  - 수익 구간: `+0.8%` 초과 초기 수익권 `25`일 유예(`+0.3%` 바닥) + `+5%` 활성 후 `+2.0%` 단조 플로어 + `Donchian prev_low_10 ∧ SuperTrend 2.5×ATR` 이중 추세 붕괴 청산 (`get_trend_band_state`/`restore_trend_band_state` 지원)
+- `trading_engine/src/trading_engine/strategy_def/schemas.py`, `loader.py`, `trading_engine/src/trading_engine/strategy/cci_tuned.py` — `TrendExitDefinition`(`use_trend_exit`, `step_stop_*`, `stale_profit_*`, `supertrend_atr_mult`, `require_both_trend_breaks`) 스키마·검증 확장 및 `create_strategy_for_definition()` 진입-청산 직교 분리 (`exit` 섹션 명시 시 진입 종류 무관하게 `TrendTrailingExitPolicy` 장착, 레거시 2종 `0-diff` 보존)
+- `src/executor/order_store.py`, `src/executor/v2_strategy_adapter.py` — `PositionMeta.supertrend_level` 영속 마이그레이션 및 재시작 복원 연동, `use_trend_exit` 트레일 상태 활성 판별 추가
+- `trading_engine/tests/test_trend_exit.py`, `tests/test_v2_ssot_parity.py` — `P0-11` 손실/수익 시간손절 분리·`StepHalf`·이중 추세 이탈·직교 연결 단위 테스트 및 `OrderStore` 재시작 `supertrend_level` 복원 패리티 테스트 추가
+
+### 검증 및 거버넌스
+- [x] `ruff check --no-cache` (10파일): **All checks passed**
+- [x] `mypy --ignore-missing-imports --no-incremental --follow-imports=silent` (8파일): **Success: no issues found in 8 source files**
+- [x] `pytest tests/test_v2_ssot_parity.py tests/test_no_legacy_rule_engine_in_live.py -v --no-cov`: **17 passed**
+- [x] `pytest trading_engine/tests -q --no-cov`: **335 passed**
+- [x] 보호 파일 0줄 변경, `OOS(2024+)` 미열람
+
+---
+
+## [2026-12-29] 작업자: AI Agent — Stage 7 청산 & 트레일링(CCI 비의존 2-Zone 청산 `TrendTrailingExitPolicy` + TP1 체결 지연 래치 + 어댑터 버그 수정) 구현
+
+### 변경 파일
+- `trading_engine/src/trading_engine/features/engine.py` — 인과적 Donchian 하단 피처 `prev_low_10`, `prev_low_15`, `prev_low_20`(`_prev_rolling_low`, 당일 저점 제외) 추가
+- `trading_engine/src/trading_engine/strategy/trend_exit.py` (신규) — `TrendExitParameters`, `TrendTrailingExitPolicy` 구현(CCI 지표 완전 배제, Zone 1 손실 방어: `2.5×ATR` + `15%` 손절캡 + `Distribution-Day` 선제 손절 + `15`봉 정체 시간 손절 / Zone 2 이익 회수: `+4%` 활성 + `+0.8%` 본절 잠금 + 시간 손절 면제 + Donchian `15`일 하단 이탈·선택적 Chandelier/분할 TP1, `get_trail_state`/`restore_trail_state`/`confirm_tp1_fill` 지원)
+- `trading_engine/src/trading_engine/strategy_def/schemas.py`, `loader.py` — `TrendExitDefinition` 및 `StrategyDefinition.exit` 섹션, `CciTuningParameters.defer_tp1_latch: bool = False` 선언형 스키마·파서·범위 검증 추가
+- `trading_engine/src/trading_engine/strategy/cci_tuned.py` — `CciTunedExitPolicy.confirm_tp1_fill()`·`defer_tp1_latch` 가드 추가, `_build_trend_exit_policy()` 추가 및 `create_strategy_for_definition()`에서 `"breakout"`·`"quality_uptrend_rebalance"` 전략의 기본 청산 정책을 `TrendTrailingExitPolicy`로 전환(기존 `"cci9_pullback"`/`"cci_tuned"` `0-diff` 유지)
+- `trading_engine/src/trading_engine/backtest/engine.py`, `trading_engine/scripts/run_cci_tuned_study.py` — `BacktestEngine.run(..., on_sell_filled=...)` 및 `_apply_filled_sell()` 체결 콜백 배선(점하한가·거래량 0 거절 시 유령 TP1 래치 차단), `StockPanel` 피처(`atr_14`, `signed_er_60`, `prev_high_20/55`, `prev_low_10/15/20`) 전달 및 `on_sell_filled` 연결
+- `src/executor/v2_strategy_adapter.py` — `_has_trail_state_enabled()`에 `"breakout"`·`"quality_uptrend_rebalance"` 포함, `evaluate_symbol()` `entry_timestamp=None` 전달 시 `meta_before` 기준 상태 덮어쓰기 버그 수정, `submit_decision()` 내 `confirm_tp1_fill()`·`("tp1_partial:", "profit_tp1_partial:")` 접두사 연동
+- `trading_engine/tests/test_trend_exit.py` (신규), `test_trailing_tp1_split.py`, `tests/test_v2_ssot_parity.py` — 인과성/2-Zone/CCI 미사용/점하한가 후 TP1 재시도·체결 래치 확정/어댑터 재시작 패리티 단위·통합 테스트 추가
+
+### 검증 및 거버넌스
+- [x] `ruff check --no-cache` (수정·신규 11파일): **All checks passed!**
+- [x] `mypy --ignore-missing-imports --no-incremental --follow-imports=silent` (수정·신규 src·스크립트 8파일): **Success: no issues found in 8 source files**
+- [x] `pytest tests/test_v2_ssot_parity.py tests/test_no_legacy_rule_engine_in_live.py -v --no-cov`: **16 passed**
+- [x] `pytest trading_engine/tests/test_trend_exit.py trading_engine/tests/test_trailing_tp1_split.py -v --no-cov`: **30 passed**
+- [x] `pytest trading_engine/tests -q --no-cov`: **335 passed**
+- [x] 보호 파일(`docs/research/experiment_ledger.jsonl`, `cci_tuned_fr_b60_defensive.json`, `cci_tuned_fr_b60_tp1_trail.json`, `src/regime/core_regime.py`, `src/rule_engine/`, `src/broker/`) **0줄 변경**, `OOS(2024+)` 미열람
+
+---
+
 ## [2026-12-28] 작업자: AI Agent — Stage 6 체결 & 비용(점하한가 매도 불가·거래량 0 차단·KRX 호가·ETF 면세·`LiveExecutionBridge.from_definition`) 구현
 
 ### 변경 파일

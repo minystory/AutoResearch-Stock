@@ -621,3 +621,116 @@ class TestPatchesABC:
             strategy_definition_from_dict(_base_strategy_dict(tp1_cost_buffer_pct=-0.01))
         with pytest.raises(ValueError):
             strategy_definition_from_dict(_base_strategy_dict(tp1_cost_buffer_pct=0.25))
+
+    def test_defer_tp1_latch_retries_after_limit_down_rejection_and_confirms_on_fill(
+        self,
+    ) -> None:
+        """defer_tp1_latch=True 시 매도 거절 후에도 tp1_taken=False로 재시도되고 체결 시 확정."""
+        cost_model = CostModel(
+            fee_rate=Decimal("0"),
+            slippage_rate=Decimal("0"),
+            sell_tax_by_year={2022: Decimal("0")},
+        )
+        t0 = datetime(2022, 1, 3)
+        timeline = [t0 + timedelta(days=i) for i in range(6)]
+        t0, t1, t2, t3, t4, t5 = timeline
+        # t1 진입@10000 -> t1 종가 11000 (TP1 발동), t2 점하한가 (-30%, 매도 거절!),
+        # t3 종가도 TP1 재시도(11000) -> t4 정상 시가(11000) 체결 확정 -> t5 트레일링 전환
+        bars = {
+            t0: ExecutionBar(
+                "005930", t0, Decimal("10000"), Decimal("10000"),
+                Decimal("10000"), Decimal("10000"), Decimal("100000"),
+            ),
+            t1: ExecutionBar(
+                "005930", t1, Decimal("10000"), Decimal("13000"),
+                Decimal("10000"), Decimal("13000"), Decimal("100000"),
+            ),
+            t2: ExecutionBar(
+                "005930", t2, Decimal("9100"), Decimal("9100"),
+                Decimal("9100"), Decimal("9100"), Decimal("1000"),
+            ),
+            t3: ExecutionBar(
+                "005930", t3, Decimal("10500"), Decimal("11200"),
+                Decimal("10500"), Decimal("11000"), Decimal("100000"),
+            ),
+            t4: ExecutionBar(
+                "005930", t4, Decimal("11000"), Decimal("11100"),
+                Decimal("10900"), Decimal("11050"), Decimal("100000"),
+            ),
+            t5: ExecutionBar(
+                "005930", t5, Decimal("10100"), Decimal("10100"),
+                Decimal("10000"), Decimal("10050"), Decimal("100000"),
+            ),
+        }
+        policy = CciTunedExitPolicy(
+            CciTuningParameters(
+                atr_stop_mult=3.0,
+                cci_trend_exit=None,
+                tp1_sell_ratio=0.5,
+                trail_atr_mult=2.0,
+                trail_breakeven_floor=True,
+                tp1_cost_buffer_pct=0.008,
+                defer_tp1_latch=True,
+            )
+        )
+        pm = PortfolioManager(Decimal("1000000"))
+
+        def get_bar(_s: str, ts: datetime) -> ExecutionBar:
+            return bars[ts]
+
+        def get_prev_close(_s: str, ts: datetime) -> Decimal | None:
+            idx = timeline.index(ts)
+            return bars[timeline[idx - 1]].close if idx > 0 else None
+
+        def get_signal(symbol: str, ts: datetime) -> Signal | None:
+            pos = pm.get_position(symbol)
+            if pos is None:
+                return Signal(symbol, ts, SignalAction.BUY, "entry") if ts == t0 else None
+            dec = policy.evaluate(
+                StrategyContext(
+                    timestamp=ts,
+                    symbol=symbol,
+                    position_held=True,
+                    bars_since_entry=timeline.index(ts) - 1,
+                    entry_price=float(pos.average_entry_price),
+                    current_price=float(bars[ts].close),
+                    entry_timestamp=pos.entry_timestamp,
+                    features={"cci_fast": 130.0, "cci_slow": 20.0, "entry_atr_pct": 0.04},
+                )
+            )
+            if dec.should_exit:
+                return Signal(
+                    symbol, ts, SignalAction.SELL, dec.reason, sell_ratio=dec.sell_ratio
+                )
+            return None
+
+        def on_sell_filled(tr: Trade) -> None:
+            if tr.exit_reason and tr.exit_reason.startswith("tp1_partial:"):
+                policy.confirm_tp1_fill(tr.symbol)
+
+        engine = BacktestEngine(
+            config=BacktestConfig(
+                initial_capital=Decimal("1000000"),
+                start_date=t0,
+                end_date=t5,
+                symbols=["005930"],
+                slot_count=1,
+            ),
+            portfolio=pm,
+            execution=ExecutionSimulator(cost_model=cost_model),
+        )
+        res = engine.run(
+            timeline=timeline,
+            get_bar=get_bar,
+            get_prev_close=get_prev_close,
+            get_signal=get_signal,
+            on_sell_filled=on_sell_filled,
+            block_limit_down_sell=True,
+        )
+        assert res.universe_stats["limit_down_skipped_count"] == 1
+        # t2 거절 후 t3 재시도 -> t4 시가 50% TP1 체결 -> t5 본절 트레일링 청산(10050 <= 10080)
+        assert any(
+            tr.exit_reason and tr.exit_reason.startswith("tp1_partial:") for tr in res.trades
+        )
+        st = policy.get_trail_state("005930")
+        assert st is not None and st[2] is True

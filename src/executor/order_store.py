@@ -112,6 +112,7 @@ class PositionMeta:
     tp1_taken: bool = False
     trail_level: float | None = None
     entry_atr_pct: float | None = None
+    supertrend_level: float | None = None
 
 
 class OrderStore:
@@ -178,7 +179,8 @@ class OrderStore:
                     peak_close REAL NOT NULL DEFAULT 0.0,
                     tp1_taken INTEGER NOT NULL DEFAULT 0,
                     trail_level REAL,
-                    entry_atr_pct REAL
+                    entry_atr_pct REAL,
+                    supertrend_level REAL
                 );
                 CREATE TABLE IF NOT EXISTS stop_lockout (
                     code TEXT PRIMARY KEY,
@@ -196,6 +198,7 @@ class OrderStore:
                 ("tp1_taken", "INTEGER NOT NULL DEFAULT 0"),
                 ("trail_level", "REAL"),
                 ("entry_atr_pct", "REAL"),
+                ("supertrend_level", "REAL"),
             )
             for col_name, col_def in migrations:
                 if col_name not in existing_cols:
@@ -380,8 +383,8 @@ class OrderStore:
                 """
                 INSERT OR REPLACE INTO position_meta
                     (code, entry_date, sector, avg_price, quantity, updated_at,
-                     peak_close, tp1_taken, trail_level, entry_atr_pct)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     peak_close, tp1_taken, trail_level, entry_atr_pct, supertrend_level)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     meta.code,
@@ -394,10 +397,11 @@ class OrderStore:
                     int(meta.tp1_taken),
                     meta.trail_level,
                     meta.entry_atr_pct,
+                    meta.supertrend_level,
                 ),
             )
 
-    def update_position_trail_state(
+    def update_position_trail_state(  # noqa: PLR0913
         self,
         code: str,
         *,
@@ -405,6 +409,7 @@ class OrderStore:
         tp1_taken: bool,
         trail_level: float | None,
         entry_atr_pct: float | None,
+        supertrend_level: float | None = None,
     ) -> bool:
         """기존 position_meta 행의 트레일링 상태만 원자적으로 UPDATE한다 (S-01)."""
         now = datetime.now(UTC).isoformat()
@@ -413,10 +418,18 @@ class OrderStore:
                 """
                 UPDATE position_meta
                 SET peak_close = ?, tp1_taken = ?, trail_level = ?,
-                    entry_atr_pct = ?, updated_at = ?
+                    entry_atr_pct = ?, supertrend_level = ?, updated_at = ?
                 WHERE code = ?
                 """,
-                (peak_close, int(tp1_taken), trail_level, entry_atr_pct, now, code),
+                (
+                    peak_close,
+                    int(tp1_taken),
+                    trail_level,
+                    entry_atr_pct,
+                    supertrend_level,
+                    now,
+                    code,
+                ),
             )
             return cur.rowcount > 0
 
@@ -425,7 +438,7 @@ class OrderStore:
         with self._connection() as conn:
             row = conn.execute(
                 "SELECT code, entry_date, sector, avg_price, quantity, "
-                "peak_close, tp1_taken, trail_level, entry_atr_pct "
+                "peak_close, tp1_taken, trail_level, entry_atr_pct, supertrend_level "
                 "FROM position_meta WHERE code = ?",
                 (code,),
             ).fetchone()
@@ -443,7 +456,7 @@ class OrderStore:
         with self._connection() as conn:
             rows = conn.execute(
                 "SELECT code, entry_date, sector, avg_price, quantity, "
-                "peak_close, tp1_taken, trail_level, entry_atr_pct "
+                "peak_close, tp1_taken, trail_level, entry_atr_pct, supertrend_level "
                 "FROM position_meta ORDER BY code"
             ).fetchall()
         return [_row_to_position_meta(r) for r in rows]
@@ -517,6 +530,9 @@ def _row_to_position_meta(row: sqlite3.Row) -> PositionMeta:
         tp1_taken=bool(row["tp1_taken"]),
         trail_level=float(row["trail_level"]) if row["trail_level"] is not None else None,
         entry_atr_pct=float(row["entry_atr_pct"]) if row["entry_atr_pct"] is not None else None,
+        supertrend_level=(
+            float(row["supertrend_level"]) if row["supertrend_level"] is not None else None
+        ),
     )
 
 

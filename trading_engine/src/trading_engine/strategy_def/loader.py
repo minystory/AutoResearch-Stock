@@ -22,6 +22,7 @@ from trading_engine.strategy_def.schemas import (
     SizingParameters,
     StrategyDefinition,
     StrategyParameters,
+    TrendExitDefinition,
     UniverseDefinition,
     WeightedFactorRule,
 )
@@ -94,6 +95,7 @@ _TOP_KEYS = frozenset(
         "breakout",
         "rebalance",
         "execution",
+        "exit",
     }
 )
 _UNIVERSE_KEYS = frozenset(
@@ -179,6 +181,7 @@ _CCI_TUNING_KEYS = frozenset(
         "tp1_cost_buffer_pct",
         "trail_breakeven_floor",
         "time_stop_only_before_tp1",
+        "defer_tp1_latch",
     }
 )
 _SIZING_KEYS = frozenset(
@@ -238,6 +241,35 @@ _EXECUTION_KEYS = frozenset(
         "etf_symbols",
     }
 )
+_EXIT_KEYS = frozenset(
+    {
+        "use_trend_exit",
+        "atr_stop_mult",
+        "min_stop_pct",
+        "max_stop_loss_pct",
+        "step_stop_trigger_atr",
+        "step_stop_target_atr",
+        "use_dist_day_stop",
+        "dist_day_body_max",
+        "dist_day_rvol_min",
+        "dist_day_clv_max",
+        "stale_time_stop_bars",
+        "stale_profit_hold_bars",
+        "stale_profit_min_pnl",
+        "stale_profit_floor",
+        "profit_activate_pct",
+        "profit_lock_pct",
+        "trail_atr_mult",
+        "trail_use_current_atr",
+        "supertrend_atr_mult",
+        "exit_channel_bars",
+        "require_both_trend_breaks",
+        "tp1_sell_ratio",
+        "tp1_trigger_pct",
+        "defer_tp1_latch",
+    }
+)
+_VALID_EXIT_CHANNELS = frozenset({10, 15, 20})
 
 
 def _reject_unknown_keys(
@@ -548,6 +580,10 @@ def _parse_cci_tuning(payload: Mapping[str, Any]) -> CciTuningParameters:
             "cci_tuning.time_stop_only_before_tp1",
             cci_raw.get("time_stop_only_before_tp1", False),
         ),
+        defer_tp1_latch=_require_bool(
+            "cci_tuning.defer_tp1_latch",
+            cci_raw.get("defer_tp1_latch", False),
+        ),
     )
 
 
@@ -625,6 +661,79 @@ def _parse_execution(payload: Mapping[str, Any]) -> ExecutionDefinition:
             raw.get("slippage_cap_pct", 0.005),
         ),
         etf_symbols=[s.strip() for s in etf_raw],
+    )
+
+
+def _parse_exit(payload: Mapping[str, Any]) -> TrendExitDefinition:
+    has_exit_section = "exit" in payload
+    raw = _require_mapping("exit", payload.get("exit", {}))
+    _reject_unknown_keys("exit", raw, _EXIT_KEYS)
+    stale_raw = raw.get("stale_time_stop_bars", 15)
+    stale = None if stale_raw is None else _require_int("exit.stale_time_stop_bars", stale_raw)
+    prof_hold_raw = raw.get("stale_profit_hold_bars", 25)
+    prof_hold = (
+        None
+        if prof_hold_raw is None
+        else _require_int("exit.stale_profit_hold_bars", prof_hold_raw)
+    )
+    ch_raw = raw.get("exit_channel_bars", 10)
+    ch = None if ch_raw is None else _require_int("exit.exit_channel_bars", ch_raw)
+    return TrendExitDefinition(
+        use_trend_exit=_require_bool(
+            "exit.use_trend_exit", raw.get("use_trend_exit", has_exit_section)
+        ),
+        atr_stop_mult=_finite_float("exit.atr_stop_mult", raw.get("atr_stop_mult", 2.5)),
+        min_stop_pct=_finite_float("exit.min_stop_pct", raw.get("min_stop_pct", 0.02)),
+        max_stop_loss_pct=_opt_float("exit.max_stop_loss_pct", raw.get("max_stop_loss_pct", 0.15)),
+        step_stop_trigger_atr=_opt_float(
+            "exit.step_stop_trigger_atr", raw.get("step_stop_trigger_atr", 1.2)
+        ),
+        step_stop_target_atr=_finite_float(
+            "exit.step_stop_target_atr", raw.get("step_stop_target_atr", 1.0)
+        ),
+        use_dist_day_stop=_require_bool(
+            "exit.use_dist_day_stop", raw.get("use_dist_day_stop", True)
+        ),
+        dist_day_body_max=_finite_float(
+            "exit.dist_day_body_max", raw.get("dist_day_body_max", -0.025)
+        ),
+        dist_day_rvol_min=_finite_float(
+            "exit.dist_day_rvol_min", raw.get("dist_day_rvol_min", 2.0)
+        ),
+        dist_day_clv_max=_finite_float(
+            "exit.dist_day_clv_max", raw.get("dist_day_clv_max", 0.25)
+        ),
+        stale_time_stop_bars=stale,
+        stale_profit_hold_bars=prof_hold,
+        stale_profit_min_pnl=_finite_float(
+            "exit.stale_profit_min_pnl", raw.get("stale_profit_min_pnl", 0.008)
+        ),
+        stale_profit_floor=_finite_float(
+            "exit.stale_profit_floor", raw.get("stale_profit_floor", 0.003)
+        ),
+        profit_activate_pct=_finite_float(
+            "exit.profit_activate_pct", raw.get("profit_activate_pct", 0.05)
+        ),
+        profit_lock_pct=_finite_float(
+            "exit.profit_lock_pct", raw.get("profit_lock_pct", 0.020)
+        ),
+        trail_atr_mult=_opt_float("exit.trail_atr_mult", raw.get("trail_atr_mult")),
+        trail_use_current_atr=_require_bool(
+            "exit.trail_use_current_atr", raw.get("trail_use_current_atr", True)
+        ),
+        supertrend_atr_mult=_opt_float(
+            "exit.supertrend_atr_mult", raw.get("supertrend_atr_mult", 2.5)
+        ),
+        exit_channel_bars=ch,
+        require_both_trend_breaks=_require_bool(
+            "exit.require_both_trend_breaks",
+            raw.get("require_both_trend_breaks", True),
+        ),
+        tp1_sell_ratio=_opt_float("exit.tp1_sell_ratio", raw.get("tp1_sell_ratio")),
+        tp1_trigger_pct=_opt_float("exit.tp1_trigger_pct", raw.get("tp1_trigger_pct")),
+        defer_tp1_latch=_require_bool(
+            "exit.defer_tp1_latch", raw.get("defer_tp1_latch", False)
+        ),
     )
 
 
@@ -736,6 +845,7 @@ def strategy_definition_from_dict(payload: Mapping[str, Any]) -> StrategyDefinit
         breakout=_parse_breakout(payload),
         rebalance=_parse_rebalance(payload),
         execution=_parse_execution(payload),
+        exit=_parse_exit(payload),
     )
     validate_strategy_definition(defn)
     return defn
@@ -842,6 +952,46 @@ def _validate_execution(defn: StrategyDefinition) -> None:
         )
 
 
+def _validate_exit(defn: StrategyDefinition) -> None:
+    ex = defn.exit
+    if ex.atr_stop_mult <= 0.0 or not (0.0 < ex.min_stop_pct < 1.0):
+        raise ValueError("exit.atr_stop_mult > 0, exit.min_stop_pct in (0, 1) 필수.")
+    if ex.max_stop_loss_pct is not None and not (0.0 < ex.max_stop_loss_pct < 1.0):
+        raise ValueError("exit.max_stop_loss_pct는 (0, 1) 범위여야 합니다.")
+    if ex.step_stop_trigger_atr is not None and ex.step_stop_trigger_atr <= 0.0:
+        raise ValueError("exit.step_stop_trigger_atr는 양수여야 합니다.")
+    if ex.step_stop_target_atr < 0.0:
+        raise ValueError("exit.step_stop_target_atr는 0 이상이어야 합니다.")
+    if ex.dist_day_body_max > 0.0 or ex.dist_day_rvol_min < 0.0:
+        raise ValueError("exit.dist_day_body_max <= 0, dist_day_rvol_min >= 0 필수.")
+    if not (0.0 <= ex.dist_day_clv_max <= 1.0):
+        raise ValueError("exit.dist_day_clv_max는 [0, 1] 범위여야 합니다.")
+    if ex.stale_time_stop_bars is not None and ex.stale_time_stop_bars < 1:
+        raise ValueError("exit.stale_time_stop_bars는 1 이상이어야 합니다.")
+    if ex.stale_profit_hold_bars is not None and ex.stale_profit_hold_bars < 1:
+        raise ValueError("exit.stale_profit_hold_bars는 1 이상이어야 합니다.")
+    _validate_exit_profit(ex)
+
+
+def _validate_exit_profit(ex: TrendExitDefinition) -> None:
+    if not (0.0 <= ex.stale_profit_floor <= ex.stale_profit_min_pnl <= ex.profit_activate_pct):
+        raise ValueError(
+            "0 <= stale_profit_floor <= stale_profit_min_pnl <= profit_activate_pct 필수."
+        )
+    if not (0.0 <= ex.profit_lock_pct <= ex.profit_activate_pct < 1.0):
+        raise ValueError("0 <= exit.profit_lock_pct <= exit.profit_activate_pct < 1 필수.")
+    if ex.trail_atr_mult is not None and ex.trail_atr_mult <= 0.0:
+        raise ValueError("exit.trail_atr_mult는 양수여야 합니다.")
+    if ex.supertrend_atr_mult is not None and ex.supertrend_atr_mult <= 0.0:
+        raise ValueError("exit.supertrend_atr_mult는 양수여야 합니다.")
+    if ex.exit_channel_bars is not None and ex.exit_channel_bars not in _VALID_EXIT_CHANNELS:
+        raise ValueError(f"지원하지 않는 exit.exit_channel_bars입니다: {ex.exit_channel_bars}")
+    if ex.tp1_sell_ratio is not None and not (0.0 < ex.tp1_sell_ratio < 1.0):
+        raise ValueError("exit.tp1_sell_ratio는 (0, 1) 범위여야 합니다.")
+    if ex.tp1_trigger_pct is not None and not (0.0 < ex.tp1_trigger_pct < 1.0):
+        raise ValueError("exit.tp1_trigger_pct는 (0, 1) 범위여야 합니다.")
+
+
 def validate_strategy_definition(defn: StrategyDefinition) -> None:
     """교차 제약 조건을 검증하고 위반 시 ValueError를 발생시킨다."""
     _validate_universe(defn)
@@ -851,6 +1001,7 @@ def validate_strategy_definition(defn: StrategyDefinition) -> None:
     _validate_sizing(defn)
     _validate_breakout_and_rebalance(defn)
     _validate_execution(defn)
+    _validate_exit(defn)
 
 
 def _validate_cci_tuning(defn: StrategyDefinition) -> None:

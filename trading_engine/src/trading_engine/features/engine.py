@@ -71,6 +71,10 @@ class FeatureSnapshot:
     high_252_ratio: float | None = None
     prev_high_20: float | None = None
     prev_high_55: float | None = None
+    prev_low_10: float | None = None
+    prev_low_15: float | None = None
+    prev_low_20: float | None = None
+    hl2: float | None = None
 
 
 WARMUP_BARS = 120
@@ -149,18 +153,7 @@ class FeatureEngine:
         result["adtv_20"] = _sma(dollar_vol, 20)
 
         # v2.0 조건 빌딩블록 피처 (인과성 유지, 0 대체 금지)
-        result["return_60d"] = _returns(close, 60)
-        result["pullback_depth_atr"] = _pullback_depth_atr(high, close, atr, 20)
-        result["rvol_med_20"] = _rvol_median(vol, 20)
-        log_vol_z = _log_volume_zscore(vol, 20)
-        result["log_vol_z_20"] = log_vol_z
-        result["buy_pressure"] = _buy_pressure(high, low, close, log_vol_z)
-        result["er_60"] = _efficiency_ratio(close, 60, signed=False)
-        result["signed_er_60"] = _efficiency_ratio(close, 60, signed=True)
-        result["high_252_ratio"] = _high_ratio(high, close, 252)
-        result["prev_high_20"] = _prev_rolling_high(high, 20)
-        result["prev_high_55"] = _prev_rolling_high(high, 55)
-
+        _populate_v2_features(result, (close, high, low, vol, atr))
         return result
 
     def compute_latest(self, df: pd.DataFrame, symbol: str = "") -> FeatureSnapshot:
@@ -177,6 +170,31 @@ class FeatureEngine:
             if f.name not in ("timestamp", "symbol")
         }
         return FeatureSnapshot(timestamp=ts, symbol=str(sym), **fields)
+
+
+def _populate_v2_features(
+    result: pd.DataFrame,
+    arrays: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+) -> None:
+    """v2.0 조건 및 2-Zone 트레일링 청산용 인과적 피처를 DataFrame에 채운다."""
+    close, high, low, vol, atr = arrays
+    result["return_60d"] = _returns(close, 60)
+    result["pullback_depth_atr"] = _pullback_depth_atr(high, close, atr, 20)
+    result["rvol_med_20"] = _rvol_median(vol, 20)
+    log_vol_z = _log_volume_zscore(vol, 20)
+    result["log_vol_z_20"] = log_vol_z
+    result["buy_pressure"] = _buy_pressure(high, low, close, log_vol_z)
+    result["er_60"] = _efficiency_ratio(close, 60, signed=False)
+    result["signed_er_60"] = _efficiency_ratio(close, 60, signed=True)
+    result["high_252_ratio"] = _high_ratio(high, close, 252)
+    result["prev_high_20"] = _prev_rolling_high(high, 20)
+    result["prev_high_55"] = _prev_rolling_high(high, 55)
+    result["prev_low_10"] = _prev_rolling_low(low, 10)
+    result["prev_low_15"] = _prev_rolling_low(low, 15)
+    result["prev_low_20"] = _prev_rolling_low(low, 20)
+    result["hl2"] = np.where(
+        np.isfinite(high) & np.isfinite(low), 0.5 * (high + low), np.nan
+    )
 
 
 # ------------------------------------------------------------------ helpers
@@ -366,4 +384,13 @@ def _prev_rolling_high(high: np.ndarray, window: int) -> np.ndarray:
     if len(high) <= window:
         return out
     out[window:] = pd.Series(high).shift(1).rolling(window).max().to_numpy(dtype=float)[window:]
+    return out
+
+
+def _prev_rolling_low(low: np.ndarray, window: int) -> np.ndarray:
+    """당일(t)을 제외한 직전 window봉(t-window..t-1) 최저가를 인과 계산한다."""
+    out = np.full(len(low), np.nan)
+    if len(low) <= window:
+        return out
+    out[window:] = pd.Series(low).shift(1).rolling(window).min().to_numpy(dtype=float)[window:]
     return out
