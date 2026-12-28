@@ -68,6 +68,9 @@ class RebalanceRequest:
     risk_manager: RiskManager
     config: RebalanceConfig = RebalanceConfig()
     uptrend_symbols: AbstractSet[str] | None = None
+    sector_map: Mapping[str, str] | None = None
+    get_sector: Callable[[str], str] | None = None
+    get_adtv_20: Callable[[str, datetime], Decimal | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -86,6 +89,8 @@ class _ProjectedState:
     exposure: Decimal
     position_count: int
     qty_by_symbol: dict[str, Decimal]
+    sector_exposures: dict[str, Decimal]
+    sector_counts: dict[str, int]
 
 
 @dataclass(frozen=True)
@@ -100,6 +105,8 @@ class _PlannerContext:
     max_pos_pct: Decimal
     config: RebalanceConfig
     risk_manager: RiskManager
+    sector_raw_by_sym: Mapping[str, str]
+    adtv_by_sym: Mapping[str, Decimal | None]
 
 
 def _floor_shares(value: Decimal, unit_price: Decimal) -> Decimal:
@@ -239,8 +246,13 @@ def _plan_sell_pass(ctx: _PlannerContext, proj: _ProjectedState) -> list[tuple[O
         proj.cash += gross * (Decimal("1") - ctx.config.cost_buffer_pct)
         proj.exposure = max(Decimal("0"), proj.exposure - gross)
         proj.qty_by_symbol[sym] = pos.quantity - sell_qty
+        sec_key = ctx.sector_raw_by_sym.get(sym, "").strip() or "UNKNOWN"
+        proj.sector_exposures[sec_key] = max(
+            Decimal("0"), proj.sector_exposures.get(sec_key, Decimal("0")) - gross
+        )
         if proj.qty_by_symbol[sym] <= Decimal("0"):
             proj.position_count = max(0, proj.position_count - 1)
+            proj.sector_counts[sec_key] = max(0, proj.sector_counts.get(sec_key, 0) - 1)
     return sell_orders
 
 
@@ -281,7 +293,10 @@ def _plan_buy_pass(ctx: _PlannerContext, proj: _ProjectedState) -> list[OrderInt
             position_count=proj.position_count,
             peak_equity=ctx.snapshot.peak_equity,
             drawdown=ctx.snapshot.drawdown,
+            sector_exposures=dict(proj.sector_exposures),
+            sector_counts=dict(proj.sector_counts),
         )
+        raw_sec = ctx.sector_raw_by_sym.get(sym, "")
         decision = ctx.risk_manager.evaluate(
             RiskCheckRequest(
                 order=ProposedOrder(
@@ -290,9 +305,14 @@ def _plan_buy_pass(ctx: _PlannerContext, proj: _ProjectedState) -> list[OrderInt
                     quantity=delta_qty,
                     estimated_price=px,
                     current_symbol_exposure=curr_val,
+                    sector=raw_sec,
                 ),
                 portfolio=proj_snap,
-                market=MarketSnapshot(symbol=sym, last_price=px),
+                market=MarketSnapshot(
+                    symbol=sym,
+                    last_price=px,
+                    adtv_20=ctx.adtv_by_sym.get(sym),
+                ),
                 risk_config=ctx.risk_manager.config,
             )
         )
@@ -309,12 +329,26 @@ def _plan_buy_pass(ctx: _PlannerContext, proj: _ProjectedState) -> list[OrderInt
             )
         )
         is_new = curr_qty <= Decimal("0")
-        proj.cash = max(Decimal("0"), proj.cash - approved_qty * px * buy_unit_factor)
-        proj.exposure += approved_qty * px
+        added_val = approved_qty * px
+        proj.cash = max(Decimal("0"), proj.cash - added_val * buy_unit_factor)
+        proj.exposure += added_val
         proj.qty_by_symbol[sym] = curr_qty + approved_qty
+        sec_key = raw_sec.strip() or "UNKNOWN"
+        proj.sector_exposures[sec_key] = (
+            proj.sector_exposures.get(sec_key, Decimal("0")) + added_val
+        )
         if is_new:
             proj.position_count += 1
+            proj.sector_counts[sec_key] = proj.sector_counts.get(sec_key, 0) + 1
     return buy_orders
+
+
+def _resolve_sector_raw(sym: str, request: RebalanceRequest) -> str:
+    if request.get_sector is not None:
+        return request.get_sector(sym)
+    if request.sector_map is not None:
+        return request.sector_map.get(sym, "")
+    return ""
 
 
 def plan_rebalance_orders(request: RebalanceRequest) -> RebalancePlan:
@@ -340,11 +374,27 @@ def plan_rebalance_orders(request: RebalanceRequest) -> RebalancePlan:
     final_weights, locked_value = _compute_effective_weights(
         request, positions_by_sym, prices, protected, max_pos_pct
     )
+    sector_raw_by_sym = {sym: _resolve_sector_raw(sym, request) for sym in all_symbols}
+    adtv_by_sym: dict[str, Decimal | None] = (
+        {sym: request.get_adtv_20(sym, request.ts) for sym in request.target_weights}
+        if request.get_adtv_20 is not None
+        else {}
+    )
+    init_sec_exp: dict[str, Decimal] = {}
+    init_sec_cnt: dict[str, int] = {}
+    for sym, pos in positions_by_sym.items():
+        sec_key = sector_raw_by_sym[sym].strip() or "UNKNOWN"
+        px = prices.get(sym, pos.current_price)
+        init_sec_exp[sec_key] = init_sec_exp.get(sec_key, Decimal("0")) + pos.quantity * px
+        init_sec_cnt[sec_key] = init_sec_cnt.get(sec_key, 0) + 1
+
     proj = _ProjectedState(
         cash=request.snapshot.cash,
         exposure=request.snapshot.total_exposure,
         position_count=request.snapshot.position_count,
         qty_by_symbol={s: p.quantity for s, p in positions_by_sym.items()},
+        sector_exposures=init_sec_exp,
+        sector_counts=init_sec_cnt,
     )
     ctx = _PlannerContext(
         ts=request.ts,
@@ -357,6 +407,8 @@ def plan_rebalance_orders(request: RebalanceRequest) -> RebalancePlan:
         max_pos_pct=max_pos_pct,
         config=request.config,
         risk_manager=request.risk_manager,
+        sector_raw_by_sym=sector_raw_by_sym,
+        adtv_by_sym=adtv_by_sym,
     )
     sell_orders = _plan_sell_pass(ctx, proj)
     buy_orders = _plan_buy_pass(ctx, proj)

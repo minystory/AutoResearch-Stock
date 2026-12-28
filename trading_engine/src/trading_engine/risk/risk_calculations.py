@@ -51,3 +51,38 @@ def check_daily_loss(
         return True
     loss_pct = (start_equity - current_equity) / start_equity
     return loss_pct >= max_loss_pct
+
+
+def calculate_participation_limit(
+    adtv_20: Money,
+    max_participation_pct: Money,
+) -> Money:
+    """20일 평균 거래대금 대비 최대 주문 가능 금액."""
+    if adtv_20 <= 0 or max_participation_pct <= 0:
+        return Decimal("0")
+    return adtv_20 * max_participation_pct
+
+
+def calculate_sector_limit(
+    equity: Money,
+    current_sector_value: Money,
+    max_sector_pct: Money,
+) -> Money:
+    """섹터별 최대 추가 투자 가능 금액."""
+    max_sector_value = equity * max_sector_pct
+    return max(Decimal("0"), max_sector_value - current_sector_value)
+
+
+def resolve_drawdown_scale(
+    drawdown: Money,
+    *,
+    dd_throttle_pct: Money | None,
+    dd_throttle_scale: Money,
+    dd_halt_pct: Money | None,
+) -> Money:
+    """포트폴리오 낙폭에 따른 노출 스케일(0=HALT, throttle_scale=감속, 1=정상)을 산출한다."""
+    if dd_halt_pct is not None and drawdown >= dd_halt_pct:
+        return Decimal("0")
+    if dd_throttle_pct is not None and drawdown >= dd_throttle_pct:
+        return max(Decimal("0"), min(Decimal("1"), dd_throttle_scale))
+    return Decimal("1")

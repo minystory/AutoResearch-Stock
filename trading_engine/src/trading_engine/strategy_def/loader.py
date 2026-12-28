@@ -8,8 +8,9 @@ import math
 import re
 from collections.abc import Mapping
 from dataclasses import asdict
+from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from trading_engine.strategy_def.schemas import (
     BreakoutDefinition,
@@ -23,6 +24,9 @@ from trading_engine.strategy_def.schemas import (
     UniverseDefinition,
     WeightedFactorRule,
 )
+
+if TYPE_CHECKING:
+    from trading_engine.risk.risk_models import RiskConfig
 
 _SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.]+)?$")
 _MIN_HISTORY_BARS = 20
@@ -39,6 +43,8 @@ _VALID_STRATEGY_KINDS = frozenset(
 )
 _VALID_TIMING_MODES = frozenset({"a2_cross", "a2_confirm", "hook_rebound", "multi_cci_sync"})
 _VALID_SIZING_MODES = frozenset({"fixed_qty", "equal_slot", "atr_risk_budget"})
+_VALID_REGIME_SCALING_MODES = frozenset({"legacy_double_scale", "portfolio_cap_only"})
+_VALID_REBALANCE_WEIGHT_MODES = frozenset({"equal", "atr_inv_vol"})
 _VALID_RANK_REFERENCES = frozenset({"stage1", "stage2"})
 _VALID_CCI_PERIODS = frozenset({9, 14, 20, 40})
 _VALID_RANKING_FEATURES = frozenset(
@@ -176,14 +182,27 @@ _CCI_TUNING_KEYS = frozenset(
 _SIZING_KEYS = frozenset(
     {
         "mode",
+        "regime_scaling_mode",
         "slot_count",
+        "fixed_qty",
         "risk_per_trade_pct",
         "min_stop_pct",
+        "cost_buffer_pct",
         "max_position_pct",
+        "max_order_pct",
         "max_total_invested_pct",
         "min_cash_pct",
         "max_daily_new_positions",
         "max_open_gap_pct",
+        "max_daily_loss_pct",
+        "gap_emergency_stop_pct",
+        "max_participation_pct",
+        "fail_closed_on_missing_adtv",
+        "dd_throttle_pct",
+        "dd_throttle_scale",
+        "dd_halt_pct",
+        "max_sector_pct",
+        "max_sector_positions",
     }
 )
 _BREAKOUT_KEYS = frozenset(
@@ -205,6 +224,7 @@ _REBALANCE_KEYS = frozenset(
         "protect_profitable_uptrend",
         "trim_protected_above_max_pct",
         "max_position_pct",
+        "weight_mode",
     }
 )
 
@@ -541,6 +561,9 @@ def _parse_rebalance(payload: Mapping[str, Any]) -> RebalanceDefinition:
     _reject_unknown_keys("rebalance", raw, _REBALANCE_KEYS)
     cad_raw = raw.get("cadence_bars", 20)
     cadence = None if cad_raw is None else _require_int("rebalance.cadence_bars", cad_raw)
+    weight_mode = raw.get("weight_mode", "equal")
+    if weight_mode not in _VALID_REBALANCE_WEIGHT_MODES:
+        raise ValueError(f"지원하지 않는 rebalance.weight_mode입니다: {weight_mode!r}")
     return RebalanceDefinition(
         cadence_bars=cadence,
         no_trade_band=_finite_float("rebalance.no_trade_band", raw.get("no_trade_band", 0.05)),
@@ -563,6 +586,7 @@ def _parse_rebalance(payload: Mapping[str, Any]) -> RebalanceDefinition:
             raw.get("trim_protected_above_max_pct", True),
         ),
         max_position_pct=_opt_float("rebalance.max_position_pct", raw.get("max_position_pct")),
+        weight_mode=weight_mode,
     )
 
 
@@ -607,16 +631,31 @@ def strategy_definition_from_dict(payload: Mapping[str, Any]) -> StrategyDefinit
     sizing_mode = sizing_raw.get("mode", "atr_risk_budget")
     if sizing_mode not in _VALID_SIZING_MODES:
         raise ValueError(f"지원하지 않는 sizing.mode입니다: {sizing_mode!r}")
+    scaling_mode = sizing_raw.get("regime_scaling_mode", "legacy_double_scale")
+    if scaling_mode not in _VALID_REGIME_SCALING_MODES:
+        raise ValueError(f"지원하지 않는 sizing.regime_scaling_mode입니다: {scaling_mode!r}")
+    max_sec_pos_raw = sizing_raw.get("max_sector_positions")
+    max_sec_pos = (
+        None
+        if max_sec_pos_raw is None
+        else _require_int("sizing.max_sector_positions", max_sec_pos_raw)
+    )
     sizing = SizingParameters(
         mode=sizing_mode,
+        regime_scaling_mode=scaling_mode,
         slot_count=_require_int("sizing.slot_count", sizing_raw.get("slot_count", 5)),
+        fixed_qty=_require_int("sizing.fixed_qty", sizing_raw.get("fixed_qty", 1)),
         risk_per_trade_pct=_finite_float(
             "sizing.risk_per_trade_pct", sizing_raw.get("risk_per_trade_pct", 0.01)
         ),
         min_stop_pct=_finite_float("sizing.min_stop_pct", sizing_raw.get("min_stop_pct", 0.02)),
+        cost_buffer_pct=_finite_float(
+            "sizing.cost_buffer_pct", sizing_raw.get("cost_buffer_pct", 0.003)
+        ),
         max_position_pct=_finite_float(
             "sizing.max_position_pct", sizing_raw.get("max_position_pct", 0.20)
         ),
+        max_order_pct=_opt_float("sizing.max_order_pct", sizing_raw.get("max_order_pct")),
         max_total_invested_pct=_finite_float(
             "sizing.max_total_invested_pct", sizing_raw.get("max_total_invested_pct", 0.95)
         ),
@@ -625,6 +664,26 @@ def strategy_definition_from_dict(payload: Mapping[str, Any]) -> StrategyDefinit
             "sizing.max_daily_new_positions", sizing_raw.get("max_daily_new_positions", 2)
         ),
         max_open_gap_pct=_opt_float("sizing.max_open_gap_pct", sizing_raw.get("max_open_gap_pct")),
+        max_daily_loss_pct=_opt_float(
+            "sizing.max_daily_loss_pct", sizing_raw.get("max_daily_loss_pct")
+        ),
+        gap_emergency_stop_pct=_opt_float(
+            "sizing.gap_emergency_stop_pct", sizing_raw.get("gap_emergency_stop_pct")
+        ),
+        max_participation_pct=_opt_float(
+            "sizing.max_participation_pct", sizing_raw.get("max_participation_pct")
+        ),
+        fail_closed_on_missing_adtv=_require_bool(
+            "sizing.fail_closed_on_missing_adtv",
+            sizing_raw.get("fail_closed_on_missing_adtv", True),
+        ),
+        dd_throttle_pct=_opt_float("sizing.dd_throttle_pct", sizing_raw.get("dd_throttle_pct")),
+        dd_throttle_scale=_finite_float(
+            "sizing.dd_throttle_scale", sizing_raw.get("dd_throttle_scale", 0.5)
+        ),
+        dd_halt_pct=_opt_float("sizing.dd_halt_pct", sizing_raw.get("dd_halt_pct")),
+        max_sector_pct=_opt_float("sizing.max_sector_pct", sizing_raw.get("max_sector_pct")),
+        max_sector_positions=max_sec_pos,
     )
 
     defn = StrategyDefinition(
@@ -796,20 +855,83 @@ def _validate_tp1_and_trail(c: CciTuningParameters) -> None:
 
 def _validate_sizing(defn: StrategyDefinition) -> None:
     s = defn.sizing
-    if s.slot_count < 1 or s.max_daily_new_positions < 1:
-        raise ValueError("slot_count 및 max_daily_new_positions는 1 이상이어야 합니다.")
+    if s.slot_count < 1 or s.max_daily_new_positions < 1 or s.fixed_qty < 1:
+        raise ValueError("slot_count, max_daily_new_positions, fixed_qty는 1 이상이어야 합니다.")
     if not (0.0 < s.risk_per_trade_pct <= _MAX_RISK_PER_TRADE):
         raise ValueError("risk_per_trade_pct는 (0, 0.20] 범위여야 합니다.")
     if s.min_stop_pct <= 0.0:
         raise ValueError("min_stop_pct는 양수여야 합니다.")
+    if not (0.0 <= s.cost_buffer_pct < _MAX_REBALANCE_COST_BUFFER):
+        raise ValueError("cost_buffer_pct는 [0, 0.20) 범위여야 합니다.")
     if not (0.0 < s.max_position_pct <= 1.0):
         raise ValueError("max_position_pct는 (0, 1] 범위여야 합니다.")
     if not (0.0 < s.max_total_invested_pct <= 1.0):
         raise ValueError("max_total_invested_pct는 (0, 1] 범위여야 합니다.")
     if not (0.0 <= s.min_cash_pct < 1.0):
         raise ValueError("min_cash_pct는 [0, 1) 범위여야 합니다.")
+    _validate_sizing_guards(s)
+
+
+def _validate_sizing_guards(s: SizingParameters) -> None:
+    for name, val in (
+        ("max_order_pct", s.max_order_pct),
+        ("max_participation_pct", s.max_participation_pct),
+        ("max_sector_pct", s.max_sector_pct),
+    ):
+        if val is not None and not (0.0 < val <= 1.0):
+            raise ValueError(f"{name}는 (0, 1] 범위여야 합니다.")
+    for name, val in (
+        ("max_daily_loss_pct", s.max_daily_loss_pct),
+        ("gap_emergency_stop_pct", s.gap_emergency_stop_pct),
+        ("dd_throttle_pct", s.dd_throttle_pct),
+        ("dd_halt_pct", s.dd_halt_pct),
+    ):
+        if val is not None and not (0.0 < val < 1.0):
+            raise ValueError(f"{name}는 (0, 1) 범위여야 합니다.")
     if s.max_open_gap_pct is not None and s.max_open_gap_pct < 0.0:
         raise ValueError(f"max_open_gap_pct는 0 이상이어야 합니다: {s.max_open_gap_pct}")
+    if not (0.0 < s.dd_throttle_scale <= 1.0):
+        raise ValueError("dd_throttle_scale은 (0, 1] 범위여야 합니다.")
+    if (
+        s.dd_throttle_pct is not None
+        and s.dd_halt_pct is not None
+        and s.dd_throttle_pct >= s.dd_halt_pct
+    ):
+        raise ValueError("dd_throttle_pct는 dd_halt_pct보다 작아야 합니다.")
+    if s.max_sector_positions is not None and s.max_sector_positions < 1:
+        raise ValueError("max_sector_positions는 1 이상이어야 합니다.")
+
+
+def build_risk_config_from_definition(defn: StrategyDefinition) -> RiskConfig:
+    """선언형 StrategyDefinition에서 SSOT RiskConfig를 생성한다."""
+    from trading_engine.risk.risk_models import RiskConfig  # noqa: PLC0415
+
+    s = defn.sizing
+    return RiskConfig(
+        max_position_pct=Decimal(str(s.max_position_pct)),
+        max_order_pct=Decimal(
+            str(s.max_order_pct if s.max_order_pct is not None else s.max_position_pct)
+        ),
+        max_total_invested_pct=Decimal(str(s.max_total_invested_pct)),
+        min_cash_pct=Decimal(str(s.min_cash_pct)),
+        max_positions=s.slot_count,
+        max_daily_loss_pct=Decimal(
+            str(s.max_daily_loss_pct if s.max_daily_loss_pct is not None else 0.03)
+        ),
+        max_participation_pct=(
+            Decimal(str(s.max_participation_pct))
+            if s.max_participation_pct is not None
+            else None
+        ),
+        fail_closed_on_missing_adtv=s.fail_closed_on_missing_adtv,
+        dd_throttle_pct=(
+            Decimal(str(s.dd_throttle_pct)) if s.dd_throttle_pct is not None else None
+        ),
+        dd_throttle_scale=Decimal(str(s.dd_throttle_scale)),
+        dd_halt_pct=Decimal(str(s.dd_halt_pct)) if s.dd_halt_pct is not None else None,
+        max_sector_pct=Decimal(str(s.max_sector_pct)) if s.max_sector_pct is not None else None,
+        max_sector_positions=s.max_sector_positions,
+    )
 
 
 def load_strategy_definition(path: Path) -> StrategyDefinition:

@@ -32,7 +32,6 @@ if str(_REPO_ROOT) not in sys.path:
 
 from trading_engine.backtest.engine import BacktestConfig, BacktestEngine, Trade  # noqa: E402
 from trading_engine.backtest.rebalance import (  # noqa: E402
-    build_equal_target_weights,
     rebalance_config_from_definition,
 )
 from trading_engine.evaluation.analyzer import PerformanceAnalyzer  # noqa: E402
@@ -42,8 +41,12 @@ from trading_engine.execution.execution_simulator import ExecutionSimulator  # n
 from trading_engine.features.engine import FeatureEngine  # noqa: E402
 from trading_engine.portfolio.portfolio_manager import PortfolioManager  # noqa: E402
 from trading_engine.portfolio.portfolio_snapshot import PortfolioSnapshot  # noqa: E402
+from trading_engine.risk.position_sizer import (  # noqa: E402
+    SizingInput,
+    build_target_weights,
+    compute_entry_quantity,
+)
 from trading_engine.risk.risk_manager import RiskManager  # noqa: E402
-from trading_engine.risk.risk_models import RiskConfig  # noqa: E402
 from trading_engine.strategy.baseline import create_baseline  # noqa: E402
 from trading_engine.strategy.candidate_ranker import CandidateRanker  # noqa: E402
 from trading_engine.strategy.cci9_pullback import create_cci9_pullback  # noqa: E402
@@ -58,6 +61,7 @@ from trading_engine.strategy.universe_selector import (  # noqa: E402
     is_krx_common_stock_code,
 )
 from trading_engine.strategy_def.loader import (  # noqa: E402
+    build_risk_config_from_definition,
     load_strategy_definition,
     strategy_definition_fingerprint,
     validate_strategy_definition,
@@ -422,6 +426,7 @@ def run_strategy_backtest(
         | Callable[[datetime], AbstractSet[str]]
         | None
     ) = None,
+    sector_map: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """단일 전략 구성을 BacktestEngine으로 실행하고 성과·검증 지표를 반환한다."""
     u = defn.universe
@@ -442,15 +447,7 @@ def run_strategy_backtest(
         strategy = create_strategy_for_definition(defn)
         fixed_symbols = list(u.symbols)
 
-    risk = RiskManager(
-        config=RiskConfig(
-            max_position_pct=Decimal(str(s.max_position_pct)),
-            max_order_pct=Decimal(str(s.max_position_pct)),
-            max_total_invested_pct=Decimal(str(s.max_total_invested_pct)),
-            min_cash_pct=Decimal(str(s.min_cash_pct)),
-            max_positions=s.slot_count,
-        )
-    )
+    risk = RiskManager(config=build_risk_config_from_definition(defn))
     engine = BacktestEngine(
         config=BacktestConfig(
             initial_capital=capital,
@@ -661,6 +658,15 @@ def run_strategy_backtest(
         )
         return strategy.on_bar(ctx)
 
+    def _adtv_decimal(symbol: str, ts: datetime) -> Decimal | None:
+        idx = panel.ts_to_idx.get(symbol, {}).get(ts)
+        if idx is None:
+            return None
+        val = float(panel.arrays[symbol]["adtv_20"][idx])
+        if not math.isfinite(val):
+            return None
+        return Decimal(str(val)) if val > 0 else Decimal("0")
+
     def get_order_qty(
         symbol: str,
         ts: datetime,
@@ -673,41 +679,32 @@ def run_strategy_backtest(
             return Decimal("0")
         if regime is not None and (not regime.allow_new_entry or regime.max_gross_exposure <= 0):
             return Decimal("0")
-        scale = (
-            Decimal(str(min(1.0, max(0.0, regime.max_gross_exposure))))
-            if regime is not None
-            else Decimal("1")
-        )
+        scale = float(regime.max_gross_exposure) if regime is not None else 1.0
         idx = panel.ts_to_idx[symbol][ts]
         arr = panel.arrays[symbol]
-        adtv_val = arr["adtv_20"][idx]
-        atr_pct_val = arr["atr_pct"][idx]
-
-        max_cash_budget = max(
-            Decimal("0"), snap.cash - snap.equity * Decimal(str(s.min_cash_pct))
-        )
-        max_pos_budget = snap.equity * Decimal(str(s.max_position_pct))
-
-        if s.mode == "equal_slot":
-            target_budget = snap.equity / Decimal(s.slot_count)
-        else:
-            # ATR 변동성 기반 리스크 예산 사이징
-            atr_eff = (
-                float(atr_pct_val)
-                if math.isfinite(atr_pct_val) and atr_pct_val > 0
-                else s.min_stop_pct
+        adtv_val = float(arr["adtv_20"][idx])
+        atr_pct_val = float(arr["atr_pct"][idx])
+        return compute_entry_quantity(
+            SizingInput(
+                equity=snap.equity,
+                cash=snap.cash,
+                price=px,
+                sizing=s,
+                cci_atr_stop_mult=c.atr_stop_mult,
+                participation_cap=u.participation_cap,
+                atr_pct=atr_pct_val if math.isfinite(atr_pct_val) else None,
+                adtv_20=adtv_val if math.isfinite(adtv_val) else None,
+                exposure_scale=scale,
+                current_total_exposure=snap.total_exposure,
             )
-            stop_dist = max(c.atr_stop_mult * atr_eff, s.min_stop_pct)
-            target_budget = snap.equity * Decimal(str(s.risk_per_trade_pct / stop_dist))
-
-        part_cap = (
-            Decimal(str(adtv_val * u.participation_cap))
-            if math.isfinite(adtv_val) and adtv_val > 0
-            else max_pos_budget
         )
-        budget = min(target_budget, max_pos_budget, part_cap, max_cash_budget) * scale
-        qty = int(budget / (px * Decimal("1.003")))
-        return Decimal(max(0, qty))
+
+    gap_stop = (
+        Decimal(str(s.gap_emergency_stop_pct))
+        if s.gap_emergency_stop_pct is not None
+        else None
+    )
+    sector_cb = (lambda sym: sector_map.get(sym, "")) if sector_map is not None else None
 
     if defn.strategy_kind == "quality_uptrend_rebalance" and strategy_override is None:
         reb_selection_cache: dict[datetime, Any] = {}
@@ -723,19 +720,36 @@ def run_strategy_backtest(
             return cached
 
         def get_target_weights(
-            ts: datetime, _snap: PortfolioSnapshot, regime: RegimeGate | None
+            ts: datetime, snap: PortfolioSnapshot, regime: RegimeGate | None
         ) -> dict[str, Decimal]:
             sel = _select_at(ts)
             today_i = bar_index_by_ts[ts]
             eligible_ranked = [
                 sym for sym in sel.ranked_symbols if lockout_until_idx.get(sym, -1) <= today_i
             ]
-            return build_equal_target_weights(
+            atr_map: dict[str, float | None] | None = None
+            if defn.rebalance.weight_mode == "atr_inv_vol":
+                atr_map = {}
+                for sym in eligible_ranked:
+                    idx_s = panel.ts_to_idx.get(sym, {}).get(ts)
+                    if idx_s is not None:
+                        v = float(panel.arrays[sym]["atr_pct"][idx_s])
+                        atr_map[sym] = v if math.isfinite(v) else None
+                    else:
+                        atr_map[sym] = None
+            return build_target_weights(
                 eligible_ranked,
+                weight_mode=defn.rebalance.weight_mode,
+                atr_map=atr_map,
+                min_stop_pct=s.min_stop_pct,
                 max_gross_exposure=regime.max_gross_exposure if regime is not None else 1.0,
                 allow_new_entry=regime.allow_new_entry if regime is not None else True,
                 max_position_pct=s.max_position_pct,
                 min_cash_pct=s.min_cash_pct,
+                drawdown=snap.drawdown,
+                dd_throttle_pct=s.dd_throttle_pct,
+                dd_throttle_scale=s.dd_throttle_scale,
+                dd_halt_pct=s.dd_halt_pct,
             )
 
         def get_uptrend_symbols(ts: datetime) -> set[str]:
@@ -754,9 +768,13 @@ def run_strategy_backtest(
             ),
             enable_daily_loss_guard=enable_daily_loss_guard,
             max_missing_bars_for_delist=max_missing_bars_for_delist,
+            gap_emergency_stop_pct=gap_stop,
             get_target_weights=get_target_weights,
             rebalance_config=rebalance_config_from_definition(defn.rebalance),
             get_uptrend_symbols=get_uptrend_symbols,
+            get_adtv_20=_adtv_decimal,
+            get_sector=sector_cb,
+            cost_buffer_pct=Decimal(str(s.cost_buffer_pct)),
         )
     else:
         result = engine.run(
@@ -781,6 +799,10 @@ def run_strategy_backtest(
             ),
             enable_daily_loss_guard=enable_daily_loss_guard,
             max_missing_bars_for_delist=max_missing_bars_for_delist,
+            gap_emergency_stop_pct=gap_stop,
+            get_adtv_20=_adtv_decimal,
+            get_sector=sector_cb,
+            cost_buffer_pct=Decimal(str(s.cost_buffer_pct)),
         )
 
     eq = [float(e.total_equity) for e in result.equity_curve]

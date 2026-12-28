@@ -11,11 +11,16 @@ from types import SimpleNamespace
 import pytest
 
 from trading_engine.backtest.engine import BacktestConfig, BacktestEngine
-from trading_engine.backtest.rebalance import RebalanceConfig
+from trading_engine.backtest.rebalance import (
+    RebalanceConfig,
+    RebalanceRequest,
+    plan_rebalance_orders,
+)
 from trading_engine.execution.cost_model import CostModel
 from trading_engine.execution.execution_models import ExecutionBar
 from trading_engine.execution.execution_simulator import ExecutionSimulator
 from trading_engine.portfolio.portfolio_manager import PortfolioManager
+from trading_engine.portfolio.portfolio_snapshot import PortfolioSnapshot
 from trading_engine.risk.risk_manager import RiskManager
 from trading_engine.risk.risk_models import RiskConfig
 
@@ -402,3 +407,62 @@ def test_rebalance_skips_halted_position_without_phantom_cash() -> None:
     # AAA가 정지되어 실제 매도 불가하므로 max_positions=1 슬롯이 비지 않아 BBB 매수도 차단돼야 함
     assert pm.get_position("BBB") is None
     assert len(res.trades) == 0
+
+
+def test_rebalance_sector_and_participation_caps_accumulate_across_buys() -> None:
+    """동일 리밸런싱 BUY 패스에서 섹터 누적 노출과 ADTV 참여율(결측 차단)을 함께 강제한다."""
+    t0 = datetime(2023, 2, 1)
+    rm = RiskManager(
+        RiskConfig(
+            max_positions=5,
+            max_position_pct=Decimal("0.40"),
+            max_order_pct=Decimal("0.40"),
+            max_total_invested_pct=Decimal("1.0"),
+            min_cash_pct=Decimal("0.0"),
+            max_sector_pct=Decimal("0.35"),
+            max_sector_positions=2,
+            max_participation_pct=Decimal("0.01"),
+            fail_closed_on_missing_adtv=True,
+        )
+    )
+    snap = PortfolioSnapshot(
+        timestamp=t0,
+        cash=Decimal("10000000"),
+        equity=Decimal("10000000"),
+        realized_pnl=Decimal("0"),
+        unrealized_pnl=Decimal("0"),
+        total_exposure=Decimal("0"),
+        position_count=0,
+        peak_equity=Decimal("10000000"),
+        drawdown=Decimal("0"),
+    )
+    # AAA(30%), BBB(30%) 모두 IT 섹터 -> BBB는 잔여 섹터 한도 5%(=500K=49~50주)만 승인
+    # CCC는 ADTV=None이라 옵션 B Fail-Closed로 0주 차단
+    plan = plan_rebalance_orders(
+        RebalanceRequest(
+            ts=t0,
+            snapshot=snap,
+            positions=[],
+            target_weights={
+                "AAA": Decimal("0.30"),
+                "BBB": Decimal("0.30"),
+                "CCC": Decimal("0.20"),
+            },
+            get_bar=lambda sym, ts: _bar(sym, ts, 10000),
+            risk_manager=rm,
+            config=RebalanceConfig(
+                cadence_bars=1,
+                no_trade_band=Decimal("0.01"),
+                cost_buffer_pct=Decimal("0.0"),
+            ),
+            sector_map={"AAA": "IT", "BBB": "IT", "CCC": "AUTO"},
+            get_adtv_20=lambda sym, _ts: (
+                Decimal("500000000") if sym in ("AAA", "BBB") else None
+            ),
+        )
+    )
+    by_sym = {o.symbol: o.quantity for o in plan.buy_orders}
+    assert by_sym["AAA"] == Decimal("300")
+    assert by_sym["BBB"] == Decimal("50")
+    assert "CCC" not in by_sym
+

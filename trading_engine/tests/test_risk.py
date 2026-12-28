@@ -5,12 +5,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 
-import pytest
-
-from trading_engine.common import Money, Side
+from trading_engine.common import Side
 from trading_engine.portfolio.portfolio_snapshot import PortfolioSnapshot
 from trading_engine.risk.risk_calculations import (
     calculate_cash_limit,
@@ -19,17 +17,16 @@ from trading_engine.risk.risk_calculations import (
     calculate_total_investment_limit,
     check_daily_loss,
 )
+from trading_engine.risk.risk_manager import RiskManager
 from trading_engine.risk.risk_models import (
     MarketSnapshot,
-    PortfolioSnapshot,
     ProposedOrder,
     RiskCheckRequest,
     RiskConfig,
     RiskDecisionType,
 )
-from trading_engine.risk.risk_manager import RiskManager
 
-NOW = datetime(2024, 6, 15, 9, 0)
+NOW = datetime(2024, 6, 15, 9, 0, tzinfo=UTC)
 
 
 def _portfolio(
@@ -148,7 +145,7 @@ def test_position_limit_reduce() -> None:
             portfolio=_portfolio(equity=10000000, cash=5000000, invested=1900000),
         )
     )
-    # max_position = 10M × 20% = 2M, remaining = 2M - 1.9M = 100K
+    # max_position = 10M x 20% = 2M, remaining = 2M - 1.9M = 100K
     # 100K / 10000 = 10주까지만 가능
     assert decision.approved_quantity <= Decimal("10")
     assert decision.decision in (RiskDecisionType.REDUCE, RiskDecisionType.REJECT)
@@ -329,3 +326,175 @@ def test_check_daily_loss_not_triggered() -> None:
     assert not check_daily_loss(
         Decimal("9900000"), Decimal("10000000"), Decimal("0.03")
     )
+
+
+# ---------------------------------------------------------------------------
+# 확장 리스크 가드 (낙폭 디리스킹/중단, 참여율 Fail-Closed, 섹터 집중 한도)
+# ---------------------------------------------------------------------------
+
+
+def test_drawdown_halt_blocks_buy_allows_sell() -> None:
+    """drawdown >= dd_halt_pct 시 신규 BUY는 REJECT(DRAWDOWN_HALT), SELL은 승인해야 한다."""
+    rm = RiskManager(config=RiskConfig(dd_halt_pct=Decimal("0.15")))
+    dd_port = PortfolioSnapshot(
+        timestamp=NOW,
+        cash=Decimal("5000000"),
+        equity=Decimal("8500000"),
+        realized_pnl=Decimal("0"),
+        unrealized_pnl=Decimal("-1500000"),
+        total_exposure=Decimal("3500000"),
+        position_count=2,
+        peak_equity=Decimal("10000000"),
+        drawdown=Decimal("0.15"),
+    )
+    buy_dec = rm.evaluate(
+        _request(order=_order(side=Side.BUY, quantity=10, price=10000), portfolio=dd_port)
+    )
+    assert buy_dec.decision == RiskDecisionType.REJECT
+    assert any(r.code == "DRAWDOWN_HALT" for r in buy_dec.reasons)
+
+    sell_dec = rm.evaluate(
+        _request(order=_order(side=Side.SELL, quantity=10, price=10000), portfolio=dd_port)
+    )
+    assert sell_dec.approved is True
+    assert sell_dec.approved_quantity == Decimal("10")
+
+
+def test_drawdown_throttle_scales_position_and_total_caps() -> None:
+    """dd_throttle 도달 시 max_position_pct·max_total_invested_pct가 scale로 감축된다."""
+    rm = RiskManager(
+        config=RiskConfig(
+            max_position_pct=Decimal("0.20"),
+            max_order_pct=Decimal("0.20"),
+            max_total_invested_pct=Decimal("1.00"),
+            min_cash_pct=Decimal("0.0"),
+            dd_throttle_pct=Decimal("0.08"),
+            dd_throttle_scale=Decimal("0.5"),
+            dd_halt_pct=Decimal("0.15"),
+        )
+    )
+    dd_port = PortfolioSnapshot(
+        timestamp=NOW,
+        cash=Decimal("9000000"),
+        equity=Decimal("10000000"),
+        realized_pnl=Decimal("0"),
+        unrealized_pnl=Decimal("0"),
+        total_exposure=Decimal("1000000"),
+        position_count=1,
+        peak_equity=Decimal("11000000"),
+        drawdown=Decimal("0.09"),
+    )
+    # 종목당 상한 20% * 0.5 = 10% = 1,000,000원 -> 10,000원 100주
+    dec = rm.evaluate(
+        _request(
+            order=ProposedOrder(
+                symbol="005930",
+                side=Side.BUY,
+                quantity=Decimal("150"),
+                estimated_price=Decimal("10000"),
+                current_symbol_exposure=Decimal("0"),
+            ),
+            portfolio=dd_port,
+        )
+    )
+    assert dec.decision == RiskDecisionType.REDUCE
+    assert dec.approved_quantity == Decimal("100")
+
+
+def test_participation_limit_fail_closed_on_missing_or_zero_adtv() -> None:
+    """옵션 B: max_participation_pct 설정 시 adtv_20 결측/0은 차단, 양수는 정수주 절삭."""
+    rm = RiskManager(
+        config=RiskConfig(
+            max_position_pct=Decimal("1.0"),
+            max_order_pct=Decimal("1.0"),
+            max_total_invested_pct=Decimal("1.0"),
+            min_cash_pct=Decimal("0.0"),
+            max_participation_pct=Decimal("0.005"),
+            fail_closed_on_missing_adtv=True,
+        )
+    )
+    port = _portfolio(equity=10000000, cash=10000000, invested=0, positions=0)
+    # 결측(None) -> 차단
+    miss_dec = rm.evaluate(
+        _request(
+            order=_order(quantity=10, price=10000),
+            portfolio=port,
+            market=MarketSnapshot(symbol="005930", last_price=Decimal("10000"), adtv_20=None),
+        )
+    )
+    assert miss_dec.decision == RiskDecisionType.REJECT
+    assert any(r.code == "MISSING_OR_ZERO_ADTV" for r in miss_dec.reasons)
+
+    # 유효 거래대금 100,000,000원 * 0.5% = 500,000원 -> 10,000원 50주
+    ok_dec = rm.evaluate(
+        _request(
+            order=_order(quantity=80, price=10000),
+            portfolio=port,
+            market=MarketSnapshot(
+                symbol="005930", last_price=Decimal("10000"), adtv_20=Decimal("100000000")
+            ),
+        )
+    )
+    assert ok_dec.decision == RiskDecisionType.REDUCE
+    assert ok_dec.approved_quantity == Decimal("50")
+
+
+def test_sector_limit_pct_max_positions_and_unknown_bucket() -> None:
+    """섹터 비중 상한, 최대 섹터 종목 수, 미분류('')의 UNKNOWN 버킷 합산을 강제한다."""
+    rm = RiskManager(
+        config=RiskConfig(
+            max_position_pct=Decimal("0.50"),
+            max_order_pct=Decimal("0.50"),
+            max_total_invested_pct=Decimal("1.00"),
+            min_cash_pct=Decimal("0.0"),
+            max_sector_pct=Decimal("0.35"),
+            max_sector_positions=2,
+        )
+    )
+    port = PortfolioSnapshot(
+        timestamp=NOW,
+        cash=Decimal("7000000"),
+        equity=Decimal("10000000"),
+        realized_pnl=Decimal("0"),
+        unrealized_pnl=Decimal("0"),
+        total_exposure=Decimal("3000000"),
+        position_count=2,
+        peak_equity=Decimal("10000000"),
+        drawdown=Decimal("0"),
+        sector_exposures={"IT": Decimal("2000000"), "UNKNOWN": Decimal("1000000")},
+        sector_counts={"IT": 1, "UNKNOWN": 2},
+    )
+    # IT 잔여 한도: 3,500,000 - 2,000,000 = 1,500,000원 -> 10,000원 150주
+    it_dec = rm.evaluate(
+        _request(
+            order=ProposedOrder(
+                symbol="000660",
+                side=Side.BUY,
+                quantity=300,
+                estimated_price=Decimal("10000"),
+                current_symbol_exposure=Decimal("0"),
+                sector="IT",
+            ),
+            portfolio=port,
+        )
+    )
+    assert it_dec.decision == RiskDecisionType.REDUCE
+    assert it_dec.approved_quantity == Decimal("150")
+
+    # sector="" -> "UNKNOWN" 버킷 매핑 -> 이미 2종목이라 MAX_SECTOR_POSITIONS 차단
+    unk_dec = rm.evaluate(
+        _request(
+            order=ProposedOrder(
+                symbol="999999",
+                side=Side.BUY,
+                quantity=50,
+                estimated_price=Decimal("10000"),
+                current_symbol_exposure=Decimal("0"),
+                sector="",
+            ),
+            portfolio=port,
+        )
+    )
+    assert unk_dec.decision == RiskDecisionType.REJECT
+    assert any(r.code == "MAX_SECTOR_POSITIONS" for r in unk_dec.reasons)
+

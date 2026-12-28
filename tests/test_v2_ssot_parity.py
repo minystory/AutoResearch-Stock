@@ -33,6 +33,7 @@ from trading_engine.features.engine import FeatureEngine
 from trading_engine.portfolio.portfolio_manager import (
     PortfolioManager as EnginePortfolioManager,
 )
+from trading_engine.risk.position_sizer import build_target_weights
 from trading_engine.risk.risk_manager import RiskManager
 from trading_engine.risk.risk_models import RiskConfig
 from trading_engine.strategy.candidate_ranker import CandidateRanker
@@ -46,9 +47,11 @@ from trading_engine.strategy.models import MarketState, SignalAction
 from trading_engine.strategy.universe_selector import (
     CciTunedUniverseSelector,
     FundamentalSnapshot,
+    SelectionResult,
     SelectorPanelCache,
 )
 from trading_engine.strategy_def.loader import (
+    build_risk_config_from_definition,
     load_strategy_definition,
     strategy_definition_from_dict,
 )
@@ -775,3 +778,183 @@ class TestQualityUptrendRebalanceBreakoutParity:
             if sig.action == SignalAction.BUY:
                 assert dec.reason.startswith("breakout_20:")
                 assert dec.intent is not None and dec.intent.quantity > 0
+
+
+class TestSizingAndExtendedRiskParity:
+    def test_portfolio_cap_only_participation_sector_dd_and_sod_zero_diff(
+        self, tmp_path: Path
+    ) -> None:
+        """참여율 Fail-Closed + 섹터 + 낙폭 + atr_inv_vol + SOD가 백테스트/실전 0-diff."""
+        defn = strategy_definition_from_dict(
+            {
+                "strategy_id": "sizing_risk_parity",
+                "version": "1.0.0",
+                "strategy_kind": "quality_uptrend_rebalance",
+                "sizing": {
+                    "mode": "equal_slot",
+                    "regime_scaling_mode": "portfolio_cap_only",
+                    "slot_count": 3,
+                    "max_position_pct": 0.25,
+                    "max_order_pct": 0.25,
+                    "max_total_invested_pct": 1.0,
+                    "min_cash_pct": 0.0,
+                    "max_daily_loss_pct": 0.03,
+                    "max_participation_pct": 0.01,
+                    "fail_closed_on_missing_adtv": True,
+                    "dd_throttle_pct": 0.08,
+                    "dd_throttle_scale": 0.5,
+                    "dd_halt_pct": 0.15,
+                    "max_sector_pct": 0.35,
+                    "max_sector_positions": 2,
+                },
+                "rebalance": {
+                    "cadence_bars": 2,
+                    "no_trade_band": 0.01,
+                    "cost_buffer_pct": 0.0,
+                    "weight_mode": "atr_inv_vol",
+                },
+            }
+        )
+        store = OrderStore(tmp_path / "sr_parity.db")
+        broker = AsyncMock()
+        broker.is_paper = True
+        adapter = V2StrategyAdapter(
+            defn,
+            order_store=store,
+            bridge=LiveExecutionBridge(broker),
+            broker=broker,
+            account_type_override="paper",
+        )
+
+        # 1) SOD 일일 손실 한도 초과 시 실전 어댑터 매수 차단 확인
+        adapter.set_start_of_day_equity(Decimal("10000000"))
+        ts0 = datetime(2023, 6, 15, tzinfo=UTC)
+        ts1 = datetime(2023, 6, 16, tzinfo=UTC)
+        blocked = adapter.evaluate_symbol(
+            symbol="005930",
+            ts=ts0,
+            market_state=MarketState.TREND_UP,
+            forced_reduce_pct=0.0,
+            exposure_scale=1.0,
+            features={"cci_fast": 50.0, "cci_slow": 20.0},
+            current_price=10000.0,
+            equity=Decimal("9600000"),
+            cash=Decimal("9600000"),
+            adtv_20=500_000_000.0,
+            atr_pct=0.02,
+            sector="IT",
+        )
+        assert blocked.action == SignalAction.HOLD
+
+        # 2) DD Halt 도달 시 리밸런싱 신규 BUY 전량 차단 확인
+        adapter.set_start_of_day_equity(None)
+        sel = SelectionResult(
+            timestamp=ts0,
+            stage1_symbols=["005930", "000660", "035420"],
+            stage2_symbols=["005930", "000660", "035420"],
+            ranked_symbols=["005930", "000660", "035420"],
+            rejection_counts={},
+        )
+
+        def get_bar(sym: str, ts: datetime) -> ExecutionBar:
+            return ExecutionBar(
+                symbol=sym,
+                timestamp=ts,
+                open=Decimal("10000"),
+                high=Decimal("10000"),
+                low=Decimal("10000"),
+                close=Decimal("10000"),
+                volume=Decimal("100000"),
+            )
+
+        adtv_map: dict[str, Decimal | None] = {
+            "005930": Decimal("500000000"),
+            "000660": Decimal("500000000"),
+            "035420": None,
+        }
+        sector_map = {"005930": "IT", "000660": "IT", "035420": "AUTO"}
+        atr_map: dict[str, float | None] = {
+            "005930": 0.02,
+            "000660": 0.04,
+            "035420": 0.02,
+        }
+
+        halt_decs = adapter.evaluate_rebalance(
+            ts=ts0,
+            selection=sel,
+            market_state=MarketState.TREND_UP,
+            forced_reduce_pct=0.0,
+            exposure_scale=1.0,
+            allow_new_entry=True,
+            equity=Decimal("8500000"),
+            cash=Decimal("8500000"),
+            positions=[],
+            get_bar=get_bar,
+            drawdown=Decimal("0.15"),
+            peak_equity=Decimal("10000000"),
+            adtv_map=adtv_map,
+            sector_map=sector_map,
+            atr_map=atr_map,
+        )
+        assert halt_decs == []
+
+        # 3) BacktestEngine vs V2StrategyAdapter (atr_inv_vol + 섹터 + ADTV 결측 차단) 0-diff
+        bt_pm = EnginePortfolioManager(Decimal("10000000"))
+        bt_engine = BacktestEngine(
+            BacktestConfig(initial_capital=Decimal("10000000"), start_date=ts0, end_date=ts1),
+            bt_pm,
+            ExecutionSimulator(CostModel(fee_rate=Decimal("0"), slippage_rate=Decimal("0"))),
+            RiskManager(config=build_risk_config_from_definition(defn)),
+        )
+        bt_engine.run(
+            timeline=[ts0, ts1],
+            get_bar=get_bar,
+            get_target_weights=lambda _ts, snap, _r: build_target_weights(
+                sel.ranked_symbols,
+                weight_mode=defn.rebalance.weight_mode,
+                atr_map=atr_map,
+                min_stop_pct=defn.sizing.min_stop_pct,
+                max_position_pct=defn.sizing.max_position_pct,
+                min_cash_pct=defn.sizing.min_cash_pct,
+                drawdown=snap.drawdown,
+                dd_throttle_pct=defn.sizing.dd_throttle_pct,
+                dd_throttle_scale=defn.sizing.dd_throttle_scale,
+                dd_halt_pct=defn.sizing.dd_halt_pct,
+            ),
+            rebalance_config=rebalance_config_from_definition(defn.rebalance),
+            get_uptrend_symbols=lambda _ts: set(sel.stage2_symbols),
+            get_sector=lambda sym: sector_map.get(sym, ""),
+            get_adtv_20=lambda sym, _ts: adtv_map.get(sym),
+        )
+
+        live_pm = EnginePortfolioManager(Decimal("10000000"))
+        live_sim = ExecutionSimulator(CostModel(fee_rate=Decimal("0"), slippage_rate=Decimal("0")))
+        live_decs = adapter.evaluate_rebalance(
+            ts=ts0,
+            selection=sel,
+            market_state=MarketState.TREND_UP,
+            forced_reduce_pct=0.0,
+            exposure_scale=1.0,
+            allow_new_entry=True,
+            equity=Decimal("10000000"),
+            cash=Decimal("10000000"),
+            positions=[],
+            get_bar=get_bar,
+            adtv_map=adtv_map,
+            sector_map=sector_map,
+            atr_map=atr_map,
+        )
+        for dec in live_decs:
+            assert dec.intent is not None
+            _st, fill, _ = live_sim.execute(dec.intent, get_bar(dec.symbol, ts1))
+            assert fill is not None
+            live_pm.apply_buy(fill)
+
+        live_qty = {p.symbol: p.quantity for p in live_pm.get_positions()}
+        bt_qty = {p.symbol: p.quantity for p in bt_pm.get_positions()}
+        assert live_qty == bt_qty
+        assert "035420" not in live_qty
+        assert live_qty["005930"] == Decimal("250")
+        assert live_qty["000660"] == Decimal("100")
+        assert live_qty["005930"] + live_qty["000660"] <= Decimal("350")
+

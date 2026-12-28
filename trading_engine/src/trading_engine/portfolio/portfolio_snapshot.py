@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 
@@ -23,3 +23,5 @@ class PortfolioSnapshot:
     position_count: int
     peak_equity: Decimal
     drawdown: Decimal
+    sector_exposures: dict[str, Decimal] = field(default_factory=dict)
+    sector_counts: dict[str, int] = field(default_factory=dict)

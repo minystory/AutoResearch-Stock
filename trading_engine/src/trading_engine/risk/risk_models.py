@@ -32,6 +32,7 @@ class ProposedOrder:
     strategy_id: str = ""
     timestamp: datetime | None = None
     current_symbol_exposure: Money | None = None
+    sector: str = ""
 
 
 @dataclass
@@ -44,13 +45,14 @@ class MarketSnapshot:
     average_volume: Money = Decimal("0")
     volatility: Money | None = None
     market_status: str = "NORMAL"
+    adtv_20: Money | None = None
 
 
 @dataclass
 class RiskConfig:
     """위험 관리 설정 (04_RISK_MANAGER §11).
 
-    모든 값은 Decimal. 초기 버전: 단순 고정 한도.
+    모든 금액·비율 값은 Decimal. 확장 방어막 한도는 기본값 None(비활성)으로 0-diff 유지.
     """
 
     max_position_pct: Money = Decimal("0.20")
@@ -59,6 +61,13 @@ class RiskConfig:
     max_positions: int = 10
     max_daily_loss_pct: Money = Decimal("0.03")
     max_order_pct: Money = Decimal("0.10")
+    max_participation_pct: Money | None = None
+    fail_closed_on_missing_adtv: bool = True
+    dd_throttle_pct: Money | None = None
+    dd_throttle_scale: Money = Decimal("0.5")
+    dd_halt_pct: Money | None = None
+    max_sector_pct: Money | None = None
+    max_sector_positions: int | None = None
 
 
 @dataclass

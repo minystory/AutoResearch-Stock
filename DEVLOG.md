@@ -2,6 +2,24 @@
 
 ---
 
+## [2026-12-28] 작업자: AI Agent — Stage 5 사이징 & 리스크(SSOT PositionSizer + 확장 방어막 + 옵션 B Fail-Closed) 구현 및 정합성 검증
+
+### 변경 파일
+- `trading_engine/src/trading_engine/risk/position_sizer.py` (신규) — `SizingInput`, `compute_entry_quantity()`(`fixed_qty`/`equal_slot`/`atr_risk_budget`, `regime_scaling_mode="legacy_double_scale"|"portfolio_cap_only"`, `fail_closed_on_missing_adtv=True` 옵션 B), `build_target_weights()`(`equal`/`atr_inv_vol` 역변동성 가중 + `dd_throttle`/`dd_halt` 연동) 구현
+- `trading_engine/src/trading_engine/strategy_def/schemas.py`, `trading_engine/src/trading_engine/strategy_def/loader.py` — `SizingParameters`(`regime_scaling_mode`, `cost_buffer_pct`, `fixed_qty`, `max_order_pct`, `max_daily_loss_pct`, `gap_emergency_stop_pct`, `max_participation_pct`, `fail_closed_on_missing_adtv`, `dd_throttle_pct`, `dd_throttle_scale`, `dd_halt_pct`, `max_sector_pct`, `max_sector_positions`), `RebalanceDefinition.weight_mode`, `build_risk_config_from_definition()` 추가
+- `trading_engine/src/trading_engine/risk/risk_models.py`, `risk_calculations.py`, `risk_manager.py`, `portfolio_snapshot.py` — `ProposedOrder.sector`, `MarketSnapshot.adtv_20`, `PortfolioSnapshot.sector_exposures/counts`, `RiskManager` 유동성 참여율(옵션 B 결측/0 이하 Fail-Closed)·낙폭 디리스킹(`dd_throttle` 연동 축소)/중단(`DRAWDOWN_HALT`, `SELL` 허용)·섹터 상한(`UNKNOWN` 버킷 합산 + `_floor_qty`) 추가 (신규 한도 기본값 `None`으로 기존 `0-diff` 유지)
+- `trading_engine/src/trading_engine/backtest/engine.py`, `rebalance.py`, `trading_engine/scripts/run_cci_tuned_study.py`, `src/executor/v2_strategy_adapter.py` — `get_adtv_20`/`get_sector`/`cost_buffer_pct`/`gap_emergency_stop_pct` 연동, 리밸런싱 `_ProjectedState` 섹터 누적 추적, `V2StrategyAdapter.set_start_of_day_equity()` 및 `drawdown`/`adtv_map`/`sector_map`/`atr_map` 배선, `STAGE2_PASSED_WHITELIST` 빈 상태(`PAPER_ONLY`) 유지
+- `trading_engine/tests/test_position_sizer.py` (신규), `test_risk.py`, `test_rebalance_engine.py`, `tests/test_v2_ssot_parity.py` — TDD RED→GREEN 단위 테스트 10건 + `BacktestEngine` vs `V2StrategyAdapter` 확장 방어막/사이저 `0-diff` 패리티 테스트 1건 추가
+
+### 검증 및 거버넌스
+- [x] `ruff check --no-cache` (수정·신규 대상 파일): **All checks passed!**
+- [x] `mypy --ignore-missing-imports --no-incremental` (수정·신규 src·스크립트 13파일): **Success: no issues found in 13 source files**
+- [x] `pytest tests/test_v2_ssot_parity.py tests/test_no_legacy_rule_engine_in_live.py -q --no-cov`: **14 passed**
+- [x] `pytest trading_engine/tests -q --no-cov`: **325 passed**
+- [x] 보호 파일(`docs/research/experiment_ledger.jsonl`, `cci_tuned_fr_b60_defensive.json`, `cci_tuned_fr_b60_tp1_trail.json`, `src/regime/core_regime.py`, `src/rule_engine/`, `src/broker/`) **0줄 변경**, `OOS(2024+)` 미열람
+
+---
+
 ## [2026-12-28] 작업자: AI Agent — 우량·우상향·횡단면 랭킹·돌파·2-Pass 리밸런싱 백테스트/실전 SSOT 통합 및 정합성 검증
 
 ### 변경 파일

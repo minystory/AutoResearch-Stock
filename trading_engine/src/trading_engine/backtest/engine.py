@@ -147,6 +147,9 @@ class BacktestEngine:
         rebalance_config: RebalanceConfig | None = None,
         is_rebalance_day: Callable[[datetime, int], bool] | None = None,
         get_uptrend_symbols: Callable[[datetime], AbstractSet[str]] | None = None,
+        get_adtv_20: Callable[[str, datetime], Decimal | None] | None = None,
+        get_sector: Callable[[str], str] | None = None,
+        cost_buffer_pct: Decimal = Decimal("0.003"),
     ) -> BacktestResult:
         if max_open_gap_pct is not None and max_open_gap_pct < Decimal("0"):
             raise ValueError(f"max_open_gap_pct는 0 이상이어야 합니다: {max_open_gap_pct}")
@@ -264,6 +267,8 @@ class BacktestEngine:
                                     if get_uptrend_symbols is not None
                                     else None
                                 ),
+                                get_sector=get_sector,
+                                get_adtv_20=get_adtv_20,
                             ),
                             pending_orders=pending_orders,
                             daily_universe_counts=daily_universe_counts,
@@ -293,8 +298,16 @@ class BacktestEngine:
                 )
                 daily_universe_counts.append(len(candidate_symbols))
                 reserved_cash = Decimal("0")
+                reserved_sec_exp: dict[str, Decimal] = {}
+                reserved_sec_cnt: dict[str, int] = {}
                 daily_new_entries = 0
                 daily_buy_signals = 0
+                track_sectors = (
+                    get_sector is not None
+                    or self._risk.config.max_sector_pct is not None
+                    or self._risk.config.max_sector_positions is not None
+                )
+                unit_buf = Decimal("1") + cost_buffer_pct
 
                 for symbol in candidate_symbols:
                     if symbol in pending_sell_symbols or symbol in pending_buy_symbols:
@@ -322,6 +335,23 @@ class BacktestEngine:
 
                     bar = get_bar(symbol, ts)
                     base_snap = self._portfolio.snapshot(ts)
+                    sec_exp: dict[str, Decimal] = {}
+                    sec_cnt: dict[str, int] = {}
+                    if track_sectors:
+                        for p in self._portfolio.get_positions():
+                            if p.quantity <= 0:
+                                continue
+                            s_raw = get_sector(p.symbol) if get_sector is not None else ""
+                            s_key = s_raw.strip() or "UNKNOWN"
+                            sec_exp[s_key] = (
+                                sec_exp.get(s_key, Decimal("0")) + p.quantity * p.current_price
+                            )
+                            sec_cnt[s_key] = sec_cnt.get(s_key, 0) + 1
+                        for s_key, add_v in reserved_sec_exp.items():
+                            sec_exp[s_key] = sec_exp.get(s_key, Decimal("0")) + add_v
+                        for s_key, add_c in reserved_sec_cnt.items():
+                            sec_cnt[s_key] = sec_cnt.get(s_key, 0) + add_c
+
                     eff_cash = max(Decimal("0"), base_snap.cash - reserved_cash)
                     eff_snap = PortfolioSnapshot(
                         timestamp=base_snap.timestamp,
@@ -334,6 +364,8 @@ class BacktestEngine:
                         + (len(pending_buy_symbols) if enhanced_mode else 0),
                         peak_equity=base_snap.peak_equity,
                         drawdown=base_snap.drawdown,
+                        sector_exposures=sec_exp,
+                        sector_counts=sec_cnt,
                     )
 
                     if get_order_qty is not None:
@@ -371,6 +403,8 @@ class BacktestEngine:
                         if (enhanced_mode and existing_pos is not None)
                         else (Decimal("0") if enhanced_mode else None)
                     )
+                    sym_sector = get_sector(symbol) if get_sector is not None else ""
+                    sym_adtv = get_adtv_20(symbol, ts) if get_adtv_20 is not None else None
                     decision = self._risk.evaluate(
                         RiskCheckRequest(
                             order=ProposedOrder(
@@ -379,9 +413,12 @@ class BacktestEngine:
                                 quantity=base_qty,
                                 estimated_price=est_price,
                                 current_symbol_exposure=sym_exposure,
+                                sector=sym_sector,
                             ),
                             portfolio=_to_risk_snapshot(eff_snap),
-                            market=MarketSnapshot(symbol=symbol, last_price=bar.close),
+                            market=MarketSnapshot(
+                                symbol=symbol, last_price=bar.close, adtv_20=sym_adtv
+                            ),
                             risk_config=self._risk.config,
                         )
                     )
@@ -396,7 +433,14 @@ class BacktestEngine:
                                 side=Side.BUY,
                                 quantity=approved_qty,
                             )
-                            reserved_cash += approved_qty * est_price * Decimal("1.003")
+                            reserved_cash += approved_qty * est_price * unit_buf
+                            if track_sectors:
+                                s_key = sym_sector.strip() or "UNKNOWN"
+                                reserved_sec_exp[s_key] = (
+                                    reserved_sec_exp.get(s_key, Decimal("0"))
+                                    + approved_qty * est_price
+                                )
+                                reserved_sec_cnt[s_key] = reserved_sec_cnt.get(s_key, 0) + 1
                         pending_buy_symbols.add(symbol)
                         pending_orders.append(order)
                         daily_new_entries += 1

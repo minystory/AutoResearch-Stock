@@ -22,7 +22,6 @@ import pandas as pd
 from trading_engine.backtest.rebalance import (
     RebalanceConfig,
     RebalanceRequest,
-    build_equal_target_weights,
     plan_rebalance_orders,
     rebalance_config_from_definition,
 )
@@ -35,12 +34,16 @@ from trading_engine.execution.live_bridge import (
 )
 from trading_engine.portfolio.portfolio_snapshot import PortfolioSnapshot
 from trading_engine.portfolio.position import Position
+from trading_engine.risk.position_sizer import (
+    SizingInput,
+    build_target_weights,
+    compute_entry_quantity,
+)
 from trading_engine.risk.risk_manager import RiskManager
 from trading_engine.risk.risk_models import (
     MarketSnapshot,
     ProposedOrder,
     RiskCheckRequest,
-    RiskConfig,
 )
 from trading_engine.strategy.candidate_ranker import CandidateRanker
 from trading_engine.strategy.cci_tuned import create_strategy_for_definition
@@ -53,7 +56,10 @@ from trading_engine.strategy.universe_selector import (
     SelectionResult,
     SelectorPanelCache,
 )
-from trading_engine.strategy_def.loader import strategy_definition_fingerprint
+from trading_engine.strategy_def.loader import (
+    build_risk_config_from_definition,
+    strategy_definition_fingerprint,
+)
 from trading_engine.strategy_def.schemas import StrategyDefinition
 
 from src.core.settings import get_settings
@@ -174,20 +180,15 @@ class V2StrategyAdapter:
         self._store = order_store
         self._bridge = bridge
         self._strategy = create_strategy_for_definition(definition)
-        s = definition.sizing
-        self._risk = RiskManager(
-            config=RiskConfig(
-                max_position_pct=Decimal(str(s.max_position_pct)),
-                max_order_pct=Decimal(str(s.max_position_pct)),
-                max_total_invested_pct=Decimal(str(s.max_total_invested_pct)),
-                min_cash_pct=Decimal(str(s.min_cash_pct)),
-                max_positions=s.slot_count,
-            )
-        )
+        self._risk = RiskManager(config=build_risk_config_from_definition(definition))
 
     @property
     def fingerprint(self) -> str:
         return self._fingerprint
+
+    def set_start_of_day_equity(self, equity: Decimal | None) -> None:
+        """일일 손실 한도 검사용 장 시작 기준 자산을 설정한다."""
+        self._risk.set_start_of_day_equity(equity)
 
     def evaluate_regime(
         self,
@@ -225,28 +226,23 @@ class V2StrategyAdapter:
         atr_pct: float | None,
         adtv_20: float | None,
         exposure_scale: float,
+        current_total_exposure: Decimal = Decimal("0"),
     ) -> Decimal:
-        """유일한 주문 수량 결정권자: ATR 리스크 예산 -> trading_engine.RiskManager 검증."""
-        if price <= 0 or equity <= 0 or exposure_scale <= 0:
-            return Decimal("0")
-        s = self._def.sizing
-        c = self._def.cci_tuning
-        u = self._def.universe
-        has_valid_atr = atr_pct is not None and math.isfinite(atr_pct) and atr_pct > 0
-        atr_eff = atr_pct if (has_valid_atr and atr_pct is not None) else s.min_stop_pct
-        stop_dist = max(c.atr_stop_mult * atr_eff, s.min_stop_pct)
-        target_budget = equity * Decimal(str(s.risk_per_trade_pct / stop_dist))
-        max_pos_budget = equity * Decimal(str(s.max_position_pct))
-        max_cash_budget = max(Decimal("0"), cash - equity * Decimal(str(s.min_cash_pct)))
-        part_cap = (
-            Decimal(str(adtv_20 * u.participation_cap))
-            if adtv_20 is not None and math.isfinite(adtv_20) and adtv_20 > 0
-            else max_pos_budget
+        """유일한 주문 수량 결정권자: SSOT PositionSizer -> trading_engine.RiskManager 검증."""
+        return compute_entry_quantity(
+            SizingInput(
+                equity=equity,
+                cash=cash,
+                price=price,
+                sizing=self._def.sizing,
+                cci_atr_stop_mult=self._def.cci_tuning.atr_stop_mult,
+                participation_cap=self._def.universe.participation_cap,
+                atr_pct=atr_pct,
+                adtv_20=adtv_20,
+                exposure_scale=exposure_scale,
+                current_total_exposure=current_total_exposure,
+            )
         )
-        scale = Decimal(str(min(1.0, max(0.0, exposure_scale))))
-        budget = min(target_budget, max_pos_budget, part_cap, max_cash_budget) * scale
-        qty = int(budget / (price * Decimal("1.003")))
-        return Decimal(max(0, qty))
 
     def evaluate_symbol(  # noqa: PLR0911, PLR0912, PLR0913
         self,
@@ -268,6 +264,12 @@ class V2StrategyAdapter:
         atr_pct: float | None = None,
         allow_new_buy: bool = True,
         position_count: int = 0,
+        sector: str = "",
+        drawdown: Decimal = Decimal("0"),
+        peak_equity: Decimal | None = None,
+        sector_exposures: Mapping[str, Decimal] | None = None,
+        sector_counts: Mapping[str, int] | None = None,
+        current_total_exposure: Decimal | None = None,
     ) -> AdapterDecision:
         """단일 종목에 대해 V2 SSOT 전략 + RiskManager 기반 결정을 산출."""
         as_of = ts.date()
@@ -400,6 +402,11 @@ class V2StrategyAdapter:
             )
 
         if sig.action == SignalAction.BUY and position_qty <= 0 and ref_px > 0:
+            total_exp = (
+                current_total_exposure
+                if current_total_exposure is not None
+                else max(Decimal("0"), equity - cash)
+            )
             base_qty = self._compute_atr_risk_qty(
                 equity=equity,
                 cash=cash,
@@ -407,23 +414,29 @@ class V2StrategyAdapter:
                 atr_pct=atr_pct,
                 adtv_20=adtv_20,
                 exposure_scale=exposure_scale,
+                current_total_exposure=total_exp,
             )
             if base_qty <= 0:
                 return AdapterDecision(
                     symbol, as_of, SignalAction.HOLD, "zero_sized_qty", market_state
                 )
-            from trading_engine.portfolio.portfolio_snapshot import PortfolioSnapshot  # noqa: PLC0415
-
+            adtv_dec = (
+                Decimal(str(adtv_20))
+                if adtv_20 is not None and math.isfinite(adtv_20)
+                else None
+            )
             snap = PortfolioSnapshot(
                 timestamp=ts,
                 cash=cash,
                 equity=equity,
                 realized_pnl=Decimal("0"),
                 unrealized_pnl=Decimal("0"),
-                total_exposure=max(Decimal("0"), equity - cash),
+                total_exposure=total_exp,
                 position_count=position_count,
-                peak_equity=equity,
-                drawdown=Decimal("0"),
+                peak_equity=peak_equity if peak_equity is not None else equity,
+                drawdown=drawdown,
+                sector_exposures=dict(sector_exposures) if sector_exposures is not None else {},
+                sector_counts=dict(sector_counts) if sector_counts is not None else {},
             )
             chk = self._risk.evaluate(
                 RiskCheckRequest(
@@ -433,9 +446,10 @@ class V2StrategyAdapter:
                         quantity=base_qty,
                         estimated_price=ref_px,
                         current_symbol_exposure=Decimal("0"),
+                        sector=sector,
                     ),
                     portfolio=snap,
-                    market=MarketSnapshot(symbol=symbol, last_price=ref_px),
+                    market=MarketSnapshot(symbol=symbol, last_price=ref_px, adtv_20=adtv_dec),
                     risk_config=self._risk.config,
                 )
             )
@@ -505,6 +519,11 @@ class V2StrategyAdapter:
         get_bar: Callable[[str, datetime], ExecutionBar],
         rebalance_config: RebalanceConfig | None = None,
         allow_new_buy: bool = True,
+        drawdown: Decimal = Decimal("0"),
+        peak_equity: Decimal | None = None,
+        adtv_map: Mapping[str, Decimal | None] | None = None,
+        sector_map: Mapping[str, str] | None = None,
+        atr_map: Mapping[str, float | None] | None = None,
     ) -> list[AdapterDecision]:
         """SSOT 2-Pass 정기 리밸런싱 주문을 실전 AdapterDecision 목록(SELL 먼저)으로 산출."""
         as_of = ts.date()
@@ -538,18 +557,33 @@ class V2StrategyAdapter:
         eligible_ranked = [
             sym for sym in selection.ranked_symbols if sym not in active_lockouts
         ]
-        target_weights = build_equal_target_weights(
+        s = self._def.sizing
+        target_weights = build_target_weights(
             eligible_ranked,
+            weight_mode=self._def.rebalance.weight_mode,
+            atr_map=atr_map,
+            min_stop_pct=s.min_stop_pct,
             max_gross_exposure=exposure_scale,
             allow_new_entry=allow_new_entry,
-            max_position_pct=self._def.sizing.max_position_pct,
-            min_cash_pct=self._def.sizing.min_cash_pct,
+            max_position_pct=s.max_position_pct,
+            min_cash_pct=s.min_cash_pct,
+            drawdown=drawdown,
+            dd_throttle_pct=s.dd_throttle_pct,
+            dd_throttle_scale=s.dd_throttle_scale,
+            dd_halt_pct=s.dd_halt_pct,
         )
         total_exposure = Decimal("0")
+        sec_exp: dict[str, Decimal] = {}
+        sec_cnt: dict[str, int] = {}
         for sym, pos in pos_by_sym.items():
             bar = get_bar(sym, ts)
             px = bar.close if bar.close > 0 else pos.current_price
-            total_exposure += pos.quantity * px
+            pos_val = pos.quantity * px
+            total_exposure += pos_val
+            if sector_map is not None:
+                sec_key = sector_map.get(sym, "").strip() or "UNKNOWN"
+                sec_exp[sec_key] = sec_exp.get(sec_key, Decimal("0")) + pos_val
+                sec_cnt[sec_key] = sec_cnt.get(sec_key, 0) + 1
         snap = PortfolioSnapshot(
             timestamp=ts,
             cash=cash,
@@ -558,10 +592,13 @@ class V2StrategyAdapter:
             unrealized_pnl=Decimal("0"),
             total_exposure=total_exposure,
             position_count=len(pos_by_sym),
-            peak_equity=equity,
-            drawdown=Decimal("0"),
+            peak_equity=peak_equity if peak_equity is not None else equity,
+            drawdown=drawdown,
+            sector_exposures=sec_exp,
+            sector_counts=sec_cnt,
         )
         reb_cfg = rebalance_config or rebalance_config_from_definition(self._def.rebalance)
+        adtv_cb = (lambda sym, _ts: adtv_map.get(sym)) if adtv_map is not None else None
         plan = plan_rebalance_orders(
             RebalanceRequest(
                 ts=ts,
@@ -572,6 +609,8 @@ class V2StrategyAdapter:
                 risk_manager=self._risk,
                 config=reb_cfg,
                 uptrend_symbols=set(selection.stage2_symbols),
+                sector_map=sector_map,
+                get_adtv_20=adtv_cb,
             )
         )
         out: list[AdapterDecision] = []

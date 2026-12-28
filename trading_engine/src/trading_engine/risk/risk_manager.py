@@ -23,9 +23,12 @@ from trading_engine.common import Money, Side
 from trading_engine.risk.risk_calculations import (
     calculate_cash_limit,
     calculate_order_limit,
+    calculate_participation_limit,
     calculate_position_limit,
+    calculate_sector_limit,
     calculate_total_investment_limit,
     check_daily_loss,
+    resolve_drawdown_scale,
 )
 from trading_engine.risk.risk_models import (
     RiskCheckRequest,
@@ -85,13 +88,31 @@ class RiskManager:
         if not self._check_market(request, reasons):
             return self._reject(request, reasons)
 
-        # Stage 6: Daily Loss Limit (§15) — 신규 매수만 차단, 매도는 허용
-        if request.order.side == Side.BUY:  # noqa: SIM102
+        # Stage 6: Daily Loss Limit (§15) & Drawdown Halt — 신규 매수만 차단, 매도는 허용
+        dd_scale = Decimal("1")
+        if request.order.side == Side.BUY:
             if not self._check_daily_loss(request, reasons):
+                return self._reject(request, reasons)
+            dd_scale = resolve_drawdown_scale(
+                request.portfolio.drawdown,
+                dd_throttle_pct=self._config.dd_throttle_pct,
+                dd_throttle_scale=self._config.dd_throttle_scale,
+                dd_halt_pct=self._config.dd_halt_pct,
+            )
+            if dd_scale <= Decimal("0"):
+                reasons.append(
+                    RiskReason(
+                        code="DRAWDOWN_HALT",
+                        message="포트폴리오 낙폭 한도 도달 — 신규 매수 차단",
+                        severity="ERROR",
+                        value=request.portfolio.drawdown,
+                        limit=self._config.dd_halt_pct,
+                    )
+                )
                 return self._reject(request, reasons)
 
         # Stage 3~5, 7~8: 한도 계산
-        limits = self._calculate_limits(request, reasons)
+        limits = self._calculate_limits(request, reasons, dd_scale=dd_scale)
 
         # 수량 결정
         approved_qty = min(
@@ -101,6 +122,8 @@ class RiskManager:
             limits["order_limit_qty"],
             limits["total_invest_limit_qty"],
             limits["position_count_ok_qty"],
+            limits["participation_limit_qty"],
+            limits["sector_limit_qty"],
         )
 
         if approved_qty <= 0:
@@ -233,7 +256,11 @@ class RiskManager:
     # ------------------------------------------------------------------
 
     def _calculate_limits(
-        self, request: RiskCheckRequest, reasons: list[RiskReason]
+        self,
+        request: RiskCheckRequest,
+        reasons: list[RiskReason],
+        *,
+        dd_scale: Money = Decimal("1"),
     ) -> dict[str, Money]:
         order = request.order
         portfolio = request.portfolio
@@ -249,41 +276,33 @@ class RiskManager:
                 "order_limit_qty": order.quantity,
                 "total_invest_limit_qty": order.quantity,
                 "position_count_ok_qty": order.quantity,
+                "participation_limit_qty": order.quantity,
+                "sector_limit_qty": order.quantity,
             }
 
-        # 매수 주문: 전체 한도 적용
-        # Cash limit
-        cash_available = calculate_cash_limit(
-            portfolio.cash, cfg.min_cash_pct, equity
-        )
+        # 매수 주문: 전체 한도 적용 (낙폭 감속 시 position/order/total/sector 상한 연동 축소)
+        cash_available = calculate_cash_limit(portfolio.cash, cfg.min_cash_pct, equity)
         cash_limit_qty = _floor_qty(cash_available, order.estimated_price)
 
-        # Position limit (§10): 종목별 보유액이 전달되면 해당 종목 기준으로 한도를 계산한다.
         current_pos_value = (
             order.current_symbol_exposure
             if order.current_symbol_exposure is not None
             else portfolio.total_exposure
         )
         pos_remaining = calculate_position_limit(
-            equity, current_pos_value, cfg.max_position_pct
+            equity, current_pos_value, cfg.max_position_pct * dd_scale
         )
         position_limit_qty = _floor_qty(pos_remaining, order.estimated_price)
 
-        # Order size limit (§16)
-        order_cap = calculate_order_limit(equity, cfg.max_order_pct)
+        order_cap = calculate_order_limit(equity, cfg.max_order_pct * dd_scale)
         order_limit_qty = _floor_qty(order_cap, order.estimated_price)
 
-        # Total investment limit (§13)
         total_remaining = calculate_total_investment_limit(
-            equity, portfolio.total_exposure, cfg.max_total_invested_pct
+            equity, portfolio.total_exposure, cfg.max_total_invested_pct * dd_scale
         )
         total_invest_limit_qty = _floor_qty(total_remaining, order.estimated_price)
 
-        # Max position count (§14)
-        if (
-            portfolio.position_count >= cfg.max_positions
-            and order.side == Side.BUY
-        ):
+        if portfolio.position_count >= cfg.max_positions:
             reasons.append(
                 RiskReason(
                     code="MAX_POSITIONS",
@@ -295,13 +314,76 @@ class RiskManager:
         else:
             position_count_ok_qty = order.quantity
 
+        participation_limit_qty = self._calc_participation_limit_qty(request, reasons)
+        sector_limit_qty = self._calc_sector_limit_qty(request, reasons, dd_scale=dd_scale)
+
         return {
             "cash_limit_qty": cash_limit_qty,
             "position_limit_qty": position_limit_qty,
             "order_limit_qty": order_limit_qty,
             "total_invest_limit_qty": total_invest_limit_qty,
             "position_count_ok_qty": position_count_ok_qty,
+            "participation_limit_qty": participation_limit_qty,
+            "sector_limit_qty": sector_limit_qty,
         }
+
+    def _calc_participation_limit_qty(
+        self, request: RiskCheckRequest, reasons: list[RiskReason]
+    ) -> Money:
+        cfg = self._config
+        order = request.order
+        if cfg.max_participation_pct is None:
+            return order.quantity
+        adtv = request.market.adtv_20
+        if adtv is not None and adtv > Decimal("0"):
+            cap_val = calculate_participation_limit(adtv, cfg.max_participation_pct)
+            return _floor_qty(cap_val, order.estimated_price)
+        if adtv is not None or cfg.fail_closed_on_missing_adtv:
+            reasons.append(
+                RiskReason(
+                    code="MISSING_OR_ZERO_ADTV",
+                    message="거래대금(ADTV) 결측/0 이하 — 유동성 안전 차단",
+                    severity="WARN",
+                    value=adtv,
+                    limit=cfg.max_participation_pct,
+                )
+            )
+            return Decimal("0")
+        return order.quantity
+
+    def _calc_sector_limit_qty(
+        self,
+        request: RiskCheckRequest,
+        reasons: list[RiskReason],
+        *,
+        dd_scale: Money,
+    ) -> Money:
+        cfg = self._config
+        order = request.order
+        if cfg.max_sector_pct is None and cfg.max_sector_positions is None:
+            return order.quantity
+        sector_key = order.sector.strip() or "UNKNOWN"
+        is_new_symbol = (order.current_symbol_exposure or Decimal("0")) <= Decimal("0")
+        if (
+            cfg.max_sector_positions is not None
+            and is_new_symbol
+            and request.portfolio.sector_counts.get(sector_key, 0) >= cfg.max_sector_positions
+        ):
+            reasons.append(
+                RiskReason(
+                    code="MAX_SECTOR_POSITIONS",
+                    message=f"섹터 최대 종목 수 도달({sector_key}): {cfg.max_sector_positions}",
+                    severity="WARN",
+                )
+            )
+            return Decimal("0")
+        if cfg.max_sector_pct is not None:
+            curr_val = request.portfolio.sector_exposures.get(sector_key, Decimal("0"))
+            sec_rem = calculate_sector_limit(
+                request.portfolio.equity, curr_val, cfg.max_sector_pct * dd_scale
+            )
+            return _floor_qty(sec_rem, order.estimated_price)
+        return order.quantity
 
     # ------------------------------------------------------------------
     # Decision helpers

@@ -18,6 +18,8 @@ StrategyKind = Literal[
 ]
 TimingMode = Literal["a2_cross", "a2_confirm", "hook_rebound", "multi_cci_sync"]
 SizingMode = Literal["fixed_qty", "equal_slot", "atr_risk_budget"]
+RegimeScalingMode = Literal["legacy_double_scale", "portfolio_cap_only"]
+RebalanceWeightMode = Literal["equal", "atr_inv_vol"]
 RankReference = Literal["stage1", "stage2"]
 
 
@@ -141,17 +143,30 @@ class CciTuningParameters:
 
 @dataclass
 class SizingParameters:
-    """실제 투자자 관점 포지션 사이징 및 집중 한도 설정."""
+    """실제 투자자 관점 포지션 사이징 및 집중·리스크 한도 설정."""
 
     mode: SizingMode = "atr_risk_budget"
+    regime_scaling_mode: RegimeScalingMode = "legacy_double_scale"
     slot_count: int = 5
+    fixed_qty: int = 1
     risk_per_trade_pct: float = 0.01
     min_stop_pct: float = 0.02
+    cost_buffer_pct: float = 0.003
     max_position_pct: float = 0.20
+    max_order_pct: float | None = None
     max_total_invested_pct: float = 0.95
     min_cash_pct: float = 0.05
     max_daily_new_positions: int = 2
     max_open_gap_pct: float | None = None
+    max_daily_loss_pct: float | None = None
+    gap_emergency_stop_pct: float | None = None
+    max_participation_pct: float | None = None
+    fail_closed_on_missing_adtv: bool = True
+    dd_throttle_pct: float | None = None
+    dd_throttle_scale: float = 0.5
+    dd_halt_pct: float | None = None
+    max_sector_pct: float | None = None
+    max_sector_positions: int | None = None
 
 
 @dataclass
@@ -177,6 +192,7 @@ class RebalanceDefinition:
     protect_profitable_uptrend: bool = False
     trim_protected_above_max_pct: bool = True
     max_position_pct: float | None = None
+    weight_mode: RebalanceWeightMode = "equal"
 
 
 @dataclass
