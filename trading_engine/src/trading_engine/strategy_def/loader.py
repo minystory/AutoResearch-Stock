@@ -1140,6 +1140,7 @@ _LOCKOUT_EXIT_KEYWORDS = (
     "stale_loss_time_stop",
     "trend_break",
     "crisis_liquidation",
+    "gap_emergency_stop",
 )
 
 

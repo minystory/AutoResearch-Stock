@@ -73,9 +73,14 @@ from src.core.settings import get_settings
 from src.executor.circuit_breaker import CircuitBreaker
 from src.executor.idempotency import IdempotencyGuard, OrderKey
 from src.executor.kill_switch import KillSwitch
-from src.executor.order_store import OrderStore, StoredOrderState
+from src.executor.order_store import OrderStore, StoredOrder, StoredOrderState
 from src.executor.stop_retry import cancel_and_reprice_sell
-from src.regime.core_regime import CoreRegimeConfig, EngineRegime, evaluate_series
+from src.regime.core_regime import (
+    CoreRegimeConfig,
+    EngineRegime,
+    RegimeSnapshot,
+    evaluate_series,
+)
 
 logger = logging.getLogger("autoresearchstock.executor.v2_adapter")
 
@@ -281,6 +286,25 @@ class V2StrategyAdapter:
         """일일 손실 한도 검사용 장 시작 기준 자산을 설정한다."""
         self._risk.set_start_of_day_equity(equity)
 
+    def evaluate_regime_snapshot(
+        self,
+        bench_df: pd.DataFrame,
+        as_of: date,
+        *,
+        enable_fast_reclaim: bool = True,
+        breadth_60: pd.Series | None = None,
+    ) -> RegimeSnapshot | None:
+        """기준 지수(<= as_of)로 전체 CoreRegimeEngine 스냅샷을 반환한다."""
+        sub = bench_df.copy()
+        sub.index = pd.to_datetime(sub.index).tz_localize(None).normalize()
+        sub = sub.loc[sub.index <= pd.Timestamp(as_of)].sort_index()
+        snaps = evaluate_series(
+            sub,
+            cfg=CoreRegimeConfig(enable_fast_reclaim=enable_fast_reclaim),
+            breadth_60=breadth_60,
+        )
+        return snaps[-1] if snaps else None
+
     def evaluate_regime(
         self,
         bench_df: pd.DataFrame,
@@ -290,23 +314,78 @@ class V2StrategyAdapter:
         breadth_60: pd.Series | None = None,
     ) -> tuple[EngineRegime, MarketState, float, float]:
         """기준 지수(<= as_of)로 레짐·MarketState·max_gross_exposure·forced_reduce_pct 반환."""
-        sub = bench_df.copy()
-        sub.index = pd.to_datetime(sub.index).tz_localize(None).normalize()
-        sub = sub.loc[sub.index <= pd.Timestamp(as_of)].sort_index()
-        snaps = evaluate_series(
-            sub,
-            cfg=CoreRegimeConfig(enable_fast_reclaim=enable_fast_reclaim),
+        latest = self.evaluate_regime_snapshot(
+            bench_df,
+            as_of,
+            enable_fast_reclaim=enable_fast_reclaim,
             breadth_60=breadth_60,
         )
-        if not snaps:
+        if latest is None:
             return EngineRegime.UNKNOWN, MarketState.UNKNOWN, 0.0, 0.0
-        latest = snaps[-1]
         return (
             latest.state,
             map_engine_regime_to_market_state(latest.state),
             float(latest.max_gross_exposure),
             float(latest.forced_reduce_pct),
         )
+
+    def build_symbol_feature_dict(
+        self,
+        fdf: pd.DataFrame,
+        *,
+        close_price: float,
+        entry_atr_pct: float | None = None,
+    ) -> dict[str, object]:
+        """FeatureEngine 결과에서 백테스트(run_cci_tuned_study)와 동일한 피처 dict를 생성."""
+        if fdf.empty:
+            return {"close": close_price, "entry_atr_pct": entry_atr_pct}
+
+        last_row = fdf.iloc[-1]
+        features: dict[str, object] = {}
+        for key, val in last_row.items():
+            if key in ("timestamp", "symbol"):
+                continue
+            if pd.isna(val):
+                features[str(key)] = None
+            elif isinstance(val, bool):
+                features[str(key)] = val
+            elif isinstance(val, (int, float)):
+                fv = float(val)
+                features[str(key)] = fv if math.isfinite(fv) else None
+            else:
+                features[str(key)] = val
+
+        def _col_val(col: str, pos: int) -> float | None:
+            if col not in fdf.columns or pos < 0 or pos >= len(fdf):
+                return None
+            raw = fdf[col].iloc[pos]
+            if pd.isna(raw):
+                return None
+            val_f = float(raw)
+            return val_f if math.isfinite(val_f) else None
+
+        last_idx = len(fdf) - 1
+        fast_key = f"cci_{self._def.cci_tuning.cci_fast_period}"
+        slow_key = f"cci_{self._def.cci_tuning.cci_slow_period}"
+        lookback = max(1, self._def.cci_tuning.oversold_lookback_bars)
+        recent_min: float | None = None
+        if fast_key in fdf.columns and last_idx > 0:
+            prev_vals = pd.to_numeric(
+                fdf[fast_key].iloc[max(0, last_idx - lookback) : last_idx],
+                errors="coerce",
+            ).dropna()
+            if not prev_vals.empty:
+                min_v = float(prev_vals.min())
+                recent_min = min_v if math.isfinite(min_v) else None
+
+        features["cci_9_prev"] = _col_val("cci_9", last_idx - 1)
+        features["cci_fast"] = _col_val(fast_key, last_idx)
+        features["cci_fast_prev"] = _col_val(fast_key, last_idx - 1)
+        features["cci_fast_recent_min"] = recent_min
+        features["cci_slow"] = _col_val(slow_key, last_idx)
+        features["entry_atr_pct"] = entry_atr_pct
+        features["close"] = close_price
+        return features
 
     def _compute_atr_risk_qty(  # noqa: PLR0913
         self,
@@ -891,7 +970,8 @@ class V2StrategyAdapter:
             pit_universe=pit_universe,
         )
         ranker = CandidateRanker(self._def.ranking)
-        return selector.select_with_details(ts, ranker=ranker)
+        lookup_ts = datetime.combine(ts.date(), time.min)
+        return selector.select_with_details(lookup_ts, ranker=ranker)
 
     def evaluate_rebalance(  # noqa: PLR0913
         self,
@@ -1074,8 +1154,14 @@ class V2StrategyAdapter:
                 return _reject(f"kill_switch_active: {ks_reason}"), None
         if intent.side == Side.BUY and self._breaker is not None and self._breaker.triggered:
             return _reject(f"circuit_breaker_tripped: {self._breaker.last_reason.name}"), None
+        if self._store.get_order(intent.order_id) is not None:
+            return _reject("order_id_already_exists"), None
+        exempt_sell = intent.side == Side.SELL and (
+            decision.is_tp1_partial
+            or decision.reason.startswith(("gap_emergency_stop", "crisis_liquidation"))
+        )
         idem_key: OrderKey | None = None
-        if self._idempotency is not None:
+        if self._idempotency is not None and not exempt_sell:
             idem_key = self._idempotency.make_key(decision.as_of, decision.symbol, b_side)
             if self._idempotency.is_duplicate(idem_key):
                 return _reject("duplicate_order_blocked"), None
@@ -1107,6 +1193,7 @@ class V2StrategyAdapter:
         status: LiveOrderStatus,
         filled_qty: int,
         fill_price: int,
+        fill_date: date | None = None,
     ) -> None:
         stored = self._store.get_order(order_id)
         prev_filled = stored.filled_quantity if stored is not None else 0
@@ -1126,12 +1213,13 @@ class V2StrategyAdapter:
         if next_state is not None:
             self._store.transition_order(order_id, next_state, filled_quantity=target_filled)
 
+        eff_date = fill_date if fill_date is not None else decision.as_of
         delta_qty = max(0, target_filled - prev_filled)
         if delta_qty > 0:
             if side == Side.BUY:
                 self._store.record_buy_fill(
                     decision.symbol,
-                    entry_date=decision.as_of,
+                    entry_date=eff_date,
                     fill_qty=delta_qty,
                     fill_price=fill_price,
                     sector=decision.sector,
@@ -1148,11 +1236,111 @@ class V2StrategyAdapter:
                         exit_policy.confirm_tp1_fill(decision.symbol)
             elif decision.triggers_stop_lockout and self._def.cci_tuning.stop_lockout_bars > 0:
                 lockout_until = _add_krx_trading_days(
-                    decision.as_of, self._def.cci_tuning.stop_lockout_bars
+                    eff_date, self._def.cci_tuning.stop_lockout_bars
                 )
                 self._store.set_stop_lockout(
                     decision.symbol, lockout_until, reason=decision.reason
                 )
+
+    @staticmethod
+    def _decision_meta(decision: AdapterDecision) -> dict[str, object]:
+        return {
+            "reason": decision.reason,
+            "is_tp1_partial": decision.is_tp1_partial,
+            "triggers_stop_lockout": decision.triggers_stop_lockout,
+            "sector": decision.sector,
+            "entry_atr_pct": decision.entry_atr_pct,
+            "as_of": decision.as_of.isoformat(),
+        }
+
+    @staticmethod
+    def _decision_from_stored_order(stored: StoredOrder, fallback_date: date) -> AdapterDecision:
+        meta = stored.meta
+        raw_as_of = meta.get("as_of")
+        as_of = (
+            date.fromisoformat(raw_as_of)
+            if isinstance(raw_as_of, str) and raw_as_of
+            else fallback_date
+        )
+        raw_atr = meta.get("entry_atr_pct")
+        atr_val = (
+            float(raw_atr)
+            if isinstance(raw_atr, (int, float)) and not isinstance(raw_atr, bool)
+            else None
+        )
+        side = Side.BUY if stored.side == BrokerOrderSide.BUY else Side.SELL
+        action = SignalAction.BUY if side == Side.BUY else SignalAction.SELL
+        ref_px = Decimal(stored.price) if stored.price is not None else Decimal("0")
+        return AdapterDecision(
+            symbol=stored.code,
+            as_of=as_of,
+            action=action,
+            reason=str(meta.get("reason", "")),
+            market_state=MarketState.UNKNOWN,
+            intent=OrderIntent(stored.order_id, stored.code, side, Decimal(stored.quantity)),
+            is_tp1_partial=bool(meta.get("is_tp1_partial", False)),
+            triggers_stop_lockout=bool(meta.get("triggers_stop_lockout", False)),
+            reference_price=ref_px,
+            sector=str(meta.get("sector", "")),
+            entry_atr_pct=atr_val,
+        )
+
+    async def sync_open_orders(self, *, as_of: date) -> int:
+        """미결 주문(PENDING/SUBMITTED/PARTIAL)을 브로커 체결 내역과 사후 동기화한다."""
+        open_orders = self._store.list_open_orders()
+        if not open_orders:
+            return 0
+        broker_orders: dict[str, object] = {}
+        get_orders_fn = getattr(self._broker, "get_today_orders", None)
+        if callable(get_orders_fn):
+            try:
+                for b_ord in await get_orders_fn():
+                    oid = str(getattr(b_ord, "order_id", ""))
+                    if oid:
+                        broker_orders[oid] = b_ord
+            except Exception:
+                logger.exception("sync_open_orders failed to fetch broker today orders")
+                return 0
+
+        updated = 0
+        status_map = {
+            "PENDING": LiveOrderStatus.PENDING,
+            "PARTIAL": LiveOrderStatus.PARTIAL,
+            "FILLED": LiveOrderStatus.FILLED,
+            "CANCELLED": LiveOrderStatus.CANCELLED,
+            "CANCELED": LiveOrderStatus.CANCELLED,
+            "REJECTED": LiveOrderStatus.REJECTED,
+        }
+        for stored in open_orders:
+            b_ord = broker_orders.get(stored.order_id)
+            if b_ord is not None:
+                b_status_obj = getattr(b_ord, "status", None)
+                raw_st = getattr(b_status_obj, "value", b_status_obj)
+                live_st = status_map.get(str(raw_st).upper(), LiveOrderStatus.PENDING)
+                filled_qty = int(getattr(b_ord, "filled_quantity", 0) or 0)
+                raw_px = getattr(b_ord, "price", None)
+                fill_px = int(raw_px) if raw_px is not None else (stored.price or 0)
+                dec = self._decision_from_stored_order(stored, as_of)
+                side = Side.BUY if stored.side == BrokerOrderSide.BUY else Side.SELL
+                self._apply_order_progress(
+                    dec,
+                    order_id=stored.order_id,
+                    side=side,
+                    status=live_st,
+                    filled_qty=filled_qty,
+                    fill_price=fill_px,
+                    fill_date=as_of,
+                )
+                updated += 1
+            elif stored.updated_at.date() < as_of:
+                term_state = (
+                    StoredOrderState.FAILED
+                    if stored.state == StoredOrderState.PENDING
+                    else StoredOrderState.CANCELLED
+                )
+                self._store.transition_order(stored.order_id, term_state)
+                updated += 1
+        return updated
 
     async def submit_decision(  # noqa: PLR0913
         self,
@@ -1189,6 +1377,7 @@ class V2StrategyAdapter:
             quantity=int_qty,
             price=int(decision.reference_price),
             state=StoredOrderState.PENDING,
+            meta=self._decision_meta(decision),
         )
         outcome = await self._bridge.submit_intent(
             intent,
@@ -1222,6 +1411,7 @@ class V2StrategyAdapter:
             if outcome.fill is not None
             else (outcome.limit_price or int(decision.reference_price))
         )
+        fill_date = ts.date() if ts is not None else decision.as_of
         if outcome.status in (
             LiveOrderStatus.FILLED,
             LiveOrderStatus.PARTIAL,
@@ -1239,6 +1429,7 @@ class V2StrategyAdapter:
                 status=outcome.status,
                 filled_qty=filled_qty,
                 fill_price=fill_px,
+                fill_date=fill_date,
             )
 
         if sync_fill and outcome.status in (LiveOrderStatus.PENDING, LiveOrderStatus.PARTIAL):
@@ -1255,6 +1446,120 @@ class V2StrategyAdapter:
                 ts=ts,
             )
         return outcome
+
+    async def _lookup_broker_filled_qty(self, order_ids: AbstractSet[str]) -> dict[str, int]:
+        out: dict[str, int] = {}
+        get_orders_fn = getattr(self._broker, "get_today_orders", None)
+        if not callable(get_orders_fn):
+            return out
+        try:
+            for b_ord in await get_orders_fn():
+                oid = str(getattr(b_ord, "order_id", ""))
+                if oid in order_ids:
+                    out[oid] = int(getattr(b_ord, "filled_quantity", 0) or 0)
+        except Exception:
+            logger.exception("Failed to refresh broker filled quantities after reprice")
+        return out
+
+    async def _finalize_stop_reprice(  # noqa: PLR0913
+        self,
+        *,
+        decision: AdapterDecision,
+        side: Side,
+        cur_order_id: str,
+        submitted_qty: int,
+        cur_filled: int,
+        cur_price: int,
+        stop_reprice_step_pct: float,
+        stop_reprice_max_attempts: int,
+        wait_fn: Callable[[], Awaitable[None]] | None,
+        fill_date: date,
+    ) -> tuple[str, LiveOrderStatus, int]:
+        retry_res = await cancel_and_reprice_sell(
+            cast(BrokerAdapter, self._broker),
+            order_id=cur_order_id,
+            code=decision.symbol,
+            original_qty=submitted_qty,
+            reference_price=cur_price,
+            is_etf=self._bridge.is_etf_symbol(decision.symbol),
+            step_discount_pct=stop_reprice_step_pct,
+            max_reprices=stop_reprice_max_attempts,
+            wait_fn=wait_fn,
+        )
+        next_price = retry_res.last_price
+        real_fills = await self._lookup_broker_filled_qty({cur_order_id, retry_res.final_order_id})
+        old_filled = max(cur_filled, real_fills.get(cur_order_id, cur_filled))
+
+        if retry_res.final_order_id != cur_order_id:
+            self._apply_order_progress(
+                decision,
+                order_id=cur_order_id,
+                side=side,
+                status=LiveOrderStatus.CANCELLED,
+                filled_qty=old_filled,
+                fill_price=next_price,
+                fill_date=fill_date,
+            )
+            new_order_id = retry_res.final_order_id
+            reprice_qty = max(1, submitted_qty - old_filled)
+            if self._store.get_order(new_order_id) is None:
+                self._store.create_order(
+                    order_id=new_order_id,
+                    code=decision.symbol,
+                    side=BrokerOrderSide.SELL,
+                    quantity=reprice_qty,
+                    price=next_price,
+                    state=StoredOrderState.SUBMITTED,
+                    meta=self._decision_meta(decision),
+                )
+            new_filled = real_fills.get(new_order_id, reprice_qty if retry_res.filled else 0)
+            if retry_res.filled or new_filled >= reprice_qty:
+                self._apply_order_progress(
+                    decision,
+                    order_id=new_order_id,
+                    side=side,
+                    status=LiveOrderStatus.FILLED,
+                    filled_qty=reprice_qty,
+                    fill_price=next_price,
+                    fill_date=fill_date,
+                )
+                return new_order_id, LiveOrderStatus.FILLED, next_price
+            if new_filled > 0:
+                self._apply_order_progress(
+                    decision,
+                    order_id=new_order_id,
+                    side=side,
+                    status=LiveOrderStatus.PARTIAL,
+                    filled_qty=new_filled,
+                    fill_price=next_price,
+                    fill_date=fill_date,
+                )
+                return new_order_id, LiveOrderStatus.PARTIAL, next_price
+            return new_order_id, LiveOrderStatus.PENDING, next_price
+
+        if retry_res.reason == "reprice_rejected":
+            self._apply_order_progress(
+                decision,
+                order_id=cur_order_id,
+                side=side,
+                status=LiveOrderStatus.CANCELLED,
+                filled_qty=old_filled,
+                fill_price=next_price,
+                fill_date=fill_date,
+            )
+            return cur_order_id, LiveOrderStatus.CANCELLED, next_price
+        if retry_res.filled:
+            self._apply_order_progress(
+                decision,
+                order_id=cur_order_id,
+                side=side,
+                status=LiveOrderStatus.FILLED,
+                filled_qty=submitted_qty,
+                fill_price=next_price,
+                fill_date=fill_date,
+            )
+            return cur_order_id, LiveOrderStatus.FILLED, next_price
+        return cur_order_id, LiveOrderStatus.PENDING, next_price
 
     async def sync_and_finalize_order(  # noqa: PLR0913
         self,
@@ -1276,6 +1581,7 @@ class V2StrategyAdapter:
         intent_order_id = intent.order_id if intent is not None else order_id
         requested_qty = intent.quantity if intent is not None else Decimal(submitted_qty)
         fallback_px = Decimal(limit_price) if limit_price else decision.reference_price
+        fill_date = ts.date() if ts is not None else decision.as_of
 
         cur_order_id = order_id
         cur_status = LiveOrderStatus.PENDING
@@ -1307,6 +1613,7 @@ class V2StrategyAdapter:
                 status=st,
                 filled_qty=cur_filled,
                 fill_price=cur_price,
+                fill_date=fill_date,
             )
             if st in (
                 LiveOrderStatus.FILLED,
@@ -1327,57 +1634,18 @@ class V2StrategyAdapter:
             and hasattr(self._broker, "place_sell_order")
             and hasattr(self._broker, "get_today_orders")
         ):
-            retry_res = await cancel_and_reprice_sell(
-                cast(BrokerAdapter, self._broker),
-                order_id=cur_order_id,
-                code=decision.symbol,
-                original_qty=submitted_qty,
-                reference_price=cur_price,
-                is_etf=self._bridge.is_etf_symbol(decision.symbol),
-                step_discount_pct=stop_reprice_step_pct,
-                max_reprices=stop_reprice_max_attempts,
+            cur_order_id, cur_status, cur_price = await self._finalize_stop_reprice(
+                decision=decision,
+                side=side,
+                cur_order_id=cur_order_id,
+                submitted_qty=submitted_qty,
+                cur_filled=cur_filled,
+                cur_price=cur_price,
+                stop_reprice_step_pct=stop_reprice_step_pct,
+                stop_reprice_max_attempts=stop_reprice_max_attempts,
                 wait_fn=wait_fn,
+                fill_date=fill_date,
             )
-            cur_price = retry_res.last_price
-            if retry_res.final_order_id != cur_order_id:
-                self._apply_order_progress(
-                    decision,
-                    order_id=cur_order_id,
-                    side=side,
-                    status=LiveOrderStatus.CANCELLED,
-                    filled_qty=cur_filled,
-                    fill_price=cur_price,
-                )
-                cur_order_id = retry_res.final_order_id
-                reprice_qty = max(1, remaining)
-                self._store.create_order(
-                    order_id=cur_order_id,
-                    code=decision.symbol,
-                    side=BrokerOrderSide.SELL,
-                    quantity=reprice_qty,
-                    price=cur_price,
-                    state=StoredOrderState.SUBMITTED,
-                )
-                if retry_res.filled:
-                    cur_status = LiveOrderStatus.FILLED
-                    self._apply_order_progress(
-                        decision,
-                        order_id=cur_order_id,
-                        side=side,
-                        status=LiveOrderStatus.FILLED,
-                        filled_qty=reprice_qty,
-                        fill_price=cur_price,
-                    )
-            elif retry_res.filled:
-                cur_status = LiveOrderStatus.FILLED
-                self._apply_order_progress(
-                    decision,
-                    order_id=cur_order_id,
-                    side=side,
-                    status=LiveOrderStatus.FILLED,
-                    filled_qty=submitted_qty,
-                    fill_price=cur_price,
-                )
 
         return LiveOrderOutcome(
             intent_order_id=intent_order_id,

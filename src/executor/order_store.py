@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from enum import StrEnum
@@ -97,6 +98,7 @@ class StoredOrder:
     price: int | None
     state: StoredOrderState
     updated_at: datetime
+    meta: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -187,7 +189,8 @@ class OrderStore:
                     filled_quantity INTEGER NOT NULL DEFAULT 0,
                     price INTEGER,
                     state TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    meta_json TEXT NOT NULL DEFAULT '{}'
                 );
                 CREATE TABLE IF NOT EXISTS position_meta (
                     code TEXT PRIMARY KEY,
@@ -225,8 +228,18 @@ class OrderStore:
                     created_at TEXT NOT NULL,
                     PRIMARY KEY (symbol, side)
                 );
+                CREATE TABLE IF NOT EXISTS runtime_state (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
+            order_cols = {
+                str(r["name"]) for r in conn.execute("PRAGMA table_info(orders)").fetchall()
+            }
+            if "meta_json" not in order_cols:
+                conn.execute("ALTER TABLE orders ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'")
             existing_cols = {
                 str(r["name"]) for r in conn.execute("PRAGMA table_info(position_meta)").fetchall()
             }
@@ -349,6 +362,60 @@ class OrderStore:
         with self._connection() as conn:
             conn.execute("DELETE FROM v2_pending_decisions")
 
+    def replace_v2_decisions(self, decisions: Sequence[StoredV2Decision]) -> None:
+        """단일 IMMEDIATE 트랜잭션으로 V2 대기 결정 큐를 원자 교체한다."""
+        with self._connection(immediate=True) as conn:
+            conn.execute("DELETE FROM v2_pending_decisions")
+            for decision in decisions:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO v2_pending_decisions
+                        (symbol, side, intent_order_id, as_of, quantity, reference_price,
+                         reason, market_state, sell_ratio, is_tp1_partial,
+                         triggers_stop_lockout, sector, entry_atr_pct, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        decision.symbol,
+                        decision.side.value,
+                        decision.intent_order_id,
+                        decision.as_of.isoformat(),
+                        decision.quantity,
+                        decision.reference_price,
+                        decision.reason,
+                        decision.market_state,
+                        decision.sell_ratio,
+                        int(decision.is_tp1_partial),
+                        int(decision.triggers_stop_lockout),
+                        decision.sector,
+                        decision.entry_atr_pct,
+                        decision.created_at.isoformat(),
+                    ),
+                )
+
+    # ── 런타임 영속 상태 관리 (Phase L3.5) ────────────────────────────
+
+    def get_runtime_state(self, key: str) -> str | None:
+        """영속 런타임 상태 값을 조회한다."""
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT value FROM runtime_state WHERE key = ?",
+                (key,),
+            ).fetchone()
+        return str(row["value"]) if row is not None else None
+
+    def set_runtime_state(self, key: str, value: str) -> None:
+        """영속 런타임 상태 값을 저장(또는 갱신)한다."""
+        now = datetime.now(UTC).isoformat()
+        with self._connection() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO runtime_state (key, value, updated_at)
+                VALUES (?, ?, ?)
+                """,
+                (key, value, now),
+            )
+
     # ── 주문 상태 머신 영속 관리 ──────────────────────────────────────
 
     def create_order(  # noqa: PLR0913
@@ -360,19 +427,32 @@ class OrderStore:
         quantity: int,
         price: int | None,
         state: StoredOrderState = StoredOrderState.PENDING,
+        meta: Mapping[str, object] | None = None,
     ) -> StoredOrder:
         """신규 주문을 영속 저장한다."""
         if quantity <= 0:
             raise ValueError(f"order quantity must be positive: {quantity}")
         now = datetime.now(UTC)
+        meta_dict = dict(meta) if meta is not None else {}
+        meta_json = json.dumps(meta_dict, ensure_ascii=False)
         with self._connection() as conn:
             conn.execute(
                 """
                 INSERT INTO orders
-                    (order_id, code, side, quantity, filled_quantity, price, state, updated_at)
-                VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+                    (order_id, code, side, quantity, filled_quantity, price, state,
+                     updated_at, meta_json)
+                VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)
                 """,
-                (order_id, code, side.value, quantity, price, state.value, now.isoformat()),
+                (
+                    order_id,
+                    code,
+                    side.value,
+                    quantity,
+                    price,
+                    state.value,
+                    now.isoformat(),
+                    meta_json,
+                ),
             )
         return StoredOrder(
             order_id=order_id,
@@ -383,6 +463,7 @@ class OrderStore:
             price=price,
             state=state,
             updated_at=now,
+            meta=meta_dict,
         )
 
     def bind_broker_order(
@@ -497,8 +578,8 @@ class OrderStore:
         """단건 주문 상태를 조회한다."""
         with self._connection() as conn:
             row = conn.execute(
-                "SELECT order_id, code, side, quantity, filled_quantity, price, state, updated_at "
-                "FROM orders WHERE order_id = ?",
+                "SELECT order_id, code, side, quantity, filled_quantity, price, state, "
+                "updated_at, meta_json FROM orders WHERE order_id = ?",
                 (order_id,),
             ).fetchone()
         if row is None:
@@ -511,8 +592,9 @@ class OrderStore:
         placeholders = ",".join("?" for _ in terminal)
         with self._connection() as conn:
             rows = conn.execute(
-                f"SELECT order_id, code, side, quantity, filled_quantity, price, state, updated_at "
-                f"FROM orders WHERE state NOT IN ({placeholders}) ORDER BY updated_at",
+                "SELECT order_id, code, side, quantity, filled_quantity, price, state, "
+                f"updated_at, meta_json FROM orders WHERE state NOT IN ({placeholders}) "
+                "ORDER BY updated_at",
                 terminal,
             ).fetchall()
         return [_row_to_order(r) for r in rows]
@@ -811,6 +893,12 @@ def _row_to_position_meta(row: sqlite3.Row) -> PositionMeta:
 
 
 def _row_to_order(row: sqlite3.Row) -> StoredOrder:
+    raw_meta = str(row["meta_json"]) if row["meta_json"] is not None else "{}"
+    try:
+        parsed = json.loads(raw_meta)
+    except ValueError:
+        parsed = {}
+    meta_dict: dict[str, object] = parsed if isinstance(parsed, dict) else {}
     return StoredOrder(
         order_id=str(row["order_id"]),
         code=str(row["code"]),
@@ -820,6 +908,7 @@ def _row_to_order(row: sqlite3.Row) -> StoredOrder:
         price=int(row["price"]) if row["price"] is not None else None,
         state=StoredOrderState(str(row["state"])),
         updated_at=datetime.fromisoformat(str(row["updated_at"])),
+        meta=meta_dict,
     )
 
 

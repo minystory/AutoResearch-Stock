@@ -2,6 +2,30 @@
 
 ---
 
+## [2026-12-29] 작업자: AI Agent — Phase L3.5(최종 리뷰 `5 BLOCKER / 6 MAJOR` 및 백테스트↔실전 1:1 정합성 7건 수정) 완료
+
+### 변경 파일
+- `trading_engine/src/trading_engine/strategy_def/loader.py` — `_LOCKOUT_EXIT_KEYWORDS`에 `"gap_emergency_stop"` 추가 (`PARITY-1`)
+- `src/broker/kis/client.py` — `_next_page_keys()` 대소문자 무관 `tr_cont` 탐색 및 `_MAX_PAGES` 절단 시 경고 로깅 (`MAJOR-6`)
+- `src/executor/order_store.py` — `runtime_state` 테이블(`get_runtime_state`/`set_runtime_state`), `orders.meta_json` 하위 호환 마이그레이션·`StoredOrder.meta`, 원자적 `replace_v2_decisions()` 추가 (`BLOCKER-3`·`MAJOR-6`)
+- `src/executor/v2_strategy_adapter.py` — `select_universe()` tz-naive 자정 키 정규화(`BLOCKER-1`), `evaluate_regime_snapshot()` 공개(`PARITY-6`), `build_symbol_feature_dict()` 백테스트 1:1 피처 생성(`PARITY-2`), `IdempotencyGuard` TP1·비상손절 면제(`MAJOR-5`), 체결일(`ts.date()`) 기준 `entry_date`·락아웃 기록(`MAJOR-3`/`PARITY-7`), 중복 `order_id` fail-closed 차단(`BLOCKER-5`), `_finalize_stop_reprice()` 거부 시 `CANCELLED`·부분체결 잔량 정합(`MAJOR-2`), `sync_open_orders()` 사후·고아 주문 동기화(`BLOCKER-3`·`BLOCKER-5`)
+- `src/executor/market_data_feed.py` — `include_halted_symbols` 및 `is_halted_latest_bar()` 추가로 거래정지 보유 1종목 격리(`MAJOR-4`)
+- `src/executor/live_runner.py` — `sync_open_orders()` 선행, `CircuitBreaker.check()`/`rollover_day()` 연동(`BLOCKER-4`), `_compute_causal_breadth60()`·`reg_snap.allow_new_entry`(`PARITY-5`·`6`), 영속 `peak_equity`/`drawdown`, `quality_uptrend_rebalance` `cadence_bars`·비리밸런싱 청산(`MAJOR-1`), 빈 랭킹 미필터 fallback 제거(`PARITY-4`), 거래정지 보유종목 freshness 게이트 격리(`MAJOR-4`), 원자적 `replace_v2_decisions()` 교체(`MAJOR-6`)
+- `scripts/run_live_trading.py` — `--poll-wait-seconds`(기본 `2.0s`) 기반 `wait_fn` 주입(`BLOCKER-4`), `_daemon_tick()` 예외 격리·알림 및 `OK`/`SKIPPED_HOLIDAY` 시에만 영속 일자 마킹(`BLOCKER-5`)
+- `docker-compose.live.yml` — `DB_URL` 기본값 및 상태 디렉터리 기반 `healthcheck` 오버라이드 추가(`BLOCKER-2`), `.parquet` 캐시 권장 주석(`MINOR-3`)
+- `tests/test_broker_kis.py`, `tests/test_live_phase_l3.py` — L3.5 TDD 회귀·정합성 테스트 7건 추가 및 `DB_URL`·`healthcheck` 단언 보강
+
+### 검증 및 거버넌스
+- [x] `ruff check --no-cache` (클린·신규 12파일): **All checks passed!**
+- [ ] `ruff check --no-cache` (레거시 3파일: `client.py`, `broker.py`, `test_broker_kis.py`): 기저 **20 errors** 잔존(신규 추가 0건)
+- [x] `mypy --ignore-missing-imports --no-incremental --follow-imports=silent` (수정·신규 `src/`·`scripts/` 12파일): **Success: no issues found in 12 source files** (`# type: ignore` 0건)
+- [x] `pytest trading_engine/tests -q --no-cov`: **338 passed, 1 warning in 6.63s**
+- [x] `pytest tests/test_live_phase_l3.py tests/test_v2_ssot_parity.py tests/test_no_legacy_rule_engine_in_live.py tests/test_phase2_execution_safety.py tests/test_broker_kis.py tests/test_executor_scheduler.py tests/test_stop_retry.py tests/test_verify_vts_integration.py -v --no-cov`: **100 passed, 2 warnings in 16.65s**
+- [x] `scripts/run_live_trading.py --help`: exit 0
+- [x] 보호 파일 9경로 **0줄 변경**, `OOS(2024+)` 미열람, `STAGE2_PASSED_WHITELIST` 빈 상태(`PAPER_ONLY`) 유지
+
+---
+
 ## [2026-12-29] 작업자: AI Agent — Phase L3(실전 일일 러너·`MarketDataFeed`·`TelegramNotifier`·KIS 시가/주문가능현금 게이트·다종목 배치 예약·`docker-compose.live.yml`) 완료
 
 ### 변경 및 신규 파일

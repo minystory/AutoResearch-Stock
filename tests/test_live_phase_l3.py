@@ -14,7 +14,7 @@ import pytest
 import yaml
 from trading_engine.common import Side
 from trading_engine.execution.execution_models import OrderIntent
-from trading_engine.execution.live_bridge import LiveExecutionBridge
+from trading_engine.execution.live_bridge import LiveExecutionBridge, LiveOrderStatus
 from trading_engine.strategy.models import MarketState, SignalAction
 from trading_engine.strategy_def.loader import strategy_definition_from_dict
 from trading_engine.strategy_def.schemas import StrategyDefinition
@@ -611,7 +611,7 @@ async def test_live_daily_runner_close_and_open_phases_end_to_end(tmp_path: Path
 
 
 def test_docker_compose_live_yml_schema_and_fail_closed_defaults() -> None:
-    """docker-compose.live.yml의 fail-closed 기본값과 시크릿 하드코딩 부재를 검증한다."""
+    """docker-compose.live.yml의 fail-closed 기본값과 DB_URL·healthcheck를 검증한다."""
     compose_path = _REPO_ROOT / "docker-compose.live.yml"
     assert compose_path.exists()
     raw_text = compose_path.read_text(encoding="utf-8")
@@ -625,8 +625,529 @@ def test_docker_compose_live_yml_schema_and_fail_closed_defaults() -> None:
     )
     assert env_map["KIS_ACCOUNT_TYPE"] == "${KIS_ACCOUNT_TYPE:-paper}"
     assert env_map["KILL_SWITCH"] == "${KILL_SWITCH:-0}"
+    assert "DB_URL" in env_map
+    assert "postgresql" in env_map["DB_URL"]
+    assert "healthcheck" in worker
     volumes = worker["volumes"]
     assert any("/app/data/state" in v for v in volumes)
     assert env_map["KIS_APP_KEY"] == "${KIS_APP_KEY}"
     assert env_map["KIS_APP_SECRET"] == "${KIS_APP_SECRET}"
     assert env_map["KIS_ACCOUNT_NUMBER"] == "${KIS_ACCOUNT_NUMBER}"
+
+
+def _make_simple_broker(
+    *,
+    total_value: int = 1_000_000,
+    available: int = 1_000_000,
+    positions: list[Position] | None = None,
+    orders: list[Order] | None = None,
+) -> AsyncMock:
+    broker = AsyncMock()
+    broker.is_paper = True
+    broker.get_balance = AsyncMock(
+        return_value=Balance(
+            total_krw=available, available_krw=available, total_value_krw=total_value
+        )
+    )
+    broker.get_positions = AsyncMock(return_value=list(positions or []))
+    broker.get_today_orders = AsyncMock(return_value=list(orders or []))
+    broker.get_orderable_cash = AsyncMock(return_value=available)
+    return broker
+
+
+@pytest.mark.asyncio
+async def test_dynamic_cci_tuned_universe_midnight_ts_features_and_zero_candidate_no_fallback(
+    tmp_path: Path,
+) -> None:
+    """동적 cci_tuned 자정 키 매칭, CCI 피처 생성, 빈 랭킹 미필터 fallback 차단을 검증한다."""
+    from src.executor.live_runner import LiveDailyRunner, LiveRunnerConfig  # noqa: PLC0415
+    from src.executor.market_data_feed import LocalCacheMarketDataFeed  # noqa: PLC0415
+
+    defn = strategy_definition_from_dict(
+        {
+            "strategy_id": "dyn_cci_tuned_l35",
+            "strategy_kind": "cci_tuned",
+            "universe": {
+                "mode": "cci_tuned",
+                "min_price": 1000.0,
+                "min_adtv20": 1000.0,
+                "min_history_bars": 20,
+                "exclude_etf": False,
+                "exclude_preferred": False,
+                "exclude_managed": False,
+                "cci_oversold_level": -300.0,
+            },
+            "cci_tuning": {
+                "timing_mode": "multi_cci_sync",
+                "cci_fast_period": 9,
+                "cci_slow_period": 40,
+                "cci_entry": -300.0,
+                "cci_confirm": -50.0,
+                "cci_slow_min": -20.0,
+            },
+            "sizing": {"fail_closed_on_missing_adtv": False},
+        }
+    )
+    close_day = date(2023, 5, 2)
+    dates = pd.bdate_range("2022-11-01", periods=135)
+    filtered = dates[dates.date <= close_day]
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    _make_ohlcv("005930", filtered, drift=0.002, use_index=False).to_pickle(
+        cache_dir / "005930.pkl"
+    )
+    _make_ohlcv("102110", filtered, drift=0.002, use_index=True).to_pickle(
+        cache_dir / "102110.pkl"
+    )
+    feed = LocalCacheMarketDataFeed(cache_dir=cache_dir, symbols=["005930"])
+    store = OrderStore(tmp_path / "dyn.db")
+    broker = _make_simple_broker()
+    adapter = V2StrategyAdapter(
+        defn,
+        order_store=store,
+        bridge=LiveExecutionBridge.from_definition(broker, defn),
+        broker=broker,
+        account_type_override="paper",
+    )
+    # 15:45 UTC 타임스탬프에서도 자정 키 캐시와 매칭되며 cci_oversold=-300 조건 미충족 시 0종목
+    from trading_engine.features.engine import FeatureEngine  # noqa: PLC0415
+    from trading_engine.strategy.universe_selector import SelectorPanelCache  # noqa: PLC0415
+
+    bars = feed.load_daily_bars(as_of=close_day, warmup_bars=120)
+    feats = {sym: FeatureEngine().compute(df) for sym, df in bars.items()}
+    feat_dict = adapter.build_symbol_feature_dict(
+        feats["005930"], close_price=float(bars["005930"]["close"].iloc[-1])
+    )
+    for key in ("cci_fast", "cci_fast_prev", "cci_fast_recent_min", "cci_slow", "cci_9_prev"):
+        assert key in feat_dict
+    sel = adapter.select_universe(
+        datetime(2023, 5, 2, 15, 45, tzinfo=UTC),
+        cache=SelectorPanelCache.from_frames(bars, feats),
+    )
+    assert sel.stage1_symbols == ["005930"]
+    assert sel.ranked_symbols == []
+
+    runner = LiveDailyRunner(
+        definition=defn,
+        adapter=adapter,
+        broker=broker,
+        order_store=store,
+        data_feed=feed,
+        reconciler=Reconciler(broker, store),
+        kill_switch=KillSwitch(flag_path=tmp_path / ".halt"),
+        breaker=CircuitBreaker(),
+        config=LiveRunnerConfig(enable_breadth60=False),
+    )
+    rep = await runner.run_close_phase(close_day)
+    assert rep.status == "OK"
+    assert rep.queued_buys == 0
+
+
+@pytest.mark.asyncio
+async def test_rebalance_cadence_non_rebalance_exits_stress_block_and_peak_drawdown(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """리밸런싱 주기, 비리밸런싱 청산, STRESS 신규매수 차단, peak_equity/DD 차단을 검증한다."""
+    from src.executor.live_runner import LiveDailyRunner, LiveRunnerConfig  # noqa: PLC0415
+    from src.executor.market_data_feed import LocalCacheMarketDataFeed  # noqa: PLC0415
+    from src.regime.core_regime import EngineRegime, RegimeSnapshot  # noqa: PLC0415
+
+    defn = strategy_definition_from_dict(
+        {
+            "strategy_id": "reb_cadence_l35",
+            "strategy_kind": "quality_uptrend_rebalance",
+            "universe": {
+                "mode": "fixed",
+                "symbols": ["005930"],
+                "min_history_bars": 20,
+                "exclude_etf": False,
+                "exclude_preferred": False,
+                "exclude_managed": False,
+            },
+            "rebalance": {
+                "cadence_bars": 20,
+                "allow_non_rebalance_exits": True,
+            },
+            "exit": {"use_trend_exit": True, "atr_stop_mult": 2.0, "max_stop_loss_pct": 0.05},
+            "sizing": {
+                "mode": "atr_risk_budget",
+                "dd_halt_pct": 0.15,
+                "fail_closed_on_missing_adtv": False,
+            },
+        }
+    )
+    day1 = date(2023, 5, 2)
+    day2 = date(2023, 5, 3)
+    dates = pd.bdate_range("2022-11-01", periods=140)
+    d_cut = dates[dates.date <= day2]
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    df = _make_ohlcv("005930", d_cut, drift=0.002, use_index=False)
+    df.loc[len(df) - 1, ["open", "high", "low", "close"]] = 8_000.0
+    df.to_pickle(cache_dir / "005930.pkl")
+    _make_ohlcv("102110", d_cut, drift=0.002, use_index=True).to_pickle(
+        cache_dir / "102110.pkl"
+    )
+    feed = LocalCacheMarketDataFeed(cache_dir=cache_dir, symbols=["005930"])
+    store = OrderStore(tmp_path / "reb.db")
+    store.set_position_meta(PositionMeta("005930", date(2023, 4, 20), "IT", 12_000, 10))
+    store.set_runtime_state("last_rebalance_date", day1.isoformat())
+    store.set_runtime_state("peak_equity", "1200000")
+    broker = _make_simple_broker(
+        total_value=950_000,
+        available=500_000,
+        positions=[Position("005930", "삼성전자", 10, 12_000, 8_000)],
+    )
+    adapter = V2StrategyAdapter(
+        defn,
+        order_store=store,
+        bridge=LiveExecutionBridge.from_definition(broker, defn),
+        broker=broker,
+        account_type_override="paper",
+    )
+    stress_snap = RegimeSnapshot(
+        asof=day2,
+        state=EngineRegime.STRESS,
+        vol_scalar=0.8,
+        max_gross_exposure=0.4,
+        allow_new_entry=False,
+        allow_scale_in=False,
+        forced_reduce_pct=0.0,
+        hv20_ann=0.22,
+        hv_ratio=1.35,
+        kaufman_er=0.2,
+        breadth_60=0.25,
+    )
+    monkeypatch.setattr(
+        adapter, "evaluate_regime_snapshot", lambda *_a, **_kw: stress_snap
+    )
+    runner = LiveDailyRunner(
+        definition=defn,
+        adapter=adapter,
+        broker=broker,
+        order_store=store,
+        data_feed=feed,
+        reconciler=Reconciler(broker, store),
+        kill_switch=KillSwitch(flag_path=tmp_path / ".halt"),
+        breaker=CircuitBreaker(),
+        config=LiveRunnerConfig(enable_breadth60=False),
+    )
+    rep = await runner.run_close_phase(day2)
+    assert rep.status == "OK"
+    assert rep.queued_buys == 0
+    assert rep.queued_sells == 1
+    assert store.get_runtime_state("last_rebalance_date") == day1.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_delayed_fill_catchup_sync_fill_date_entry_and_clean_reconcile(
+    tmp_path: Path,
+) -> None:
+    """장중 지연 체결 catch-up 동기화, 체결일(D+1) 기록, gap_emergency_stop 락아웃을 검증."""
+    from trading_engine.strategy_def.loader import is_stop_lockout_reason  # noqa: PLC0415
+
+    from src.executor.live_runner import LiveDailyRunner, LiveRunnerConfig  # noqa: PLC0415
+    from src.executor.market_data_feed import LocalCacheMarketDataFeed  # noqa: PLC0415
+
+    assert is_stop_lockout_reason("gap_emergency_stop: open=9000<=stop=9200.00") is True
+
+    defn = _make_defn(gap_stop=0.08, max_gap=0.05)
+    store = OrderStore(tmp_path / "delay.db")
+    open_day = date(2023, 5, 3)
+    signal_day = date(2023, 5, 2)
+    dates = pd.bdate_range("2022-11-01", periods=140)
+    d_cut = dates[dates.date <= open_day]
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    _make_ohlcv("005930", d_cut, drift=0.002, use_index=False).to_pickle(cache_dir / "005930.pkl")
+    _make_ohlcv("102110", d_cut, drift=0.002, use_index=True).to_pickle(cache_dir / "102110.pkl")
+    feed = LocalCacheMarketDataFeed(cache_dir=cache_dir, symbols=["005930"])
+
+    broker = _make_simple_broker(total_value=1_000_000, available=900_000, positions=[])
+    broker.place_buy_order = AsyncMock(
+        return_value=OrderResult(
+            "KIS-DELAY-1", "005930", OrderSide.BUY, 10, 10_050, OrderStatusKind.PENDING
+        )
+    )
+    adapter = V2StrategyAdapter(
+        defn,
+        order_store=store,
+        bridge=LiveExecutionBridge.from_definition(broker, defn),
+        broker=broker,
+        account_type_override="paper",
+    )
+    buy_dec = AdapterDecision(
+        symbol="005930",
+        as_of=signal_day,
+        action=SignalAction.BUY,
+        reason="entry",
+        market_state=MarketState.TREND_UP,
+        intent=OrderIntent("int-delay-1", "005930", Side.BUY, Decimal("10")),
+        reference_price=Decimal("10000"),
+        sector="IT",
+        entry_atr_pct=0.03,
+    )
+    # 09:00 초기 제출 시 PENDING 잔류
+    await adapter.submit_decision(
+        buy_dec, ts=datetime(2023, 5, 3, 9, 0, tzinfo=UTC), sync_fill=False
+    )
+    assert store.get_position_meta("005930") is None
+
+    # 장중 체결 완료 반영 -> 15:45 run_close_phase에서 catch-up 후 reconcile clean
+    broker.get_today_orders = AsyncMock(
+        return_value=[
+            Order(
+                "KIS-DELAY-1", "005930", OrderSide.BUY, 10, 10_050,
+                filled_quantity=10, status=OrderStatusKind.FILLED,
+            )
+        ]
+    )
+    broker.get_positions = AsyncMock(
+        return_value=[Position("005930", "삼성전자", 10, 10_050, 10_100)]
+    )
+    runner = LiveDailyRunner(
+        definition=defn,
+        adapter=adapter,
+        broker=broker,
+        order_store=store,
+        data_feed=feed,
+        reconciler=Reconciler(broker, store),
+        kill_switch=KillSwitch(flag_path=tmp_path / ".halt"),
+        breaker=CircuitBreaker(),
+        config=LiveRunnerConfig(enable_breadth60=False),
+    )
+    rep = await runner.run_close_phase(open_day)
+    assert rep.status == "OK"
+    assert rep.reconcile_allow_new_buy is True
+    meta = store.get_position_meta("005930")
+    assert meta is not None
+    assert meta.entry_date == open_day
+    assert meta.sector == "IT"
+    assert meta.entry_atr_pct == pytest.approx(0.03)
+
+
+@pytest.mark.asyncio
+async def test_circuit_breaker_daily_total_trip_rollover_and_tp1_emergency_sell_idempotency(
+    tmp_path: Path,
+) -> None:
+    """CircuitBreaker 자동 발동·익일 롤오버 및 TP1 후 비상 손절 멱등성 면제를 검증한다."""
+    from src.executor.idempotency import IdempotencyGuard  # noqa: PLC0415
+    from src.executor.live_runner import LiveDailyRunner, LiveRunnerConfig  # noqa: PLC0415
+    from src.executor.market_data_feed import LocalCacheMarketDataFeed  # noqa: PLC0415
+
+    defn = _make_defn(gap_stop=0.08, max_gap=0.05)
+    store = OrderStore(tmp_path / "cb.db")
+    cb = CircuitBreaker(state_path=tmp_path / "cb.json")
+    idem = IdempotencyGuard(db_path=tmp_path / "idem.db", fail_closed=True)
+    broker = _make_simple_broker(total_value=1_000_000, available=1_000_000)
+    sell_seq = 0
+
+    async def _sell(code: str, qty: int, price: int | None = None) -> OrderResult:
+        nonlocal sell_seq
+        sell_seq += 1
+        return OrderResult(f"S{sell_seq}", code, OrderSide.SELL, qty, price, OrderStatusKind.FILLED)
+
+    broker.place_sell_order = AsyncMock(side_effect=_sell)
+    adapter = V2StrategyAdapter(
+        defn,
+        order_store=store,
+        bridge=LiveExecutionBridge.from_definition(broker, defn),
+        broker=broker,
+        account_type_override="paper",
+        breaker=cb,
+        idempotency=idem,
+    )
+    feed = LocalCacheMarketDataFeed(cache_dir=tmp_path / "empty", symbols=[])
+    runner = LiveDailyRunner(
+        definition=defn,
+        adapter=adapter,
+        broker=broker,
+        order_store=store,
+        data_feed=feed,
+        reconciler=Reconciler(broker, store),
+        kill_switch=KillSwitch(flag_path=tmp_path / ".halt"),
+        breaker=cb,
+        config=LiveRunnerConfig(enable_breadth60=False),
+    )
+
+    # 1. 초기 자본 100만원 -> 당일 손실 한도(-5%) 초과 시 DAILY_LOSS_LIMIT 발동
+    day1 = date(2023, 5, 2)
+    day2 = date(2023, 5, 3)
+    await runner.run_open_phase(day1)
+    assert cb.triggered is False
+    broker.get_balance = AsyncMock(
+        return_value=Balance(total_krw=955_000, available_krw=955_000, total_value_krw=955_000)
+    )
+    store.set_runtime_state("daily_start_capital", "1050000")
+    store.set_runtime_state("daily_start_date", day1.isoformat())
+    await runner.run_open_phase(day1)
+    assert cb.triggered is True
+    assert cb.last_reason == HaltingReason.DAILY_LOSS_LIMIT
+    # 익일 롤오버 시 Tier 1 자동 해제
+    await runner.run_open_phase(day2)
+    assert cb.triggered is False
+
+    # 2. 같은 날 TP1 부분 매도 이후 gap_emergency_stop SELL 멱등성 면제 확인
+    store.set_position_meta(PositionMeta("005930", date(2023, 4, 20), "IT", 10_000, 10))
+    tp1_dec = AdapterDecision(
+        symbol="005930",
+        as_of=day2,
+        action=SignalAction.SELL,
+        reason="profit_tp1_partial: pnl=9.0%",
+        market_state=MarketState.TREND_UP,
+        intent=OrderIntent("tp1-1", "005930", Side.SELL, Decimal("5")),
+        sell_ratio=0.5,
+        is_tp1_partial=True,
+        reference_price=Decimal("10900"),
+    )
+    em_dec = AdapterDecision(
+        symbol="005930",
+        as_of=day2,
+        action=SignalAction.SELL,
+        reason="gap_emergency_stop: open=9000<=stop=9200.00",
+        market_state=MarketState.TREND_UP,
+        intent=OrderIntent("em-1", "005930", Side.SELL, Decimal("5")),
+        triggers_stop_lockout=True,
+        reference_price=Decimal("9000"),
+    )
+    out1 = await adapter.submit_decision(tp1_dec, ts=datetime(2023, 5, 3, 9, 0, tzinfo=UTC))
+    out2 = await adapter.submit_decision(em_dec, ts=datetime(2023, 5, 3, 9, 1, tzinfo=UTC))
+    assert out1 is not None and out1.status == LiveOrderStatus.FILLED
+    assert out2 is not None and out2.status == LiveOrderStatus.FILLED
+
+
+@pytest.mark.asyncio
+async def test_stop_reprice_rejected_marks_cancelled_and_halted_held_does_not_freeze_close(
+    tmp_path: Path,
+) -> None:
+    """재호가 거부 시 원 주문 CANCELLED 확정 및 보유 1종목 거래정지 격리를 검증한다."""
+    from src.executor.live_runner import LiveDailyRunner, LiveRunnerConfig  # noqa: PLC0415
+    from src.executor.market_data_feed import LocalCacheMarketDataFeed  # noqa: PLC0415
+    from src.executor.order_store import StoredOrderState  # noqa: PLC0415
+
+    defn = _make_defn(gap_stop=0.08, max_gap=0.05)
+    store = OrderStore(tmp_path / "rej.db")
+    store.set_position_meta(PositionMeta("005930", date(2023, 4, 20), "IT", 10_000, 10))
+    store.create_order(
+        order_id="KIS-SL-REJ",
+        code="005930",
+        side=OrderSide.SELL,
+        quantity=10,
+        price=9_500,
+        state=StoredOrderState.SUBMITTED,
+    )
+    broker = _make_simple_broker(
+        total_value=1_000_000,
+        available=800_000,
+        orders=[
+            Order(
+                "KIS-SL-REJ", "005930", OrderSide.SELL, 10, 9_500,
+                filled_quantity=0, status=OrderStatusKind.PENDING,
+            )
+        ],
+    )
+    broker.cancel_order = AsyncMock(return_value=True)
+    broker.place_sell_order = AsyncMock(
+        return_value=OrderResult(
+            "", "005930", OrderSide.SELL, 10, 9_450, OrderStatusKind.REJECTED, "rejected"
+        )
+    )
+    adapter = V2StrategyAdapter(
+        defn,
+        order_store=store,
+        bridge=LiveExecutionBridge.from_definition(broker, defn),
+        broker=broker,
+        account_type_override="paper",
+    )
+    sl_dec = AdapterDecision(
+        symbol="005930",
+        as_of=date(2023, 5, 2),
+        action=SignalAction.SELL,
+        reason="atr_stop: pnl=-6.0%",
+        market_state=MarketState.TREND_UP,
+        intent=OrderIntent("sl-rej-int", "005930", Side.SELL, Decimal("10")),
+        triggers_stop_lockout=True,
+        reference_price=Decimal("9500"),
+    )
+    await adapter.sync_and_finalize_order(
+        sl_dec,
+        order_id="KIS-SL-REJ",
+        submitted_qty=10,
+        limit_price=9_500,
+        poll_attempts=1,
+        enable_stop_reprice=True,
+        ts=datetime(2023, 5, 2, 9, 0, tzinfo=UTC),
+    )
+    orig = store.get_order("KIS-SL-REJ")
+    assert orig is not None and orig.state == StoredOrderState.CANCELLED
+
+    # 보유 종목 중 000660이 거래정지(0원 봉)여도 005930 정상 평가 완료
+    close_day = date(2023, 5, 2)
+    dates = pd.bdate_range("2022-11-01", periods=135)
+    filtered = dates[dates.date <= close_day]
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    _make_ohlcv("005930", filtered, drift=0.002, use_index=False).to_pickle(
+        cache_dir / "005930.pkl"
+    )
+    halted_df = _make_ohlcv("000660", filtered, drift=0.002, use_index=False)
+    halted_df.loc[len(halted_df) - 1, ["open", "high", "low", "close"]] = 0.0
+    halted_df.to_pickle(cache_dir / "000660.pkl")
+    _make_ohlcv("102110", filtered, drift=0.002, use_index=True).to_pickle(
+        cache_dir / "102110.pkl"
+    )
+    store.set_position_meta(PositionMeta("000660", date(2023, 4, 20), "IT", 10_000, 5))
+    broker.get_positions = AsyncMock(
+        return_value=[
+            Position("005930", "삼성전자", 10, 10_000, 10_100),
+            Position("000660", "SK하이닉스", 5, 10_000, 10_000),
+        ]
+    )
+    store.set_position_meta(PositionMeta("005930", date(2023, 4, 20), "IT", 10_000, 10))
+    runner = LiveDailyRunner(
+        definition=defn,
+        adapter=adapter,
+        broker=broker,
+        order_store=store,
+        data_feed=LocalCacheMarketDataFeed(cache_dir=cache_dir, symbols=["005930", "000660"]),
+        reconciler=Reconciler(broker, store),
+        kill_switch=KillSwitch(flag_path=tmp_path / ".halt"),
+        breaker=CircuitBreaker(),
+        config=LiveRunnerConfig(enable_breadth60=False),
+    )
+    rep = await runner.run_close_phase(close_day)
+    assert rep.status == "OK"
+
+
+@pytest.mark.asyncio
+async def test_daemon_step_retries_on_stale_and_survives_exception(tmp_path: Path) -> None:
+    """_daemon_tick은 예외 격리·알림, stale 시 재시도 허용, OK 시 영속 마킹을 보장한다."""
+    from scripts.run_live_trading import KST, _daemon_tick  # noqa: PLC0415
+    from src.executor.live_runner import ClosePhaseReport  # noqa: PLC0415
+
+    store = OrderStore(tmp_path / "daemon.db")
+    notes: list[str] = []
+    close_runner = AsyncMock()
+    now_close = datetime(2023, 5, 2, 15, 46, tzinfo=KST)
+
+    close_runner.run_close_phase = AsyncMock(side_effect=RuntimeError("boom"))
+    await _daemon_tick(close_runner, store, lambda m: notes.append(m) or True, now_close)
+    assert store.get_runtime_state("daemon_last_close_date") is None
+    assert any("DAEMON ERROR" in n for n in notes)
+
+    close_runner.run_close_phase = AsyncMock(
+        return_value=ClosePhaseReport(as_of=date(2023, 5, 2), status="HALTED_STALE_DATA")
+    )
+    await _daemon_tick(close_runner, store, lambda m: notes.append(m) or True, now_close)
+    assert store.get_runtime_state("daemon_last_close_date") is None
+
+    close_runner.run_close_phase = AsyncMock(
+        return_value=ClosePhaseReport(as_of=date(2023, 5, 2), status="OK")
+    )
+    await _daemon_tick(close_runner, store, lambda m: notes.append(m) or True, now_close)
+    assert store.get_runtime_state("daemon_last_close_date") == "2023-05-02"
+    call_count_before = close_runner.run_close_phase.call_count
+    await _daemon_tick(close_runner, store, lambda m: notes.append(m) or True, now_close)
+    assert close_runner.run_close_phase.call_count == call_count_before
+

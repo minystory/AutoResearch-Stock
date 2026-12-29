@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import logging
 import sys
+from collections.abc import Callable
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
@@ -56,6 +57,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--state-dir", type=Path, default=Path("data/state"))
     parser.add_argument("--as-of", type=str, default=None, help="YYYY-MM-DD 기준일")
     parser.add_argument(
+        "--poll-wait-seconds",
+        type=float,
+        default=2.0,
+        help="체결 동기화 폴링 대기 간격(초, 0초 즉시 취소 방지)",
+    )
+    parser.add_argument(
         "--allow-real",
         action="store_true",
         help="실계좌 실행 명시적 승인 플래그 (STAGE2_PASSED_WHITELIST 통과 필수)",
@@ -65,7 +72,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _build_runner(
     args: argparse.Namespace,
-) -> tuple[LiveDailyRunner, Reconciler, object]:
+) -> tuple[LiveDailyRunner, Reconciler, OrderStore, TelegramNotifier, object]:
     defn = load_strategy_definition(args.config)
     state_dir: Path = args.state_dir
     state_dir.mkdir(parents=True, exist_ok=True)
@@ -96,6 +103,12 @@ def _build_runner(
         cache_dir=args.cache_dir,
         benchmark_dir=args.benchmark_dir,
     )
+    poll_wait = max(0.0, float(args.poll_wait_seconds))
+
+    async def _wait_fn() -> None:
+        if poll_wait > 0.0:
+            await asyncio.sleep(poll_wait)
+
     runner = LiveDailyRunner(
         definition=defn,
         adapter=adapter,
@@ -107,32 +120,63 @@ def _build_runner(
         breaker=breaker,
         notifier=notifier,
         config=LiveRunnerConfig(),
+        wait_fn=_wait_fn,
     )
-    return runner, reconciler, broker
+    return runner, reconciler, order_store, notifier, broker
 
 
-async def _run_daemon(runner: LiveDailyRunner) -> None:
-    last_open_date: date | None = None
-    last_close_date: date | None = None
-    logger.info("Live daemon started (KST 09:00 open / 15:45 close)")
-    while True:
-        now_kst = datetime.now(KST)
-        today = now_kst.date()
-        cur_t = now_kst.timetz().replace(tzinfo=None)
-        if _OPEN_WINDOW[0] <= cur_t < _OPEN_WINDOW[1] and last_open_date != today:
-            last_open_date = today
+async def _daemon_tick(
+    runner: LiveDailyRunner,
+    order_store: OrderStore,
+    notifier: Callable[[str], bool],
+    now_kst: datetime,
+) -> None:
+    """데몬 단일 틱: 예외 격리·알림, 성공/휴장 시에만 일자 마커 영속 저장."""
+    today = now_kst.date()
+    today_str = today.isoformat()
+    cur_t = now_kst.timetz().replace(tzinfo=None)
+    done_statuses = ("OK", "SKIPPED_HOLIDAY")
+
+    if (
+        _OPEN_WINDOW[0] <= cur_t < _OPEN_WINDOW[1]
+        and order_store.get_runtime_state("daemon_last_open_date") != today_str
+    ):
+        try:
             rep = await runner.run_open_phase(today)
             logger.info("Daemon open phase finished: %s", rep)
-        elif _CLOSE_WINDOW[0] <= cur_t < _CLOSE_WINDOW[1] and last_close_date != today:
-            last_close_date = today
+            if rep.status in done_statuses:
+                order_store.set_runtime_state("daemon_last_open_date", today_str)
+        except Exception as exc:
+            logger.exception("Daemon open phase error")
+            notifier(f"[DAEMON ERROR] open {today_str}: {type(exc).__name__}")
+    elif (
+        _CLOSE_WINDOW[0] <= cur_t < _CLOSE_WINDOW[1]
+        and order_store.get_runtime_state("daemon_last_close_date") != today_str
+    ):
+        try:
             rep_c = await runner.run_close_phase(today)
             logger.info("Daemon close phase finished: %s", rep_c)
+            if rep_c.status in done_statuses:
+                order_store.set_runtime_state("daemon_last_close_date", today_str)
+        except Exception as exc:
+            logger.exception("Daemon close phase error")
+            notifier(f"[DAEMON ERROR] close {today_str}: {type(exc).__name__}")
+
+
+async def _run_daemon(
+    runner: LiveDailyRunner,
+    order_store: OrderStore,
+    notifier: Callable[[str], bool],
+) -> None:
+    logger.info("Live daemon started (KST 09:00 open / 15:45 close)")
+    while True:
+        await _daemon_tick(runner, order_store, notifier, datetime.now(KST))
         await asyncio.sleep(_DAEMON_POLL_SECONDS)
 
 
 async def _async_main(args: argparse.Namespace) -> int:
     target_date = date.fromisoformat(args.as_of) if args.as_of else datetime.now(KST).date()
-    runner, reconciler, broker = _build_runner(args)
+    runner, reconciler, order_store, notifier, broker = _build_runner(args)
     try:
         if args.phase == "close":
             rep_c = await runner.run_close_phase(target_date)
@@ -148,7 +192,7 @@ async def _async_main(args: argparse.Namespace) -> int:
                 len(recon.issues),
             )
         elif args.phase == "daemon":
-            await _run_daemon(runner)
+            await _run_daemon(runner, order_store, notifier)
     finally:
         close_fn = getattr(broker, "close", None)
         if callable(close_fn):

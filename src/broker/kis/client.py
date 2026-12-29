@@ -67,10 +67,13 @@ def _as_output_list(val: Any) -> list[Any]:
 
 
 def _next_page_keys(headers: object, data: Mapping[str, Any]) -> tuple[bool, str, str]:
-    """KIS 연속조회 헤더(tr_cont in F/M)와 페이지 키가 유효하면 다음 페이지 정보를 반환한다."""
+    """KIS 연속조회 헤더(tr_cont in F/M, 대소문자 무관)와 키가 유효하면 다음 키를 반환."""
     if not isinstance(headers, Mapping):
         return False, "", ""
-    tr_cont = headers.get("tr_cont")
+    tr_cont = next(
+        (v for k, v in headers.items() if str(k).lower() == "tr_cont"),
+        None,
+    )
     if not isinstance(tr_cont, str) or tr_cont.upper() not in _CONT_TR_CODES:
         return False, "", ""
     fk_raw = data.get("ctx_area_fk100")
@@ -240,6 +243,9 @@ class KISClient:
             has_next, fk100, nk100 = _next_page_keys(resp.headers, data)
             if not has_next:
                 break
+        else:
+            if has_next:
+                logger.warning("KIS balance pagination truncated at %d pages", _MAX_PAGES)
         if len(merged_output1) > 0 or "output1" in last_data:
             last_data = dict(last_data, output1=merged_output1)
         if first_output2 is not None:
@@ -357,6 +363,9 @@ class KISClient:
             has_next, fk100, nk100 = _next_page_keys(resp.headers, data)
             if not has_next:
                 break
+        else:
+            if has_next:
+                logger.warning("KIS daily_orders pagination truncated at %d pages", _MAX_PAGES)
         if len(merged_output1) > 0 or "output1" in last_data:
             last_data = dict(last_data, output1=merged_output1)
         return last_data

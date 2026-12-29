@@ -1,5 +1,7 @@
-# AutoResearchStock — 실전/페이퍼 V2 일일 자동매매 워커 Compose (Phase L3)
+# AutoResearchStock — 실전/페이퍼 V2 일일 자동매매 워커 Compose (Phase L3/L3.5)
 # 기본 docker-compose.yml은 수정하지 않고 분리 운용하며, 기본값은 PAPER_ONLY(fail-closed).
+# 주의(MINOR-3): 호스트(.venv, pandas 3.x)와 컨테이너 간 .pkl 역직렬화 불일치 방지를 위해
+#               ohlcv_cache에는 .parquet 포맷 사용을 권장합니다.
 # 실행 예시:
 #   docker compose -f docker-compose.live.yml up -d --build
 
@@ -13,6 +15,7 @@ services:
     environment:
       PYTHONPATH: /app:/app/trading_engine/src
       TZ: ${TZ:-Asia/Seoul}
+      DB_URL: ${DB_URL:-postgresql+psycopg://unused:unused@localhost:5432/unused}
       KIS_ACCOUNT_TYPE: ${KIS_ACCOUNT_TYPE:-paper}
       KIS_APP_KEY: ${KIS_APP_KEY}
       KIS_APP_SECRET: ${KIS_APP_SECRET}
@@ -22,6 +25,12 @@ services:
       TELEGRAM_CHAT_ID_CHECKER: ${TELEGRAM_CHAT_ID_CHECKER}
       KILL_SWITCH: ${KILL_SWITCH:-0}
       LIVE_STRATEGY_CONFIG: ${LIVE_STRATEGY_CONFIG:-trading_engine/configs/strategies/cci_tuned_balanced_10b.json}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import pathlib, sys; sys.exit(0 if pathlib.Path('/app/data/state').is_dir() else 1)"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     volumes:
       - ./trading_engine:/app/trading_engine:ro
       - ./scripts:/app/scripts:ro

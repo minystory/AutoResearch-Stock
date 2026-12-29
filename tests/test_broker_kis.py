@@ -741,6 +741,37 @@ class TestKISPaginationAndDayRollover:
             next_day = await broker.get_today_orders()
             assert next_day == []
 
+    @pytest.mark.asyncio
+    async def test_pagination_handles_uppercase_tr_cont_and_warns_on_max_pages(
+        self,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        import logging  # noqa: PLC0415
+
+        from src.broker.kis.client import _MAX_PAGES  # noqa: PLC0415
+
+        client = KISClient("k", "s", "paper")
+        upper_p1 = AsyncMock()
+        upper_p1.is_success = True
+        upper_p1.status_code = 200
+        upper_p1.headers = {"TR_CONT": "M"}
+        upper_p1.json = lambda: {
+            "rt_cd": "0",
+            "output1": [{"pdno": "005930", "hldg_qty": "1"}],
+            "output2": [{"dnca_tot_amt": "1000000"}],
+            "ctx_area_fk100": "FK",
+            "ctx_area_nk100": "NK",
+        }
+        with (
+            caplog.at_level(logging.WARNING),
+            patch.object(httpx.AsyncClient, "get", new=AsyncMock(return_value=upper_p1)) as m_get,
+        ):
+            merged = await client.get_balance("1234567801", "tok")
+
+        assert m_get.call_count == _MAX_PAGES
+        assert len(merged["output1"]) == _MAX_PAGES
+        assert "pagination truncated" in caplog.text
+
 
 class TestKISQuoteApi:
     """KIS 시가/현재가 조회 API(FHKST01010100) 및 Quote 파싱 검증."""

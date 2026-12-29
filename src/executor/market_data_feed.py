@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from collections.abc import Set as AbstractSet
 from datetime import date
 from pathlib import Path
 
@@ -117,8 +118,9 @@ class LocalCacheMarketDataFeed:
         *,
         as_of: date,
         warmup_bars: int = 120,
+        include_halted_symbols: AbstractSet[str] = frozenset(),
     ) -> dict[str, pd.DataFrame]:
-        """`<= as_of` 인과 필터, 최소 봉 수, 최근 거래정지(0원) 가드를 적용해 로드."""
+        """`<= as_of` 인과 필터, 최소 봉 수, 신규 후보 거래정지(0원) 가드를 적용해 로드."""
         cutoff = pd.Timestamp(as_of)
         bars: dict[str, pd.DataFrame] = {}
         for symbol in self._discover_symbols():
@@ -133,9 +135,10 @@ class LocalCacheMarketDataFeed:
             causal = norm.loc[norm["timestamp"] <= cutoff].reset_index(drop=True)
             if len(causal) < warmup_bars:
                 continue
-            recent = causal.tail(self._stale_check_bars)
-            if (recent["open"] <= 0.0).any() or (recent["close"] <= 0.0).any():
-                continue
+            if symbol not in include_halted_symbols:
+                recent = causal.tail(self._stale_check_bars)
+                if (recent["open"] <= 0.0).any() or (recent["close"] <= 0.0).any():
+                    continue
             bars[symbol] = causal
         return bars
 
@@ -177,3 +180,11 @@ class LocalCacheMarketDataFeed:
                 stale.append(symbol)
         unique_stale = sorted(set(stale))
         return len(unique_stale) == 0, unique_stale
+
+
+def is_halted_latest_bar(df: pd.DataFrame) -> bool:
+    """최신 일봉이 거래정지·결측(시가 또는 종가 <= 0)인지 판정한다."""
+    if df.empty:
+        return True
+    last = df.iloc[-1]
+    return float(last["open"]) <= 0.0 or float(last["close"]) <= 0.0
