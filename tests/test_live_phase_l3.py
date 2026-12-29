@@ -1172,7 +1172,7 @@ def test_paper_vts_v2_config_and_cli_gate_token_unification(tmp_path: Path) -> N
     p_gate, p_tok, p_int = _resolve_kis_runtime("paper", tmp_path)
     assert p_gate == tmp_path / "kis_vts_exec_gate.json"
     assert p_tok == tmp_path / "kis_vts_token.json"
-    assert p_int >= 0.6  # noqa: PLR2004
+    assert p_int >= 1.1  # noqa: PLR2004
 
     r_gate, r_tok, r_int = _resolve_kis_runtime("real", tmp_path)
     assert r_gate == tmp_path / "kis_exec_gate.json"
@@ -1555,3 +1555,18 @@ def test_krx_calendar_ssot_shared_with_v2_adapter_and_handles_sep28() -> None:
     finally:
         EXTRA_HOLIDAYS.discard(date(2026, 9, 28))
     assert is_krx_trading_day(date(2026, 9, 28)) is True
+
+
+@pytest.mark.asyncio
+async def test_close_phase_reuses_balance_and_positions_in_reconcile(tmp_path: Path) -> None:
+    """run_close_phase는 잔고·포지션을 1회만 조회해 reconciler.reconcile에 전달한다."""
+    from src.executor.live_runner import LiveDailyRunner  # noqa: PLC0415
+
+    close_day = date(2023, 5, 2)
+    runner_obj, _store, _cb, _call_log, _notes = _build_runner_env(tmp_path, close_day)
+    assert isinstance(runner_obj, LiveDailyRunner)
+    broker = runner_obj._broker  # noqa: SLF001
+    rep = await runner_obj.run_close_phase(close_day)
+    assert rep.status == "OK"
+    assert broker.get_balance.await_count == 1
+    assert broker.get_positions.await_count == 1

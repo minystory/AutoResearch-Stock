@@ -618,7 +618,10 @@ class LiveDailyRunner:
         balance = await self._broker.get_balance()
         positions = await self._broker.get_positions()
         self._evaluate_circuit_breaker(day=as_of, total_value_krw=balance.total_value_krw)
-        recon = await self._reconciler.reconcile()
+        recon = await self._reconciler.reconcile(
+            balance=balance,
+            broker_positions=positions,
+        )
 
         warmup = max(120, self._def.universe.min_history_bars)
         held_syms = {p.code for p in positions if p.quantity > 0}
@@ -844,7 +847,10 @@ class LiveDailyRunner:
         positions = await self._broker.get_positions()
         self._adapter.set_start_of_day_equity(Decimal(balance.total_value_krw))
         self._evaluate_circuit_breaker(day=trade_date, total_value_krw=balance.total_value_krw)
-        recon = await self._reconciler.reconcile()
+        recon = await self._reconciler.reconcile(
+            balance=balance,
+            broker_positions=positions,
+        )
 
         queued_sells, queued_buys = self._load_fresh_queued_decisions(trade_date)
         quote_symbols = sorted(

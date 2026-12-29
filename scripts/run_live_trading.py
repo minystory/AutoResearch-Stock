@@ -46,7 +46,7 @@ _REFRESH_WINDOW = (time(16, 20), time(16, 35))
 _CLOSE_WINDOW = (time(16, 35), time(16, 50))
 _INTRADAY_SYNC_INTERVAL_SECONDS = 900.0
 _DAEMON_POLL_SECONDS = 30.0
-_PAPER_MIN_INTERVAL = 0.7
+_PAPER_MIN_INTERVAL = 1.1
 _REAL_MIN_INTERVAL = 0.35
 _DEFAULT_STRATEGY_CONFIG = Path("trading_engine/configs/strategies/paper_vts_v2.json")
 

@@ -9,13 +9,13 @@ D+2 결제 예수금(`total_krw` vs `available_krw` vs 선택적 `orderable_cash
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 import httpx
 
-from src.broker.base import BrokerAdapter, Order, OrderStatusKind
+from src.broker.base import Balance, BrokerAdapter, Order, OrderStatusKind, Position
 from src.broker.kis.client import KISApiError
 from src.executor.circuit_breaker import CircuitBreaker, HaltingReason
 from src.executor.order_store import OrderStore
@@ -78,14 +78,20 @@ class Reconciler:
         *,
         expected_cash_krw: int | None = None,
         orderable_cash_krw: int | None = None,
+        balance: Balance | None = None,
+        broker_positions: Sequence[Position] | None = None,
     ) -> ReconciliationReport:
         """브로커 상태와 내부 저장소를 대사하고 불일치 시 매수 차단 및 경보를 발생시킨다."""
         now = datetime.now(UTC)
         issues: list[ReconciliationIssue] = []
 
         try:
-            balance = await self._broker.get_balance()
-            broker_positions = await self._broker.get_positions()
+            bal = balance if balance is not None else await self._broker.get_balance()
+            b_positions = (
+                list(broker_positions)
+                if broker_positions is not None
+                else await self._broker.get_positions()
+            )
             broker_orders = await self._broker.get_today_orders()
         except (KISApiError, httpx.HTTPError, OSError):
             logger.exception("Reconciliation failed during broker sync")
@@ -108,15 +114,15 @@ class Reconciler:
         # 1. D+2 결제 예수금 및 주문가능현금 정합성 점검
         issues.extend(
             self._check_cash(
-                balance_total_krw=balance.total_krw,
-                balance_available_krw=balance.available_krw,
+                balance_total_krw=bal.total_krw,
+                balance_available_krw=bal.available_krw,
                 expected_cash_krw=expected_cash_krw,
                 orderable_cash_krw=orderable_cash_krw,
             )
         )
 
         # 2. 보유 포지션 수량 대조
-        broker_qty = {p.code: p.quantity for p in broker_positions if p.quantity > 0}
+        broker_qty = {p.code: p.quantity for p in b_positions if p.quantity > 0}
         local_metas = {m.code: m.quantity for m in self._store.list_position_metas()}
         for code in sorted(set(broker_qty) | set(local_metas)):
             b_q = broker_qty.get(code, 0)
@@ -144,8 +150,8 @@ class Reconciler:
             checked_at=now,
             allow_new_buy=allow_new_buy,
             issues=issues,
-            broker_total_krw=balance.total_krw,
-            broker_available_krw=balance.available_krw,
+            broker_total_krw=bal.total_krw,
+            broker_available_krw=bal.available_krw,
             orderable_cash_krw=orderable_cash_krw,
             open_order_count=open_order_count,
         )
