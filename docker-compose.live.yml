@@ -16,6 +16,11 @@ services:
       PYTHONPATH: /app:/app/trading_engine/src
       TZ: ${TZ:-Asia/Seoul}
       DB_URL: ${DB_URL:-postgresql+psycopg://unused:unused@localhost:5432/unused}
+      OHLCV_DB_HOST: OHLCV_DB
+      OHLCV_DB_PORT: "5432"
+      OHLCV_DB_NAME: ${OHLCV_DB_NAME:-ohlcv}
+      OHLCV_DB_USER: ${OHLCV_DB_USER:-ohlcv}
+      OHLCV_DB_PASSWORD: ${OHLCV_DB_PASSWORD:-}
       KIS_ACCOUNT_TYPE: ${KIS_ACCOUNT_TYPE:-paper}
       KIS_APP_KEY: ${KIS_APP_KEY}
       KIS_APP_SECRET: ${KIS_APP_SECRET}
@@ -36,6 +41,9 @@ services:
       - ./scripts:/app/scripts:ro
       - ./data/state:/app/data/state
       - ./data/ohlcv_cache:/app/data/ohlcv_cache:ro
+    networks:
+      - default
+      - ohlcv
     command:
       [
         "python",
@@ -49,3 +57,8 @@ services:
         "--state-dir",
         "/app/data/state",
       ]
+
+networks:
+  ohlcv:
+    external: true
+    name: ohlcv-cache_default

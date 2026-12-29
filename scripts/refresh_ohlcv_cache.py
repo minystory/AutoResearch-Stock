@@ -26,6 +26,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import dotenv
 import pandas as pd
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -473,6 +474,7 @@ def _parse_symbol_csv(raw: str) -> frozenset[str]:
 
 
 def main() -> int:
+    dotenv.load_dotenv(_ROOT / ".env", override=False)
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",

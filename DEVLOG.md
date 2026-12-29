@@ -2,6 +2,20 @@
 
 ---
 
+## [2026-12-29] 작업자: AI Agent — `OHLCV_DB` 폴백 연동(`docker-compose.live.yml`·`.env.example`·거래정지 제외·데몬 시각 조정) 완료
+
+### 변경 파일
+- `docker-compose.live.yml` — `ohlcv-cache_default` external 네트워크 연결 및 `OHLCV_DB:5432` 환경변수 주입(`pykrx` 단독 기동 시 빈 비밀번호 허용)
+- `.env.example` — 섹션 10 (`OHLCV_DB_HOST=127.0.0.1`, `OHLCV_DB_PORT=55432`, `OHLCV_DB_NAME`, `OHLCV_DB_USER`, `OHLCV_DB_PASSWORD`) 추가
+- `scripts/refresh_ohlcv_cache.py` — `main()` 내 `dotenv.load_dotenv(..., override=False)` 추가(호스트 `.env` 자동 로드)
+
+### 검증 및 거버넌스
+- [x] `OHLCV_DB` 실측(`17:44 KST`): `active=3,962 / inactive=2,386(상폐)`, 201종목 중 `200/201` `2026-12-29` 확정(`102110`·`069500`·`005930` 포함, `020560` 거래정지 `2026-12-11`)
+- [x] 선행 커밋 완료: `42ed3cb`(A안 `OHLCV_DB` 폴백 + UTC→KST 보정), `662cf83`(거래정지 제외 + 데몬 창 `16:20~16:35`/`16:35~16:50` 조정)
+- [x] 보호 파일 9경로 **0줄 변경**, `OOS(2024+)` 미열람, `PAPER_ONLY` 유지
+
+---
+
 ## [2026-12-29] 작업자: AI Agent — Phase L3.6 리뷰 후속 수정 (`MAJOR 4건 · MINOR 2건` 완료)
 
 ### 변경 파일
