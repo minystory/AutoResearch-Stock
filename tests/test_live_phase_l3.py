@@ -1129,7 +1129,7 @@ async def test_daemon_step_retries_on_stale_and_survives_exception(tmp_path: Pat
     store = OrderStore(tmp_path / "daemon.db")
     notes: list[str] = []
     close_runner = AsyncMock()
-    now_close = datetime(2023, 5, 2, 15, 46, tzinfo=KST)
+    now_close = datetime(2023, 5, 2, 16, 36, tzinfo=KST)
 
     close_runner.run_close_phase = AsyncMock(side_effect=RuntimeError("boom"))
     await _daemon_tick(close_runner, store, lambda m: notes.append(m) or True, now_close)
@@ -1277,7 +1277,7 @@ def test_paper_vts_v2_no_dead_defer_tp1_latch() -> None:
 async def test_daemon_tick_skips_intraday_sync_on_weekend_and_runs_auto_refresh(
     tmp_path: Path,
 ) -> None:
-    """주말 장중 sync 생략 및 15:35~15:42 자동 일봉 갱신 훅 동작을 검증한다."""
+    """주말 장중 sync 생략 및 16:20~16:35 자동 일봉 갱신 훅 동작을 검증한다."""
     from scripts.run_live_trading import KST, _daemon_tick  # noqa: PLC0415
 
     store = OrderStore(tmp_path / "wknd.db")
@@ -1294,7 +1294,14 @@ async def test_daemon_tick_skips_intraday_sync_on_weekend_and_runs_auto_refresh(
         refresh_calls.append(d)
         return True
 
-    tue_ref = datetime(2023, 5, 9, 15, 36, tzinfo=KST)
+    # collector 15:45 KST 이전/수집 중 창(15:50)에는 sync/refresh/close 미실행
+    tue_wait = datetime(2023, 5, 9, 15, 50, tzinfo=KST)
+    await _daemon_tick(runner, store, lambda _m: True, tue_wait, refresh_fn=_fake_refresh)
+    assert runner.sync_intraday_orders.call_count == 0
+    assert refresh_calls == []
+    assert runner.run_close_phase.call_count == 0
+
+    tue_ref = datetime(2023, 5, 9, 16, 21, tzinfo=KST)
     await _daemon_tick(runner, store, lambda _m: True, tue_ref, refresh_fn=_fake_refresh)
     assert refresh_calls == [date(2023, 5, 9)]
     # 같은 날 중복 호출 방지
@@ -1424,6 +1431,95 @@ def test_refresh_ohlcv_cache_sql_query_filters_unfinalized_intraday_bars() -> No
         finalized_only=False,
     )
     assert "15 hours 35 minutes" not in q_all
+
+
+@pytest.mark.asyncio
+async def test_refresh_ohlcv_cache_skips_halted_symbol_without_failing(
+    tmp_path: Path,
+) -> None:
+    """기존 캐시 최신 봉이 거래정지(open=0, volume=0)이고 DB 응답이 비면 실패에서 제외한다."""
+    import json  # noqa: PLC0415
+
+    from scripts import refresh_ohlcv_cache as mod  # noqa: PLC0415
+
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    halted = pd.DataFrame(
+        {
+            "open": [1000.0, 0.0],
+            "high": [1010.0, 0.0],
+            "low": [990.0, 0.0],
+            "close": [1000.0, 1000.0],
+            "volume": [100.0, 0.0],
+        },
+        index=pd.DatetimeIndex(["2026-12-11", "2026-12-28"]),
+    )
+    halted.to_pickle(cache_dir / "020560.pkl")
+    bench = _make_ohlcv("102110", pd.bdate_range("2026-12-24", periods=4), use_index=True)
+
+    def _fake_db(sym: str, _st: date, _en: date) -> pd.DataFrame:
+        return pd.DataFrame() if sym == "020560" else bench
+
+    manifest_path = tmp_path / "manifest.json"
+    ok = await mod.refresh_ohlcv_cache(
+        cache_dir,
+        benchmark="102110",
+        end_date=date(2026, 12, 29),
+        manifest_path=manifest_path,
+        source="ohlcv-db",
+        db_fetcher=_fake_db,
+    )
+    assert ok is True
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["failed_symbols"] == []
+    assert manifest["skipped_halted"] == ["020560"]
+
+
+@pytest.mark.asyncio
+async def test_refresh_ohlcv_cache_skips_explicit_halted_symbols(
+    tmp_path: Path,
+) -> None:
+    """명시적 halted_symbols 지정 시 초기 DB 조회에서도 정체·누락 실패에서 제외한다."""
+    import json  # noqa: PLC0415
+
+    from scripts import refresh_ohlcv_cache as mod  # noqa: PLC0415
+
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    pd.DataFrame(
+        {
+            "open": [1000.0],
+            "high": [1010.0],
+            "low": [990.0],
+            "close": [1000.0],
+            "volume": [100.0],
+        },
+        index=pd.DatetimeIndex(["2026-12-11"]),
+    ).to_pickle(cache_dir / "020560.pkl")
+    bench = _make_ohlcv("102110", pd.bdate_range("2026-12-24", periods=4), use_index=True)
+
+    called: list[str] = []
+
+    def _fake_db(sym: str, _st: date, _en: date) -> pd.DataFrame:
+        called.append(sym)
+        return bench
+
+    manifest_path = tmp_path / "manifest.json"
+    ok = await mod.refresh_ohlcv_cache(
+        cache_dir,
+        benchmark="102110",
+        end_date=date(2026, 12, 29),
+        manifest_path=manifest_path,
+        source="ohlcv-db",
+        halted_symbols=frozenset({"020560"}),
+        db_fetcher=_fake_db,
+    )
+    assert ok is True
+    assert "020560" not in called
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["failed_symbols"] == []
+    assert manifest["skipped_halted"] == ["020560"]
+
 
 
 

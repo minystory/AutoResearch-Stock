@@ -41,8 +41,9 @@ from src.executor.v2_strategy_adapter import (  # noqa: E402
 logger = logging.getLogger("autoresearchstock.live_cli")
 KST = timezone(timedelta(hours=9))
 _OPEN_WINDOW = (time(9, 0), time(9, 10))
-_REFRESH_WINDOW = (time(15, 35), time(15, 42))
-_CLOSE_WINDOW = (time(15, 45), time(15, 55))
+_INTRADAY_SYNC_END = time(15, 45)
+_REFRESH_WINDOW = (time(16, 20), time(16, 35))
+_CLOSE_WINDOW = (time(16, 35), time(16, 50))
 _INTRADAY_SYNC_INTERVAL_SECONDS = 900.0
 _DAEMON_POLL_SECONDS = 30.0
 _PAPER_MIN_INTERVAL = 0.7
@@ -100,7 +101,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--auto-refresh-ohlcv",
         action="store_true",
-        help="데몬 모드 15:35~15:42 KST에 일봉 캐시 자동 갱신 실행 (ADR-038 명시 승인 필요)",
+        help="데몬 모드 16:20~16:35 KST에 일봉 캐시 자동 갱신 실행 (ADR-038 명시 승인 필요)",
     )
     parser.add_argument(
         "--ohlcv-source",
@@ -254,7 +255,7 @@ async def _daemon_tick(
         except Exception as exc:
             logger.exception("Daemon close phase error")
             notifier(f"[DAEMON ERROR] close {today_str}: {type(exc).__name__}")
-    elif is_krx_trading_day(today) and _OPEN_WINDOW[1] <= cur_t < _CLOSE_WINDOW[0]:
+    elif is_krx_trading_day(today) and _OPEN_WINDOW[1] <= cur_t < _INTRADAY_SYNC_END:
         await _maybe_sync_intraday(runner, order_store, notifier, now_kst)
 
 
@@ -266,8 +267,8 @@ async def _run_daemon(
     refresh_fn: Callable[[date], Awaitable[bool]] | None = None,
 ) -> None:
     mode = os.getenv("KIS_ACCOUNT_TYPE", "paper").strip().lower() or "paper"
-    logger.info("Live daemon started (mode=%s, KST 09:00 open / 15:45 close)", mode)
-    notifier(f"[DAEMON START] V2 {mode} 워커 시작 (KST 09:00 집행 / 15:45 평가)")
+    logger.info("Live daemon started (mode=%s, KST 09:00 open / 16:35 close)", mode)
+    notifier(f"[DAEMON START] V2 {mode} 워커 시작 (KST 09:00 집행 / 16:35 평가)")
     while True:
         await _daemon_tick(
             runner, order_store, notifier, datetime.now(KST), refresh_fn=refresh_fn

@@ -21,6 +21,7 @@ import os
 import pickle
 import sys
 from collections.abc import Callable
+from collections.abc import Set as AbstractSet
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -275,6 +276,27 @@ def _make_lazy_db_fetcher(
     return _fetch
 
 
+def _is_halted_cache_frame(existing: pd.DataFrame | None) -> bool:
+    """기존 캐시의 최신 봉이 거래정지(시가·종가 <= 0)인지 판정한다."""
+    if existing is None or existing.empty:
+        return False
+    last = existing.iloc[-1]
+    return float(last["open"]) <= 0.0 or float(last["close"]) <= 0.0
+
+
+def _record_empty_db_result(
+    sym: str,
+    existing: pd.DataFrame | None,
+    skipped_halted: list[str],
+    fail_syms: list[str],
+) -> None:
+    if _is_halted_cache_frame(existing):
+        logger.info("Skipping halted symbol %s (no new DB rows)", sym)
+        skipped_halted.append(sym)
+    else:
+        fail_syms.append(sym)
+
+
 def _write_manifest(manifest_path: Path, manifest: dict[str, object]) -> None:
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_manifest = manifest_path.with_name(f".{manifest_path.name}.{os.getpid()}.tmp")
@@ -292,6 +314,7 @@ async def refresh_ohlcv_cache(  # noqa: PLR0913, PLR0915
     source: str = "pykrx",
     fallback_to_ohlcv_db: bool = False,
     finalized_only: bool = True,
+    halted_symbols: AbstractSet[str] = frozenset(),
     db_fetcher: DbFetcher | None = None,
 ) -> bool:
     """캐시 디렉터리 내 종목과 벤치마크를 증분 갱신하고 manifest를 저장한다."""
@@ -319,11 +342,16 @@ async def refresh_ohlcv_cache(  # noqa: PLR0913, PLR0915
     fallback_used_count = 0
     source_counts: dict[str, int] = {"pykrx": 0, "ohlcv-db": 0}
     fail_syms: list[str] = []
+    skipped_halted: list[str] = []
     manifest_entries: dict[str, dict[str, object]] = {}
     krx_blocked = False
 
     try:
         for sym in symbols:
+            if sym in halted_symbols:
+                logger.info("Skipping explicit halted symbol %s", sym)
+                skipped_halted.append(sym)
+                continue
             path = cache_dir / f"{sym}{ext}"
             existing, start_date = _load_existing_and_start(path)
             if start_date > target_end:
@@ -356,7 +384,7 @@ async def refresh_ohlcv_cache(  # noqa: PLR0913, PLR0915
                 continue
 
             if used_source == "ohlcv-db" and incoming.empty:
-                fail_syms.append(sym)
+                _record_empty_db_result(sym, existing, skipped_halted, fail_syms)
                 continue
 
             merged = _merge_ohlcv(existing, incoming)
@@ -393,6 +421,7 @@ async def refresh_ohlcv_cache(  # noqa: PLR0913, PLR0915
         "ok_count": ok_count,
         "fail_count": len(fail_syms),
         "failed_symbols": fail_syms,
+        "skipped_halted": skipped_halted,
         "symbols": manifest_entries,
     }
     _write_manifest(manifest_path, manifest)
@@ -426,11 +455,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="pykrx 실패/차단 시 OHLCV_DB 확정 봉(KST 15:35+)으로 폴백 시도",
     )
     parser.add_argument(
+        "--halted-symbols",
+        type=str,
+        default="",
+        help="정체·누락 판정에서 제외할 거래정지 종목(콤마 구분, 예: 020560)",
+    )
+    parser.add_argument(
         "--manifest-path",
         type=Path,
         default=Path("data/state/ohlcv_refresh_manifest.json"),
     )
     return parser
+
+
+def _parse_symbol_csv(raw: str) -> frozenset[str]:
+    return frozenset(part.strip() for part in raw.split(",") if part.strip())
 
 
 def main() -> int:
@@ -449,6 +488,7 @@ def main() -> int:
             manifest_path=args.manifest_path,
             source=args.source,
             fallback_to_ohlcv_db=args.fallback_ohlcv_db,
+            halted_symbols=_parse_symbol_csv(args.halted_symbols),
         )
     )
     return 0 if ok else 1
