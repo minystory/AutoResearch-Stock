@@ -63,7 +63,7 @@
     "supertrend_atr_mult": 2.5,
     "exit_channel_bars": 10,
     "require_both_trend_breaks": true,
-    "defer_tp1_latch": true
+    "defer_tp1_latch": false
   },
   "sizing": {
     "mode": "atr_risk_budget",

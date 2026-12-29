@@ -2,6 +2,23 @@
 
 ---
 
+## [2026-12-29] 작업자: AI Agent — Phase L3.6 리뷰 후속 수정 (`MAJOR 4건 · MINOR 2건` 완료)
+
+### 변경 파일
+- `src/executor/live_runner.py` — `_compute_causal_breadth60(..., exclude_symbols=...)` 추가 및 `benchmark_symbol`(`102110`) 제외 (`MAJOR-1`)
+- `scripts/refresh_ohlcv_cache.py` — 직전 KRX 거래일 상한(`is_krx_trading_day`), 임시 파일 `replace()` 원자 저장, 손상 파일 경고 로깅(`EOFError`·`pickle.UnpicklingError` 포함), `--format {pkl,parquet}` 지원 및 `refresh_ohlcv_cache()` 재사용 API 분리 (`MAJOR-2`)
+- `trading_engine/configs/strategies/paper_vts_v2.json` — `tp1_sell_ratio` 미설정 정합을 위해 `defer_tp1_latch: false` 정리 (`MAJOR-3`)
+- `scripts/run_live_trading.py` — `_maybe_sync_intraday()` 분리(`PLR0912`), 주말/공휴일 장중 sync 생략(`MINOR-2`), `--auto-refresh-ohlcv` 명시 승인 옵션 및 `15:35~15:42 KST` 갱신 훅 연동(`MAJOR-4`)
+- `tests/test_live_phase_l3.py` — TDD 테스트 4건 추가 (`test_breadth60_excludes_benchmark_symbol`, `test_refresh_ohlcv_cache_helpers_and_atomic_write`, `test_paper_vts_v2_no_dead_defer_tp1_latch`, `test_daemon_tick_skips_intraday_sync_on_weekend_and_runs_auto_refresh`)
+
+### 검증 및 거버넌스
+- [x] `ruff check --no-cache` (4파일): **All checks passed!**
+- [x] `mypy --explicit-package-bases --ignore-missing-imports --no-incremental --follow-imports=silent` (3파일): **Success: no issues found in 3 source files** (`# type: ignore` 0건)
+- [x] `pytest` (실전 안전·브로커·정합성 8파일): **106 passed, 2 warnings in 16.58s**
+- [x] 보호 파일 9경로 **0줄 변경**, `OOS(2024+)` 미열람, `PAPER_ONLY` 유지
+
+---
+
 ## [2026-12-29] 작업자: AI Agent — Phase L3.6(모의투자 VTS 연결 하드닝: `httpx` 로그 차단, `load_dotenv`, VTS 게이트/토큰 통일, `paper_vts_v2.json`, 장중 체결 동기화, `pyarrow` 의존성) 완료
 
 ### 변경 및 신규 파일
@@ -19,7 +36,13 @@
 - [x] `pytest tests/test_live_phase_l3.py -q --no-cov`: **15 passed in 2.28s**
 - [x] `pytest` (실전 안전·브로커·정합성 8파일): **102 passed, 2 warnings in 16.26s**
 - [x] 보호 파일 9경로 **0줄 변경**, `OOS(2024+)` 미열람, `PAPER_ONLY` 유지
-- [ ] **운영자 승인 대기(`ADR-038`)**: `data/ohlcv_cache/`의 최신 일봉 갱신 및 `102110` 벤치마크 수집은 외부 API 호출 승인이 필요합니다.
+- [x] **운영자 승인 완료(`ADR-038`) — `data/ohlcv_cache/` 갱신 및 `102110` 벤치마크 수집 감사**:
+  - 스크립트: `scripts/refresh_ohlcv_cache.py` (`ruff`/`mypy` clean, `KRX_GATE` 경유, 15:40 KST 이전 미확정 봉 차단)
+  - 예상/실제 호출 수: `expected=201` / `actual=201`, 성공 `201/201`, 실패 `0`
+  - 커버리지: 전 종목 `last_date=2026-12-28` (`unique_last_dates=['2026-12-28']`), `102110.pkl` `1,467`봉, `005930.pkl` `1,467`봉
+  - manifest: `data/state/ohlcv_refresh_manifest.json` (SHA-256 포함)
+  - `LocalCacheMarketDataFeed.verify_freshness(as_of=2026-12-28)`: `feed_loaded=200`, `bench_rows=1467`, `fresh=True`, `stale=[]`
+  - `OOS(2024+)` 수익률·자산곡선 미열람, 시크릿 미노출(`P0-A`)
 
 ---
 

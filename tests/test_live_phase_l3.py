@@ -1207,3 +1207,224 @@ async def test_daemon_tick_runs_intraday_sync_and_throttles(tmp_path: Path) -> N
     assert runner.sync_intraday_orders.call_count == expected_sync_calls
 
 
+def test_breadth60_excludes_benchmark_symbol() -> None:
+    """_compute_causal_breadth60는 벤치마크(102110)를 제외해 순수 주식 시장 폭만 계산한다."""
+    from src.executor.live_runner import _compute_causal_breadth60  # noqa: PLC0415
+
+    dates = pd.bdate_range("2023-01-02", periods=70)
+    stock_df = _make_ohlcv("005930", dates, drift=0.005, use_index=False)
+    bench_df = _make_ohlcv("102110", dates, drift=-0.005, use_index=False)
+    cal = pd.DatetimeIndex(dates)
+    bars = {"005930": stock_df, "102110": bench_df}
+    b60 = _compute_causal_breadth60(
+        bars, cal, ma_window=60, exclude_symbols={"102110"}
+    )
+    assert float(b60.iloc[-1]) == pytest.approx(1.0)
+
+
+def test_refresh_ohlcv_cache_helpers_and_atomic_write(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """직전 거래일 상한, 중복 제거 병합, 원자 저장, 손상 파일 경고 로깅을 검증한다."""
+    from scripts.refresh_ohlcv_cache import (  # noqa: PLC0415
+        KST,
+        _default_end_date,
+        _load_existing_and_start,
+        _merge_ohlcv,
+        _write_frame_atomic,
+    )
+
+    # 월요일(2023-05-08) 15:10 KST -> 어린이날(05-05 금) 제외한 직전 거래일 목요일(05-04)
+    mon_early = datetime(2023, 5, 8, 15, 10, tzinfo=KST)
+    assert _default_end_date(mon_early) == date(2023, 5, 4)
+    # 정상 거래일 15:45 KST -> 당일
+    tue_late = datetime(2023, 5, 9, 15, 45, tzinfo=KST)
+    assert _default_end_date(tue_late) == date(2023, 5, 9)
+
+    d1 = pd.bdate_range("2023-05-01", periods=3)
+    d2 = pd.bdate_range("2023-05-02", periods=3)
+    f1 = _make_ohlcv("005930", d1, use_index=True)
+    f2 = _make_ohlcv("005930", d2, base=11_000.0, use_index=True)
+    merged = _merge_ohlcv(f1, f2)
+    assert len(merged) == 4  # noqa: PLR2004
+    assert float(merged.loc[d2[-1], "close"]) == pytest.approx(float(f2.loc[d2[-1], "close"]))
+
+    out_path = tmp_path / "005930.pkl"
+    _write_frame_atomic(merged, out_path)
+    assert out_path.exists()
+    assert list(tmp_path.glob("*.tmp")) == []
+
+    bad_path = tmp_path / "bad.pkl"
+    bad_path.write_bytes(b"corrupt")
+    with caplog.at_level(logging.WARNING):
+        loaded, _start = _load_existing_and_start(bad_path)
+    assert loaded is None
+    assert "bad.pkl" in caplog.text
+
+
+def test_paper_vts_v2_no_dead_defer_tp1_latch() -> None:
+    """tp1_sell_ratio 미설정 시 defer_tp1_latch가 False로 정합 유지된다."""
+    from trading_engine.strategy_def.loader import load_strategy_definition  # noqa: PLC0415
+
+    cfg_path = _REPO_ROOT / "trading_engine" / "configs" / "strategies" / "paper_vts_v2.json"
+    defn = load_strategy_definition(cfg_path)
+    assert defn.exit.tp1_sell_ratio is None
+    assert defn.exit.defer_tp1_latch is False
+
+
+@pytest.mark.asyncio
+async def test_daemon_tick_skips_intraday_sync_on_weekend_and_runs_auto_refresh(
+    tmp_path: Path,
+) -> None:
+    """주말 장중 sync 생략 및 15:35~15:42 자동 일봉 갱신 훅 동작을 검증한다."""
+    from scripts.run_live_trading import KST, _daemon_tick  # noqa: PLC0415
+
+    store = OrderStore(tmp_path / "wknd.db")
+    runner = AsyncMock()
+    runner.sync_intraday_orders = AsyncMock(return_value=0)
+    sat = datetime(2023, 5, 6, 11, 0, tzinfo=KST)
+    await _daemon_tick(runner, store, lambda _m: True, sat)
+    assert runner.sync_intraday_orders.call_count == 0
+    assert store.get_runtime_state("daemon_last_sync_ts") is None
+
+    refresh_calls: list[date] = []
+
+    async def _fake_refresh(d: date) -> bool:
+        refresh_calls.append(d)
+        return True
+
+    tue_ref = datetime(2023, 5, 9, 15, 36, tzinfo=KST)
+    await _daemon_tick(runner, store, lambda _m: True, tue_ref, refresh_fn=_fake_refresh)
+    assert refresh_calls == [date(2023, 5, 9)]
+    # 같은 날 중복 호출 방지
+    await _daemon_tick(runner, store, lambda _m: True, tue_ref, refresh_fn=_fake_refresh)
+    assert refresh_calls == [date(2023, 5, 9)]
+
+
+def test_market_data_feed_converts_utc_timestamps_to_kst_date() -> None:
+    """UTC tz-aware 시각(전일 15:00Z)을 KST 자정 naive 날짜로 변환해야 한다."""
+    from src.executor.market_data_feed import _normalize_ohlcv  # noqa: PLC0415
+
+    idx = pd.DatetimeIndex(["2026-12-27 15:00:00+00:00", "2026-12-28 15:00:00+00:00"])
+    raw = pd.DataFrame(
+        {
+            "open": [100.0, 101.0],
+            "high": [102.0, 103.0],
+            "low": [99.0, 100.0],
+            "close": [101.0, 102.0],
+            "volume": [1000.0, 1200.0],
+        },
+        index=idx,
+    )
+    norm = _normalize_ohlcv(raw, "005930")
+    assert [pd.Timestamp(t).date() for t in norm["timestamp"]] == [
+        date(2026, 12, 28),
+        date(2026, 12, 29),
+    ]
+    assert norm["timestamp"].dt.tz is None
+
+
+@pytest.mark.asyncio
+async def test_refresh_ohlcv_cache_falls_back_to_ohlcv_db_on_pykrx_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """pykrx 실패 시 fallback_to_ohlcv_db=True면 OHLCV_DB fetcher로 폴백 저장한다."""
+    import json  # noqa: PLC0415
+
+    from scripts import refresh_ohlcv_cache as mod  # noqa: PLC0415
+
+    async def _noop_acquire() -> None:
+        return None
+
+    def _boom_pykrx(_sym: str, _start: date, _end: date) -> pd.DataFrame:
+        raise RuntimeError("pykrx down")
+
+    fallback_df = _make_ohlcv("102110", pd.bdate_range("2026-12-24", periods=3), use_index=True)
+    db_calls: list[str] = []
+
+    def _fake_db(sym: str, _start: date, _end: date) -> pd.DataFrame:
+        db_calls.append(sym)
+        return fallback_df
+
+    monkeypatch.setattr(mod.KRX_GATE, "acquire", _noop_acquire)
+    monkeypatch.setattr(mod, "_fetch_pykrx_sync", _boom_pykrx)
+
+    cache_dir = tmp_path / "cache"
+    manifest_path = tmp_path / "manifest.json"
+    ok = await mod.refresh_ohlcv_cache(
+        cache_dir,
+        benchmark="102110",
+        end_date=date(2026, 12, 28),
+        manifest_path=manifest_path,
+        fallback_to_ohlcv_db=True,
+        db_fetcher=_fake_db,
+    )
+    assert ok is True
+    assert db_calls == ["102110"]
+    assert (cache_dir / "102110.pkl").exists()
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["fallback_used_count"] == 1
+    assert manifest["symbols"]["102110"]["source"] == "ohlcv-db"
+
+
+@pytest.mark.asyncio
+async def test_refresh_ohlcv_cache_ohlcv_db_empty_fallback_still_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """pykrx 실패 후 OHLCV_DB 폴백도 빈 프레임이면 실패(fail-closed) 처리한다."""
+    import json  # noqa: PLC0415
+
+    from scripts import refresh_ohlcv_cache as mod  # noqa: PLC0415
+
+    async def _noop_acquire() -> None:
+        return None
+
+    def _boom_pykrx(_sym: str, _start: date, _end: date) -> pd.DataFrame:
+        raise RuntimeError("pykrx down")
+
+    monkeypatch.setattr(mod.KRX_GATE, "acquire", _noop_acquire)
+    monkeypatch.setattr(mod, "_fetch_pykrx_sync", _boom_pykrx)
+
+    manifest_path = tmp_path / "manifest.json"
+    ok = await mod.refresh_ohlcv_cache(
+        tmp_path / "cache",
+        benchmark="102110",
+        end_date=date(2026, 12, 28),
+        manifest_path=manifest_path,
+        fallback_to_ohlcv_db=True,
+        db_fetcher=lambda _s, _st, _en: pd.DataFrame(),
+    )
+    assert ok is False
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["failed_symbols"] == ["102110"]
+    assert manifest["fallback_used_count"] == 0
+
+
+def test_refresh_ohlcv_cache_sql_query_filters_unfinalized_intraday_bars() -> None:
+    """finalized_only=True 쿼리는 KST 15:35 이전 장중 미확정 봉을 차단해야 한다."""
+    from scripts.refresh_ohlcv_cache import _build_ohlcv_db_query  # noqa: PLC0415
+
+    q_final, params_final = _build_ohlcv_db_query(
+        "102110",
+        date(2026, 12, 20),
+        date(2026, 12, 28),
+        finalized_only=True,
+    )
+    assert "stock:krx:102110@Asia/Seoul" in params_final
+    assert "15 hours 35 minutes" in q_final
+    assert "fetched_at" in q_final
+
+    q_all, _params_all = _build_ohlcv_db_query(
+        "102110",
+        date(2026, 12, 20),
+        date(2026, 12, 28),
+        finalized_only=False,
+    )
+    assert "15 hours 35 minutes" not in q_all
+
+
+
+

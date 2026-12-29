@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -121,6 +122,8 @@ def _compute_causal_breadth60(
     bars: Mapping[str, pd.DataFrame],
     calendar: pd.DatetimeIndex,
     ma_window: int = 60,
+    *,
+    exclude_symbols: AbstractSet[str] = frozenset(),
 ) -> pd.Series:
     """당일 확정 일봉만으로 close>MA60 비율(breadth_60)을 인과적으로 계산한다."""
     if len(calendar) == 0:
@@ -129,7 +132,9 @@ def _compute_causal_breadth60(
     above_counts = np.zeros(len(calendar), dtype=np.int64)
     cal_pos = {pd.Timestamp(ts).tz_localize(None).normalize(): i for i, ts in enumerate(calendar)}
 
-    for df in bars.values():
+    for sym, df in bars.items():
+        if sym in exclude_symbols:
+            continue
         if df.empty or "close" not in df.columns or "timestamp" not in df.columns:
             continue
         close = pd.to_numeric(df["close"], errors="coerce").to_numpy(dtype=float)
@@ -572,7 +577,11 @@ class LiveDailyRunner:
     ) -> tuple[MarketState, float, float, bool]:
         bench_idx = bench.set_index("timestamp")
         breadth_60 = (
-            _compute_causal_breadth60(bars, pd.DatetimeIndex(bench_idx.index))
+            _compute_causal_breadth60(
+                bars,
+                pd.DatetimeIndex(bench_idx.index),
+                exclude_symbols={self._cfg.benchmark_symbol},
+            )
             if self._cfg.enable_breadth60
             else None
         )

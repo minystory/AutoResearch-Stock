@@ -55,7 +55,7 @@ def _normalize_ohlcv(frame: pd.DataFrame, symbol: str) -> pd.DataFrame:
         ts_series = pd.to_datetime(pd.Series(df.index, index=df.index), errors="coerce")
 
     if ts_series.dt.tz is not None:
-        ts_series = ts_series.dt.tz_localize(None)
+        ts_series = ts_series.dt.tz_convert("Asia/Seoul").dt.tz_localize(None)
     df["timestamp"] = ts_series.dt.normalize()
     df = df.loc[df["timestamp"].notna()].copy()
 

@@ -7,7 +7,7 @@ import asyncio
 import logging
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
@@ -33,11 +33,15 @@ from src.executor.market_data_feed import LocalCacheMarketDataFeed  # noqa: E402
 from src.executor.notifier import TelegramNotifier  # noqa: E402
 from src.executor.order_store import OrderStore  # noqa: E402
 from src.executor.reconciler import Reconciler  # noqa: E402
-from src.executor.v2_strategy_adapter import V2StrategyAdapter  # noqa: E402
+from src.executor.v2_strategy_adapter import (  # noqa: E402
+    V2StrategyAdapter,
+    is_krx_trading_day,
+)
 
 logger = logging.getLogger("autoresearchstock.live_cli")
 KST = timezone(timedelta(hours=9))
 _OPEN_WINDOW = (time(9, 0), time(9, 10))
+_REFRESH_WINDOW = (time(15, 35), time(15, 42))
 _CLOSE_WINDOW = (time(15, 45), time(15, 55))
 _INTRADAY_SYNC_INTERVAL_SECONDS = 900.0
 _DAEMON_POLL_SECONDS = 30.0
@@ -92,6 +96,22 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=2.0,
         help="체결 동기화 폴링 대기 간격(초, 0초 즉시 취소 방지)",
+    )
+    parser.add_argument(
+        "--auto-refresh-ohlcv",
+        action="store_true",
+        help="데몬 모드 15:35~15:42 KST에 일봉 캐시 자동 갱신 실행 (ADR-038 명시 승인 필요)",
+    )
+    parser.add_argument(
+        "--ohlcv-source",
+        choices=("pykrx", "ohlcv-db"),
+        default="pykrx",
+        help="자동 갱신 1차 소스 (기본 pykrx)",
+    )
+    parser.add_argument(
+        "--fallback-ohlcv-db",
+        action="store_true",
+        help="pykrx 실패/차단 시 OHLCV_DB 확정 봉(KST 15:35+) 폴백 사용",
     )
     parser.add_argument(
         "--allow-real",
@@ -158,11 +178,38 @@ def _build_runner(
     return runner, reconciler, order_store, notifier, broker
 
 
+async def _maybe_sync_intraday(
+    runner: LiveDailyRunner,
+    order_store: OrderStore,
+    notifier: Callable[[str], bool],
+    now_kst: datetime,
+) -> None:
+    today = now_kst.date()
+    last_sync_raw = order_store.get_runtime_state("daemon_last_sync_ts")
+    due = True
+    if last_sync_raw:
+        try:
+            elapsed = (now_kst - datetime.fromisoformat(last_sync_raw)).total_seconds()
+            due = elapsed >= _INTRADAY_SYNC_INTERVAL_SECONDS
+        except ValueError:
+            due = True
+    if not due:
+        return
+    try:
+        await runner.sync_intraday_orders(today)
+        order_store.set_runtime_state("daemon_last_sync_ts", now_kst.isoformat())
+    except Exception as exc:
+        logger.exception("Daemon intraday sync error")
+        notifier(f"[DAEMON ERROR] sync {today.isoformat()}: {type(exc).__name__}")
+
+
 async def _daemon_tick(
     runner: LiveDailyRunner,
     order_store: OrderStore,
     notifier: Callable[[str], bool],
     now_kst: datetime,
+    *,
+    refresh_fn: Callable[[date], Awaitable[bool]] | None = None,
 ) -> None:
     """데몬 단일 틱: 예외 격리·알림, 성공/휴장 시에만 일자 마커 영속 저장."""
     today = now_kst.date()
@@ -183,6 +230,19 @@ async def _daemon_tick(
             logger.exception("Daemon open phase error")
             notifier(f"[DAEMON ERROR] open {today_str}: {type(exc).__name__}")
     elif (
+        refresh_fn is not None
+        and is_krx_trading_day(today)
+        and _REFRESH_WINDOW[0] <= cur_t < _REFRESH_WINDOW[1]
+        and order_store.get_runtime_state("daemon_last_refresh_date") != today_str
+    ):
+        try:
+            ok = await refresh_fn(today)
+            if ok:
+                order_store.set_runtime_state("daemon_last_refresh_date", today_str)
+        except Exception as exc:
+            logger.exception("Daemon OHLCV refresh error")
+            notifier(f"[DAEMON ERROR] refresh {today_str}: {type(exc).__name__}")
+    elif (
         _CLOSE_WINDOW[0] <= cur_t < _CLOSE_WINDOW[1]
         and order_store.get_runtime_state("daemon_last_close_date") != today_str
     ):
@@ -194,34 +254,24 @@ async def _daemon_tick(
         except Exception as exc:
             logger.exception("Daemon close phase error")
             notifier(f"[DAEMON ERROR] close {today_str}: {type(exc).__name__}")
-    elif _OPEN_WINDOW[1] <= cur_t < _CLOSE_WINDOW[0]:
-        last_sync_raw = order_store.get_runtime_state("daemon_last_sync_ts")
-        due = True
-        if last_sync_raw:
-            try:
-                elapsed = (now_kst - datetime.fromisoformat(last_sync_raw)).total_seconds()
-                due = elapsed >= _INTRADAY_SYNC_INTERVAL_SECONDS
-            except ValueError:
-                due = True
-        if due:
-            try:
-                await runner.sync_intraday_orders(today)
-                order_store.set_runtime_state("daemon_last_sync_ts", now_kst.isoformat())
-            except Exception as exc:
-                logger.exception("Daemon intraday sync error")
-                notifier(f"[DAEMON ERROR] sync {today_str}: {type(exc).__name__}")
+    elif is_krx_trading_day(today) and _OPEN_WINDOW[1] <= cur_t < _CLOSE_WINDOW[0]:
+        await _maybe_sync_intraday(runner, order_store, notifier, now_kst)
 
 
 async def _run_daemon(
     runner: LiveDailyRunner,
     order_store: OrderStore,
     notifier: Callable[[str], bool],
+    *,
+    refresh_fn: Callable[[date], Awaitable[bool]] | None = None,
 ) -> None:
     mode = os.getenv("KIS_ACCOUNT_TYPE", "paper").strip().lower() or "paper"
     logger.info("Live daemon started (mode=%s, KST 09:00 open / 15:45 close)", mode)
     notifier(f"[DAEMON START] V2 {mode} 워커 시작 (KST 09:00 집행 / 15:45 평가)")
     while True:
-        await _daemon_tick(runner, order_store, notifier, datetime.now(KST))
+        await _daemon_tick(
+            runner, order_store, notifier, datetime.now(KST), refresh_fn=refresh_fn
+        )
         await asyncio.sleep(_DAEMON_POLL_SECONDS)
 
 
@@ -229,6 +279,20 @@ async def _async_main(args: argparse.Namespace) -> int:
     dotenv.load_dotenv(_ROOT / ".env", override=False)
     target_date = date.fromisoformat(args.as_of) if args.as_of else datetime.now(KST).date()
     runner, reconciler, order_store, notifier, broker = _build_runner(args)
+    refresh_fn: Callable[[date], Awaitable[bool]] | None = None
+    if args.auto_refresh_ohlcv:
+        from scripts.refresh_ohlcv_cache import refresh_ohlcv_cache  # noqa: PLC0415
+
+        async def _auto_refresh(day: date) -> bool:
+            return await refresh_ohlcv_cache(
+                args.cache_dir,
+                end_date=day,
+                manifest_path=args.state_dir / "ohlcv_refresh_manifest.json",
+                source=args.ohlcv_source,
+                fallback_to_ohlcv_db=args.fallback_ohlcv_db,
+            )
+
+        refresh_fn = _auto_refresh
     try:
         if args.phase == "close":
             rep_c = await runner.run_close_phase(target_date)
@@ -244,7 +308,7 @@ async def _async_main(args: argparse.Namespace) -> int:
                 len(recon.issues),
             )
         elif args.phase == "daemon":
-            await _run_daemon(runner, order_store, notifier)
+            await _run_daemon(runner, order_store, notifier, refresh_fn=refresh_fn)
     finally:
         close_fn = getattr(broker, "close", None)
         if callable(close_fn):
