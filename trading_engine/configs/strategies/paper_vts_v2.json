@@ -1,0 +1,87 @@
+{
+  "strategy_id": "paper_vts_v2",
+  "version": "1.0.0",
+  "strategy_kind": "cci_tuned",
+  "universe": {
+    "market": "KRX",
+    "mode": "cci_tuned",
+    "symbols": [],
+    "min_price": 1500.0,
+    "min_adtv20": 1000000000.0,
+    "participation_cap": 0.005,
+    "min_history_bars": 120,
+    "exclude_etf": true,
+    "exclude_preferred": true,
+    "exclude_managed": true,
+    "cci_trend_period": 40,
+    "cci_trend_min": -20.0,
+    "cci_pullback_period": 9,
+    "cci_oversold_level": -100.0,
+    "oversold_lookback_bars": 3,
+    "require_above_ma60": true
+  },
+  "ranking": {
+    "rules": [
+      {"feature": "cci_spread", "ascending": false},
+      {"feature": "cci_momentum", "ascending": false},
+      {"feature": "volume_ratio_20", "ascending": false},
+      {"feature": "symbol", "ascending": true}
+    ],
+    "max_candidates": 10
+  },
+  "cci_tuning": {
+    "timing_mode": "multi_cci_sync",
+    "cci_fast_period": 9,
+    "cci_slow_period": 40,
+    "cci_entry": -100.0,
+    "cci_confirm": -50.0,
+    "cci_slow_min": -20.0,
+    "oversold_lookback_bars": 3,
+    "volume_ratio_min": 1.0,
+    "close_position_min": 0.45,
+    "require_bullish_bar": false,
+    "require_above_ma60": true,
+    "stop_lockout_bars": 5
+  },
+  "exit": {
+    "use_trend_exit": true,
+    "atr_stop_mult": 2.5,
+    "min_stop_pct": 0.02,
+    "max_stop_loss_pct": 0.15,
+    "step_stop_trigger_atr": 1.2,
+    "step_stop_target_atr": 1.0,
+    "use_dist_day_stop": true,
+    "dist_day_body_max": -0.025,
+    "dist_day_rvol_min": 2.0,
+    "dist_day_clv_max": 0.25,
+    "stale_time_stop_bars": 15,
+    "stale_profit_hold_bars": 25,
+    "stale_profit_min_pnl": 0.008,
+    "stale_profit_floor": 0.003,
+    "profit_activate_pct": 0.05,
+    "profit_lock_pct": 0.02,
+    "supertrend_atr_mult": 2.5,
+    "exit_channel_bars": 10,
+    "require_both_trend_breaks": true,
+    "defer_tp1_latch": true
+  },
+  "sizing": {
+    "mode": "atr_risk_budget",
+    "slot_count": 5,
+    "risk_per_trade_pct": 0.01,
+    "min_stop_pct": 0.02,
+    "cost_buffer_pct": 0.003,
+    "max_position_pct": 0.20,
+    "max_total_invested_pct": 0.95,
+    "min_cash_pct": 0.05,
+    "max_daily_new_positions": 2,
+    "max_open_gap_pct": 0.05,
+    "gap_emergency_stop_pct": 0.08
+  },
+  "execution": {
+    "block_limit_down_sell": true,
+    "block_zero_volume": true,
+    "round_to_krx_tick": true,
+    "slippage_cap_pct": 0.005
+  }
+}

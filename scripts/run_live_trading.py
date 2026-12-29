@@ -5,10 +5,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import sys
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
+
+import dotenv
 
 _ROOT = Path(__file__).resolve().parent.parent
 _TE_SRC = _ROOT / "trading_engine" / "src"
@@ -36,7 +39,35 @@ logger = logging.getLogger("autoresearchstock.live_cli")
 KST = timezone(timedelta(hours=9))
 _OPEN_WINDOW = (time(9, 0), time(9, 10))
 _CLOSE_WINDOW = (time(15, 45), time(15, 55))
+_INTRADAY_SYNC_INTERVAL_SECONDS = 900.0
 _DAEMON_POLL_SECONDS = 30.0
+_PAPER_MIN_INTERVAL = 0.7
+_REAL_MIN_INTERVAL = 0.35
+_DEFAULT_STRATEGY_CONFIG = Path("trading_engine/configs/strategies/paper_vts_v2.json")
+
+
+def _configure_logging() -> None:
+    """로깅 설정 (P0-A: httpx URL 쿼리스트링 CANO 계좌번호 노출 차단)."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+def _resolve_kis_runtime(account_type: str, state_dir: Path) -> tuple[Path, Path, float]:
+    """계좌 유형별 KIS 게이트·토큰 캐시 경로와 기본 호출 간격을 반환한다."""
+    if account_type.strip().lower() == "paper":
+        return (
+            state_dir / "kis_vts_exec_gate.json",
+            state_dir / "kis_vts_token.json",
+            _PAPER_MIN_INTERVAL,
+        )
+    return (
+        state_dir / "kis_exec_gate.json",
+        state_dir / "kis_token.json",
+        _REAL_MIN_INTERVAL,
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -50,7 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--config",
         type=Path,
-        default=Path("trading_engine/configs/strategies/cci_tuned_balanced_10b.json"),
+        default=_DEFAULT_STRATEGY_CONFIG,
     )
     parser.add_argument("--cache-dir", type=Path, default=Path("data/ohlcv_cache"))
     parser.add_argument("--benchmark-dir", type=Path, default=None)
@@ -76,11 +107,13 @@ def _build_runner(
     defn = load_strategy_definition(args.config)
     state_dir: Path = args.state_dir
     state_dir.mkdir(parents=True, exist_ok=True)
-    gate = KisCallGate(state_path=state_dir / "kis_exec_gate.json")
+    acct_type = os.getenv("KIS_ACCOUNT_TYPE", "paper")
+    gate_path, token_cache_path, min_interval = _resolve_kis_runtime(acct_type, state_dir)
+    gate = KisCallGate(state_path=gate_path, min_interval=min_interval)
     broker = create_kis_broker(
         require_confirm=not args.allow_real,
         gate=gate,
-        token_cache_path=state_dir / "kis_token.json",
+        token_cache_path=token_cache_path,
     )
     notifier = TelegramNotifier()
     order_store = OrderStore(state_dir / "orders.db")
@@ -161,6 +194,22 @@ async def _daemon_tick(
         except Exception as exc:
             logger.exception("Daemon close phase error")
             notifier(f"[DAEMON ERROR] close {today_str}: {type(exc).__name__}")
+    elif _OPEN_WINDOW[1] <= cur_t < _CLOSE_WINDOW[0]:
+        last_sync_raw = order_store.get_runtime_state("daemon_last_sync_ts")
+        due = True
+        if last_sync_raw:
+            try:
+                elapsed = (now_kst - datetime.fromisoformat(last_sync_raw)).total_seconds()
+                due = elapsed >= _INTRADAY_SYNC_INTERVAL_SECONDS
+            except ValueError:
+                due = True
+        if due:
+            try:
+                await runner.sync_intraday_orders(today)
+                order_store.set_runtime_state("daemon_last_sync_ts", now_kst.isoformat())
+            except Exception as exc:
+                logger.exception("Daemon intraday sync error")
+                notifier(f"[DAEMON ERROR] sync {today_str}: {type(exc).__name__}")
 
 
 async def _run_daemon(
@@ -168,13 +217,16 @@ async def _run_daemon(
     order_store: OrderStore,
     notifier: Callable[[str], bool],
 ) -> None:
-    logger.info("Live daemon started (KST 09:00 open / 15:45 close)")
+    mode = os.getenv("KIS_ACCOUNT_TYPE", "paper").strip().lower() or "paper"
+    logger.info("Live daemon started (mode=%s, KST 09:00 open / 15:45 close)", mode)
+    notifier(f"[DAEMON START] V2 {mode} 워커 시작 (KST 09:00 집행 / 15:45 평가)")
     while True:
         await _daemon_tick(runner, order_store, notifier, datetime.now(KST))
         await asyncio.sleep(_DAEMON_POLL_SECONDS)
 
 
 async def _async_main(args: argparse.Namespace) -> int:
+    dotenv.load_dotenv(_ROOT / ".env", override=False)
     target_date = date.fromisoformat(args.as_of) if args.as_of else datetime.now(KST).date()
     runner, reconciler, order_store, notifier, broker = _build_runner(args)
     try:
@@ -201,10 +253,7 @@ async def _async_main(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
+    _configure_logging()
     args = build_parser().parse_args()
     return asyncio.run(_async_main(args))
 

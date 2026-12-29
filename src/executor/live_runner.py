@@ -808,6 +808,15 @@ class LiveDailyRunner:
             self._store.remove_v2_decision(dec.symbol, OrderSide.BUY)
         return submitted, skipped, reasons
 
+    async def sync_intraday_orders(self, trade_date: date) -> int:
+        """장중 미결 주문을 브로커 체결과 동기화하고 변동 건수가 있으면 알린다."""
+        if not self._cfg.force_non_trading_day and not is_krx_trading_day(trade_date):
+            return 0
+        updated = await self._adapter.sync_open_orders(as_of=trade_date)
+        if updated > 0:
+            self._notify(f"[INTRADAY {trade_date}] 지연 체결·주문 동기화 {updated}건 반영")
+        return updated
+
     async def run_open_phase(self, trade_date: date) -> OpenPhaseReport:
         """장개시(09:00) 시가 조회, 갭 비상손절, 매도 우선 및 현금 차감 매수 집행."""
         if not self._cfg.force_non_trading_day and not is_krx_trading_day(trade_date):

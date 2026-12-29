@@ -1151,3 +1151,59 @@ async def test_daemon_step_retries_on_stale_and_survives_exception(tmp_path: Pat
     await _daemon_tick(close_runner, store, lambda m: notes.append(m) or True, now_close)
     assert close_runner.run_close_phase.call_count == call_count_before
 
+
+def test_paper_vts_v2_config_and_cli_gate_token_unification(tmp_path: Path) -> None:
+    """모의투자 전용 전략 JSON, VTS 게이트/토큰 통일 및 httpx 로그 차단을 검증한다."""
+    from trading_engine.strategy_def.loader import load_strategy_definition  # noqa: PLC0415
+
+    from scripts.run_live_trading import (  # noqa: PLC0415
+        _configure_logging,
+        _resolve_kis_runtime,
+    )
+
+    cfg_path = _REPO_ROOT / "trading_engine" / "configs" / "strategies" / "paper_vts_v2.json"
+    assert cfg_path.exists()
+    defn = load_strategy_definition(cfg_path)
+    assert defn.exit.use_trend_exit is True
+    assert defn.execution.round_to_krx_tick is True
+    assert defn.sizing.gap_emergency_stop_pct is not None
+    assert defn.sizing.max_open_gap_pct is not None
+
+    p_gate, p_tok, p_int = _resolve_kis_runtime("paper", tmp_path)
+    assert p_gate == tmp_path / "kis_vts_exec_gate.json"
+    assert p_tok == tmp_path / "kis_vts_token.json"
+    assert p_int >= 0.6  # noqa: PLR2004
+
+    r_gate, r_tok, r_int = _resolve_kis_runtime("real", tmp_path)
+    assert r_gate == tmp_path / "kis_exec_gate.json"
+    assert r_tok == tmp_path / "kis_token.json"
+    assert r_int == 0.35  # noqa: PLR2004
+
+    _configure_logging()
+    assert logging.getLogger("httpx").level >= logging.WARNING
+
+
+@pytest.mark.asyncio
+async def test_daemon_tick_runs_intraday_sync_and_throttles(tmp_path: Path) -> None:
+    """장중(09:10~15:45) _daemon_tick이 15분 간격으로 sync_intraday_orders를 실행한다."""
+    from scripts.run_live_trading import KST, _daemon_tick  # noqa: PLC0415
+
+    store = OrderStore(tmp_path / "intraday.db")
+    runner = AsyncMock()
+    runner.sync_intraday_orders = AsyncMock(return_value=1)
+
+    t1 = datetime(2023, 5, 2, 10, 0, tzinfo=KST)
+    t2 = datetime(2023, 5, 2, 10, 5, tzinfo=KST)
+    t3 = datetime(2023, 5, 2, 10, 20, tzinfo=KST)
+
+    await _daemon_tick(runner, store, lambda _m: True, t1)
+    assert runner.sync_intraday_orders.call_count == 1
+
+    await _daemon_tick(runner, store, lambda _m: True, t2)
+    assert runner.sync_intraday_orders.call_count == 1
+
+    expected_sync_calls = 2
+    await _daemon_tick(runner, store, lambda _m: True, t3)
+    assert runner.sync_intraday_orders.call_count == expected_sync_calls
+
+

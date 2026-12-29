@@ -2,6 +2,27 @@
 
 ---
 
+## [2026-12-29] 작업자: AI Agent — Phase L3.6(모의투자 VTS 연결 하드닝: `httpx` 로그 차단, `load_dotenv`, VTS 게이트/토큰 통일, `paper_vts_v2.json`, 장중 체결 동기화, `pyarrow` 의존성) 완료
+
+### 변경 및 신규 파일
+- `scripts/run_live_trading.py` — `_configure_logging()`(`httpx` 로그 `WARNING`으로 `CANO` 계좌번호 노출 차단, `P0-A`), `_async_main()` 내 `dotenv.load_dotenv()`, `_resolve_kis_runtime()`(모의투자 `kis_vts_exec_gate.json`·`kis_vts_token.json` 통일 및 `min_interval=0.7s` 완화), 장중 `09:10~15:45` 15분 간격 `sync_intraday_orders()`, 데몬 시작 알림 추가
+- `src/executor/live_runner.py` — `sync_intraday_orders()` 메서드 추가
+- `trading_engine/configs/strategies/paper_vts_v2.json`(신규) — `CCI9` 진입 + `P0-10/P0-11` 직교 2분리 청산(`use_trend_exit=true`) + KRX 호가/슬리피지 + 갭 비상손절/과열 차단 기본 모의투자 전략 정의
+- `docker-compose.live.yml` — 기본 전략 경로를 `paper_vts_v2.json`으로 갱신
+- `pyproject.toml` — `pyarrow>=17.0.0`, `python-dotenv>=1.0.0` 의존성 추가
+- `.env.example` — 섹션 9 (`KIS_ACCOUNT_TYPE`, `KIS_APP_KEY`, `KIS_APP_SECRET`, `KIS_ACCOUNT_NUMBER`, `KILL_SWITCH`, `LIVE_STRATEGY_CONFIG`) 안내 추가
+- `tests/test_live_phase_l3.py` — Phase L3.6 TDD 테스트 2건 추가 (`test_paper_vts_v2_config_and_cli_gate_token_unification`, `test_daemon_tick_runs_intraday_sync_and_throttles`)
+
+### 검증 및 거버넌스
+- [x] `ruff check --no-cache` (3파일): **All checks passed!**
+- [x] `mypy --ignore-missing-imports --no-incremental --follow-imports=silent` (2파일): **Success: no issues found in 2 source files** (`# type: ignore` 0건)
+- [x] `pytest tests/test_live_phase_l3.py -q --no-cov`: **15 passed in 2.28s**
+- [x] `pytest` (실전 안전·브로커·정합성 8파일): **102 passed, 2 warnings in 16.26s**
+- [x] 보호 파일 9경로 **0줄 변경**, `OOS(2024+)` 미열람, `PAPER_ONLY` 유지
+- [ ] **운영자 승인 대기(`ADR-038`)**: `data/ohlcv_cache/`의 최신 일봉 갱신 및 `102110` 벤치마크 수집은 외부 API 호출 승인이 필요합니다.
+
+---
+
 ## [2026-12-29] 작업자: AI Agent — Phase L3.5(최종 리뷰 `5 BLOCKER / 6 MAJOR` 및 백테스트↔실전 1:1 정합성 7건 수정) 완료
 
 ### 변경 파일

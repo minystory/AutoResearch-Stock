@@ -24,7 +24,7 @@ services:
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID}
       TELEGRAM_CHAT_ID_CHECKER: ${TELEGRAM_CHAT_ID_CHECKER}
       KILL_SWITCH: ${KILL_SWITCH:-0}
-      LIVE_STRATEGY_CONFIG: ${LIVE_STRATEGY_CONFIG:-trading_engine/configs/strategies/cci_tuned_balanced_10b.json}
+      LIVE_STRATEGY_CONFIG: ${LIVE_STRATEGY_CONFIG:-trading_engine/configs/strategies/paper_vts_v2.json}
     healthcheck:
       test: ["CMD", "python", "-c", "import pathlib, sys; sys.exit(0 if pathlib.Path('/app/data/state').is_dir() else 1)"]
       interval: 60s
@@ -43,7 +43,7 @@ services:
         "--phase",
         "daemon",
         "--config",
-        "${LIVE_STRATEGY_CONFIG:-trading_engine/configs/strategies/cci_tuned_balanced_10b.json}",
+        "${LIVE_STRATEGY_CONFIG:-trading_engine/configs/strategies/paper_vts_v2.json}",
         "--cache-dir",
         "/app/data/ohlcv_cache",
         "--state-dir",
