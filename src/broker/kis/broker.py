@@ -210,6 +210,21 @@ class KISBroker:
             output1 = [output1]
         return [_parse_position(item) for item in output1]
 
+    async def get_balance_and_positions(self) -> tuple[Balance, list[Position]]:
+        """단일 inquire-balance 호출로 잔고와 보유 포지션을 함께 파싱한다."""
+        token = await self._client.ensure_token()
+        try:
+            raw = await self._client.get_balance(self._account, token)
+            balance = _parse_balance(raw)
+            output1 = raw.get("output1", [])
+            if isinstance(output1, dict):
+                output1 = [output1]
+            positions = [_parse_position(item) for item in output1]
+            return balance, positions
+        except KISApiError:
+            logger.exception("Failed to fetch KIS balance and positions")
+            raise
+
     async def get_orderable_cash(self, code: str, price: int) -> int:
         """inquire-psbl-order TR로 실제 주문가능현금을 조회한다."""
         token = await self._client.ensure_token()

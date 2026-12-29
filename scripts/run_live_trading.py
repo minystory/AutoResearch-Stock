@@ -148,6 +148,7 @@ def _build_runner(
         bridge=bridge,
         broker=broker,
         allow_real_trading=args.allow_real,
+        account_type_override=acct_type,
         kill_switch=kill_switch,
         breaker=breaker,
         idempotency=idempotency,
@@ -216,7 +217,7 @@ async def _daemon_tick(
     today = now_kst.date()
     today_str = today.isoformat()
     cur_t = now_kst.timetz().replace(tzinfo=None)
-    done_statuses = ("OK", "SKIPPED_HOLIDAY")
+    done_statuses = ("OK", "SKIPPED_HOLIDAY", "HALTED_KILL_SWITCH")
 
     if (
         _OPEN_WINDOW[0] <= cur_t < _OPEN_WINDOW[1]

@@ -27,6 +27,8 @@ class StopRetryResult:
     remaining_qty: int
     last_price: int
     reason: str
+    order_ids: tuple[str, ...] = ()
+    cancelled_order_ids: tuple[str, ...] = ()
 
 
 def _inspect_order_state(
@@ -50,6 +52,23 @@ def _inspect_order_state(
     return False, next_rem, None
 
 
+def _next_reprice_tick(
+    cur_price: int,
+    *,
+    step_discount_pct: float,
+    is_etf: bool,
+    lower_limit: int | None,
+) -> int:
+    """하락 할인·호가단위 정렬·하한가 클램프를 적용한 다음 재호가를 계산한다."""
+    next_raw = max(1, int(cur_price * (1.0 - step_discount_pct)))
+    tick_price = round_krx_tick(next_raw, OrderSide.BUY, is_etf=is_etf)
+    if tick_price >= cur_price:
+        tick_price = max(1, round_krx_tick(cur_price - 1, OrderSide.BUY, is_etf=is_etf))
+    if lower_limit is not None and lower_limit > 0:
+        tick_price = max(lower_limit, tick_price)
+    return tick_price
+
+
 async def cancel_and_reprice_sell(  # noqa: PLR0913
     broker: BrokerAdapter,
     *,
@@ -60,9 +79,10 @@ async def cancel_and_reprice_sell(  # noqa: PLR0913
     is_etf: bool = False,
     step_discount_pct: float = 0.005,
     max_reprices: int = 3,
+    lower_limit: int | None = None,
     wait_fn: Callable[[], Awaitable[None]] | None = None,
 ) -> StopRetryResult:
-    """미체결 손절 매도 주문을 취소 후 단계적 할인 지정가로 재호가한다."""
+    """미체결 손절 매도 주문을 취소 후 단계적 할인 지정가(하한가 클램프)로 재호가한다."""
     if original_qty <= 0 or reference_price <= 0:
         raise ValueError("original_qty and reference_price must be positive")
     if not (0.0 <= step_discount_pct < 0.1):  # noqa: PLR2004
@@ -73,6 +93,8 @@ async def cancel_and_reprice_sell(  # noqa: PLR0913
     cur_order_id = order_id
     cur_price = reference_price
     remaining_qty = original_qty
+    seen_ids: list[str] = [cur_order_id]
+    cancelled_ids: list[str] = []
 
     for attempt in range(max_reprices + 1):
         if wait_fn is not None:
@@ -90,6 +112,8 @@ async def cancel_and_reprice_sell(  # noqa: PLR0913
                 remaining_qty=remaining_qty,
                 last_price=cur_price,
                 reason=terminal_reason or "filled",
+                order_ids=tuple(seen_ids),
+                cancelled_order_ids=tuple(cancelled_ids),
             )
         if attempt >= max_reprices:
             return StopRetryResult(
@@ -99,6 +123,8 @@ async def cancel_and_reprice_sell(  # noqa: PLR0913
                 remaining_qty=remaining_qty,
                 last_price=cur_price,
                 reason="max_reprices_exhausted",
+                order_ids=tuple(seen_ids),
+                cancelled_order_ids=tuple(cancelled_ids),
             )
 
         if not await broker.cancel_order(cur_order_id):
@@ -110,14 +136,17 @@ async def cancel_and_reprice_sell(  # noqa: PLR0913
                 remaining_qty=remaining_qty,
                 last_price=cur_price,
                 reason="cancel_failed",
+                order_ids=tuple(seen_ids),
+                cancelled_order_ids=tuple(cancelled_ids),
             )
+        cancelled_ids.append(cur_order_id)
 
-        next_raw = max(1, int(cur_price * (1.0 - step_discount_pct)))
-        # 매도 재호가는 보수적으로 내림(체결 가능성 확보) 후 호가단위 정렬을 적용한다.
-        tick_price = round_krx_tick(next_raw, OrderSide.BUY, is_etf=is_etf)
-        if tick_price >= cur_price:
-            tick_price = max(1, round_krx_tick(cur_price - 1, OrderSide.BUY, is_etf=is_etf))
-        cur_price = tick_price
+        cur_price = _next_reprice_tick(
+            cur_price,
+            step_discount_pct=step_discount_pct,
+            is_etf=is_etf,
+            lower_limit=lower_limit,
+        )
 
         result = await broker.place_sell_order(code, remaining_qty, cur_price)
         if result.status in (OrderStatusKind.REJECTED, OrderStatusKind.CANCELLED) or not (
@@ -133,9 +162,13 @@ async def cancel_and_reprice_sell(  # noqa: PLR0913
                 remaining_qty=remaining_qty,
                 last_price=cur_price,
                 reason="reprice_rejected",
+                order_ids=tuple(seen_ids),
+                cancelled_order_ids=tuple(cancelled_ids),
             )
 
         cur_order_id = result.order_id
+        if cur_order_id not in seen_ids:
+            seen_ids.append(cur_order_id)
         if result.status == OrderStatusKind.FILLED:
             return StopRetryResult(
                 filled=True,
@@ -144,6 +177,8 @@ async def cancel_and_reprice_sell(  # noqa: PLR0913
                 remaining_qty=0,
                 last_price=cur_price,
                 reason="filled_after_reprice",
+                order_ids=tuple(seen_ids),
+                cancelled_order_ids=tuple(cancelled_ids),
             )
 
     return StopRetryResult(
@@ -153,4 +188,6 @@ async def cancel_and_reprice_sell(  # noqa: PLR0913
         remaining_qty=remaining_qty,
         last_price=cur_price,
         reason="max_reprices_exhausted",
+        order_ids=tuple(seen_ids),
+        cancelled_order_ids=tuple(cancelled_ids),
     )

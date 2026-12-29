@@ -118,3 +118,10 @@ def test_trading_calendar_imports_without_pythonpath() -> None:
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
+
+
+def test_2026_year_end_closing_day_is_not_trading_day() -> None:
+    """2026-12-31(목) KRX 연말 휴장일은 거래일이 아니다."""
+    assert date(2026, 12, 31) in EXTRA_HOLIDAYS
+    assert is_trading_day(date(2026, 12, 31)) is False
+    assert next_trading_day_str("2026-12-30") == "2027-01-04"

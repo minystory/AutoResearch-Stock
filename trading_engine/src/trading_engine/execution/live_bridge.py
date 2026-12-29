@@ -151,14 +151,16 @@ def floor_share_quantity(quantity: Decimal) -> int:
     return int(quantity.to_integral_value(rounding=ROUND_DOWN))
 
 
-def compute_limit_price(
+def compute_limit_price(  # noqa: PLR0913
     reference_price: Decimal,
     side: Side,
     *,
     slippage_cap_pct: Decimal = Decimal("0.005"),
     tick_rounder: TickRounder | None = None,
+    min_price: int | None = None,
+    max_price: int | None = None,
 ) -> int:
-    """기준가와 슬리피지 캡으로 지정가를 산출하고 선택적 호가 라운딩 콜백을 적용한다."""
+    """기준가와 슬리피지 캡으로 지정가를 산출하고 선택적 호가 라운딩·상하한가를 적용한다."""
     if reference_price <= Decimal("0"):
         raise ValueError(f"reference_price must be positive: {reference_price}")
     if slippage_cap_pct < Decimal("0"):
@@ -173,12 +175,17 @@ def compute_limit_price(
 
     if int_price <= 0:
         raise ValueError(f"computed limit price is non-positive: {int_price}")
+    result = int_price
     if tick_rounder is not None:
         rounded = int(tick_rounder(int_price, side))
         if rounded <= 0:
             raise ValueError(f"tick_rounder returned non-positive price: {rounded}")
-        return rounded
-    return int_price
+        result = rounded
+    if min_price is not None and min_price > 0:
+        result = max(min_price, result)
+    if max_price is not None and max_price > 0:
+        result = min(max_price, result)
+    return result
 
 
 def build_fill(  # noqa: PLR0913
@@ -242,6 +249,9 @@ class LiveExecutionBridge:
         symbol: str,
         reference_price: Decimal,
         side: Side,
+        *,
+        min_price: int | None = None,
+        max_price: int | None = None,
     ) -> int:
         """종목 유형(ETF 5원 호가 포함)에 맞는 지정가를 산출한다."""
         rounder = (
@@ -254,6 +264,8 @@ class LiveExecutionBridge:
             side,
             slippage_cap_pct=self._slippage_cap_pct,
             tick_rounder=rounder,
+            min_price=min_price,
+            max_price=max_price,
         )
 
     @classmethod
@@ -283,6 +295,8 @@ class LiveExecutionBridge:
         reference_price: Decimal,
         *,
         timestamp: datetime | None = None,
+        min_price: int | None = None,
+        max_price: int | None = None,
     ) -> LiveOrderOutcome:
         """단일 `OrderIntent`를 정수 주수·지정가로 변환해 브로커로 전송한다."""
         if reference_price <= Decimal("0"):
@@ -310,6 +324,8 @@ class LiveExecutionBridge:
             intent.symbol,
             reference_price,
             intent.side,
+            min_price=min_price,
+            max_price=max_price,
         )
 
         if intent.side == Side.BUY:

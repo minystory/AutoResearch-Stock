@@ -166,3 +166,44 @@ async def test_scheduler_execute_queued_triggers_stop_reprice() -> None:
     assert results[0].order_id == "reprice-2"
     assert broker.canceled == ["sell-0"]
     assert broker.placed == [("005930", 5, 70_000), ("005930", 5, 69_600)]
+
+
+@pytest.mark.asyncio
+async def test_stop_retry_clamps_to_lower_limit_and_tracks_intermediate_ids() -> None:
+    """하한가 미만 재호가를 차단하고 다단계 취소·중간 주문 ID를 모두 반환한다."""
+    now = datetime.now(UTC)
+
+    class _MultiStepBroker(_RetryBroker):
+        async def place_sell_order(
+            self, code: str, qty: int, price: int | None = None
+        ) -> OrderResult:
+            self._seq += 1
+            oid = f"reprice-{self._seq}"
+            self.placed.append((code, qty, price))
+            if self._seq == 1:
+                # 1차 재호가(O1): 부분체결 3주 후 대기
+                self._orders[oid] = Order(
+                    oid, code, OrderSide.SELL, qty, price, 3, OrderStatusKind.PARTIAL, now
+                )
+                return OrderResult(oid, code, OrderSide.SELL, qty, price, OrderStatusKind.PARTIAL)
+            # 2차 재호가(O2): 거절
+            return OrderResult(oid, code, OrderSide.SELL, qty, price, OrderStatusKind.REJECTED)
+
+    broker = _MultiStepBroker(
+        [Order("s-0", "005930", OrderSide.SELL, 10, 7_020, 0, OrderStatusKind.PENDING, now)]
+    )
+    res = await cancel_and_reprice_sell(
+        broker,
+        order_id="s-0",
+        code="005930",
+        original_qty=10,
+        reference_price=7_020,
+        step_discount_pct=0.005,
+        max_reprices=3,
+        lower_limit=7_000,
+    )
+    assert res.filled is False
+    assert res.reason == "reprice_rejected"
+    assert all(px is not None and px >= 7_000 for _, _, px in broker.placed)  # noqa: PLR2004
+    assert res.cancelled_order_ids == ("s-0", "reprice-1")
+    assert res.order_ids == ("s-0", "reprice-1")

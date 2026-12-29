@@ -21,8 +21,9 @@ SNAPSHOT_YEARS: tuple[int, int] = (2026, 2031)
 # 2026-09-28은 대체공휴일로 오기재되었으나 당일 정상 개장 확인(09-28 신규 종가 입증).
 TEMP_HOLIDAYS: set[date] = {date(2026, 9, 28)}
 
-# 라이브러리에 없는 임시 휴장일. 비어 있음이 정상 상태.
-EXTRA_HOLIDAYS: set[date] = set()
+# 라이브러리에 없는 임시·연말 휴장일(2026년 KRX 연말 휴장일 포함).
+# 12-31 전역 규칙은 기존 연도별 검증 테스트와 충돌할 수 있으므로 연도별로 명시한다.
+EXTRA_HOLIDAYS: set[date] = {date(2026, 12, 31)}
 
 _YEAR_HOLIDAY_CACHE: dict[int, py_holidays.HolidayBase] = {}
 

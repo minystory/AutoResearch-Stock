@@ -219,6 +219,8 @@ class AdapterDecision:
     reference_price: Decimal = Decimal("0")
     sector: str = ""
     entry_atr_pct: float | None = None
+    lower_limit: int | None = None
+    upper_limit: int | None = None
 
 
 class V2StrategyAdapter:
@@ -882,7 +884,16 @@ class V2StrategyAdapter:
             quantity=Decimal(new_qty),
             created_at=intent.created_at,
         )
-        return replace(decision, intent=adjusted_intent, reference_price=Decimal(open_px)), None
+        upper_limit = quote.upper_limit if quote.upper_limit > 0 else None
+        return (
+            replace(
+                decision,
+                intent=adjusted_intent,
+                reference_price=Decimal(open_px),
+                upper_limit=upper_limit,
+            ),
+            None,
+        )
 
     def adjust_decision_for_open_quote(
         self,
@@ -899,12 +910,15 @@ class V2StrategyAdapter:
             return None, "invalid_open_price"
         if decision.action == SignalAction.SELL:
             eff_px = max(open_px, quote.lower_limit) if quote.lower_limit > 0 else open_px
+            lower_limit = quote.lower_limit if quote.lower_limit > 0 else None
             warning = (
                 "limit_down_warning"
                 if (quote.lower_limit > 0 and open_px <= quote.lower_limit)
                 else None
             )
-            return replace(decision, reference_price=Decimal(eff_px)), warning
+            return replace(
+                decision, reference_price=Decimal(eff_px), lower_limit=lower_limit
+            ), warning
         return self._adjust_buy_for_open_quote(
             decision, decision.intent, quote, open_px, available_orderable_cash
         )
@@ -1307,6 +1321,8 @@ class V2StrategyAdapter:
                 fill_px = int(raw_px) if raw_px is not None else (stored.price or 0)
                 dec = self._decision_from_stored_order(stored, as_of)
                 side = Side.BUY if stored.side == BrokerOrderSide.BUY else Side.SELL
+                prev_state = stored.state
+                prev_filled = stored.filled_quantity
                 self._apply_order_progress(
                     dec,
                     order_id=stored.order_id,
@@ -1316,7 +1332,11 @@ class V2StrategyAdapter:
                     fill_price=fill_px,
                     fill_date=as_of,
                 )
-                updated += 1
+                after = self._store.get_order(stored.order_id)
+                if after is not None and (
+                    after.state != prev_state or after.filled_quantity != prev_filled
+                ):
+                    updated += 1
             elif stored.updated_at.date() < as_of:
                 term_state = (
                     StoredOrderState.FAILED
@@ -1368,6 +1388,8 @@ class V2StrategyAdapter:
             intent,
             decision.reference_price,
             timestamp=ts,
+            min_price=decision.lower_limit if intent.side == Side.SELL else None,
+            max_price=decision.upper_limit if intent.side == Side.BUY else None,
         )
         if outcome.status == LiveOrderStatus.SKIPPED_ZERO_QTY:
             self._store.transition_order(intent.order_id, StoredOrderState.CANCELLED)
@@ -1469,24 +1491,58 @@ class V2StrategyAdapter:
             is_etf=self._bridge.is_etf_symbol(decision.symbol),
             step_discount_pct=stop_reprice_step_pct,
             max_reprices=stop_reprice_max_attempts,
+            lower_limit=decision.lower_limit,
             wait_fn=wait_fn,
         )
         next_price = retry_res.last_price
-        real_fills = await self._lookup_broker_filled_qty({cur_order_id, retry_res.final_order_id})
+        all_ids = set(retry_res.order_ids) | {cur_order_id, retry_res.final_order_id}
+        real_fills = await self._lookup_broker_filled_qty(all_ids)
         old_filled = max(cur_filled, real_fills.get(cur_order_id, cur_filled))
 
-        if retry_res.final_order_id != cur_order_id:
+        cancelled_ids = list(retry_res.cancelled_order_ids)
+        cumulative_cancelled_filled = 0
+        for cid in cancelled_ids:
+            cid_filled = (
+                old_filled if cid == cur_order_id else real_fills.get(cid, 0)
+            )
+            cumulative_cancelled_filled += cid_filled
+            if self._store.get_order(cid) is None:
+                cid_qty = max(1, submitted_qty - (cumulative_cancelled_filled - cid_filled))
+                self._store.create_order(
+                    order_id=cid,
+                    code=decision.symbol,
+                    side=BrokerOrderSide.SELL,
+                    quantity=cid_qty,
+                    price=next_price,
+                    state=StoredOrderState.SUBMITTED,
+                    meta=self._decision_meta(decision),
+                )
             self._apply_order_progress(
                 decision,
-                order_id=cur_order_id,
+                order_id=cid,
                 side=side,
                 status=LiveOrderStatus.CANCELLED,
-                filled_qty=old_filled,
+                filled_qty=cid_filled,
                 fill_price=next_price,
                 fill_date=fill_date,
             )
+
+        if retry_res.reason == "reprice_rejected":
+            if cur_order_id not in cancelled_ids:
+                self._apply_order_progress(
+                    decision,
+                    order_id=cur_order_id,
+                    side=side,
+                    status=LiveOrderStatus.CANCELLED,
+                    filled_qty=old_filled,
+                    fill_price=next_price,
+                    fill_date=fill_date,
+                )
+            return retry_res.final_order_id, LiveOrderStatus.CANCELLED, next_price
+
+        if retry_res.final_order_id != cur_order_id:
             new_order_id = retry_res.final_order_id
-            reprice_qty = max(1, submitted_qty - old_filled)
+            reprice_qty = max(1, submitted_qty - cumulative_cancelled_filled)
             if self._store.get_order(new_order_id) is None:
                 self._store.create_order(
                     order_id=new_order_id,
@@ -1522,17 +1578,6 @@ class V2StrategyAdapter:
                 return new_order_id, LiveOrderStatus.PARTIAL, next_price
             return new_order_id, LiveOrderStatus.PENDING, next_price
 
-        if retry_res.reason == "reprice_rejected":
-            self._apply_order_progress(
-                decision,
-                order_id=cur_order_id,
-                side=side,
-                status=LiveOrderStatus.CANCELLED,
-                filled_qty=old_filled,
-                fill_price=next_price,
-                fill_date=fill_date,
-            )
-            return cur_order_id, LiveOrderStatus.CANCELLED, next_price
         if retry_res.filled:
             self._apply_order_progress(
                 decision,

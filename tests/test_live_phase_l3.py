@@ -30,7 +30,12 @@ from src.broker.base import (
 )
 from src.executor.circuit_breaker import CircuitBreaker, HaltingReason
 from src.executor.kill_switch import KillSwitch
-from src.executor.order_store import OrderStore, PositionMeta, StoredV2Decision
+from src.executor.order_store import (
+    OrderStore,
+    PositionMeta,
+    StoredOrderState,
+    StoredV2Decision,
+)
 from src.executor.reconciler import Reconciler
 from src.executor.v2_strategy_adapter import AdapterDecision, V2StrategyAdapter
 
@@ -1570,3 +1575,304 @@ async def test_close_phase_reuses_balance_and_positions_in_reconcile(tmp_path: P
     assert rep.status == "OK"
     assert broker.get_balance.await_count == 1
     assert broker.get_positions.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_sell_limit_price_clamped_to_lower_limit(tmp_path: Path) -> None:
+    """SELL 지정가는 하한가(7,000원) 아래로 내려가지 않아야 한다."""
+    from trading_engine.execution.live_bridge import compute_limit_price  # noqa: PLC0415
+
+    assert (
+        compute_limit_price(
+            Decimal("7000"),
+            Side.SELL,
+            slippage_cap_pct=Decimal("0.005"),
+            min_price=7_000,
+        )
+        == 7_000  # noqa: PLR2004
+    )
+
+    defn = _make_defn(gap_stop=0.08, max_gap=0.05)
+    store = OrderStore(tmp_path / "sell_clamp.db")
+    store.set_position_meta(PositionMeta("005930", date(2023, 4, 20), "IT", 10_000, 10))
+    broker = AsyncMock()
+    broker.is_paper = True
+    placed_prices: list[int | None] = []
+
+    async def _sell(code: str, qty: int, price: int | None = None) -> OrderResult:
+        placed_prices.append(price)
+        return OrderResult("s-low", code, OrderSide.SELL, qty, price, OrderStatusKind.FILLED)
+
+    broker.place_sell_order = AsyncMock(side_effect=_sell)
+    bridge = LiveExecutionBridge.from_definition(broker, defn)
+    adapter = V2StrategyAdapter(
+        defn,
+        order_store=store,
+        bridge=bridge,
+        broker=broker,
+        account_type_override="paper",
+    )
+    sell_dec = AdapterDecision(
+        symbol="005930",
+        as_of=date(2023, 5, 2),
+        action=SignalAction.SELL,
+        reason="gap_emergency_stop",
+        market_state=MarketState.TREND_DOWN,
+        intent=OrderIntent("em-1", "005930", Side.SELL, Decimal("10")),
+        reference_price=Decimal("7000"),
+        triggers_stop_lockout=True,
+    )
+    adj, warn = adapter.adjust_decision_for_open_quote(
+        sell_dec, Quote("005930", 7_000, 7_000, 10_000, 13_000, 7_000, 100)
+    )
+    assert adj is not None and warn == "limit_down_warning"
+    out = await adapter.submit_decision(adj, ts=datetime(2023, 5, 2, 9, 0, tzinfo=UTC))
+    assert out is not None and out.limit_price == 7_000  # noqa: PLR2004
+    assert placed_prices == [7_000]
+
+
+@pytest.mark.asyncio
+async def test_finalize_stop_reprice_tracks_intermediate_partial_and_rejected(
+    tmp_path: Path,
+) -> None:
+    """O0 -> O1(부분체결 3주) -> O2(거절) 시 중간 부분체결을 반영하고 O1을 CANCELLED로 마감."""
+    defn = _make_defn(gap_stop=0.08, max_gap=0.05)
+    store = OrderStore(tmp_path / "reprice_multi.db")
+    store.set_position_meta(PositionMeta("005930", date(2023, 4, 20), "IT", 10_000, 10))
+    store.create_order(
+        order_id="o0",
+        code="005930",
+        side=OrderSide.SELL,
+        quantity=10,
+        price=7_020,
+        state=StoredOrderState.SUBMITTED,
+        meta={"reason": "atr_stop", "triggers_stop_lockout": True, "as_of": "2023-05-02"},
+    )
+    orders_map = {
+        "o0": Order("o0", "005930", OrderSide.SELL, 10, 7_020, 0, OrderStatusKind.PENDING),
+    }
+    seq = 0
+
+    async def _cancel(oid: str) -> bool:
+        old = orders_map[oid]
+        orders_map[oid] = Order(
+            old.order_id,
+            old.code,
+            old.side,
+            old.quantity,
+            old.price,
+            old.filled_quantity,
+            OrderStatusKind.CANCELLED,
+        )
+        return True
+
+    async def _sell(code: str, qty: int, price: int | None = None) -> OrderResult:
+        nonlocal seq
+        seq += 1
+        oid = f"o{seq}"
+        if seq == 1:
+            orders_map[oid] = Order(
+                oid, code, OrderSide.SELL, qty, price, 3, OrderStatusKind.PARTIAL
+            )
+            return OrderResult(oid, code, OrderSide.SELL, qty, price, OrderStatusKind.PARTIAL)
+        return OrderResult(oid, code, OrderSide.SELL, qty, price, OrderStatusKind.REJECTED)
+
+    broker = AsyncMock()
+    broker.is_paper = True
+    broker.get_today_orders = AsyncMock(side_effect=lambda: list(orders_map.values()))
+    broker.cancel_order = AsyncMock(side_effect=_cancel)
+    broker.place_sell_order = AsyncMock(side_effect=_sell)
+
+    adapter = V2StrategyAdapter(
+        defn,
+        order_store=store,
+        bridge=LiveExecutionBridge.from_definition(broker, defn),
+        broker=broker,
+        account_type_override="paper",
+    )
+    dec = AdapterDecision(
+        symbol="005930",
+        as_of=date(2023, 5, 2),
+        action=SignalAction.SELL,
+        reason="atr_stop",
+        market_state=MarketState.TREND_DOWN,
+        intent=OrderIntent("o0", "005930", Side.SELL, Decimal("10")),
+        reference_price=Decimal("7020"),
+        triggers_stop_lockout=True,
+        lower_limit=7_000,
+    )
+    _fid, st, _px = await adapter._finalize_stop_reprice(  # noqa: SLF001
+        decision=dec,
+        side=Side.SELL,
+        cur_order_id="o0",
+        submitted_qty=10,
+        cur_filled=0,
+        cur_price=7_020,
+        stop_reprice_step_pct=0.005,
+        stop_reprice_max_attempts=3,
+        wait_fn=None,
+        fill_date=date(2023, 5, 2),
+    )
+    assert st == LiveOrderStatus.CANCELLED
+    o0 = store.get_order("o0")
+    o1 = store.get_order("o1")
+    meta = store.get_position_meta("005930")
+    assert o0 is not None and o0.state == StoredOrderState.CANCELLED
+    assert o1 is not None and o1.state == StoredOrderState.CANCELLED
+    assert o1.filled_quantity == 3  # noqa: PLR2004
+    assert meta is not None and meta.quantity == 7  # noqa: PLR2004
+
+
+@pytest.mark.asyncio
+async def test_sync_open_orders_ignores_unchanged_pending_orders(tmp_path: Path) -> None:
+    """상태·체결수량 변화가 없는 미체결 주문은 updated 카운트를 올리지 않는다."""
+    defn = _make_defn(gap_stop=0.08, max_gap=0.05)
+    store = OrderStore(tmp_path / "sync_noop.db")
+    store.create_order(
+        order_id="p-1",
+        code="005930",
+        side=OrderSide.BUY,
+        quantity=5,
+        price=10_000,
+        state=StoredOrderState.SUBMITTED,
+        meta={"as_of": "2023-05-02"},
+    )
+    broker = AsyncMock()
+    broker.is_paper = True
+    broker.get_today_orders = AsyncMock(
+        return_value=[
+            Order("p-1", "005930", OrderSide.BUY, 5, 10_000, 0, OrderStatusKind.PENDING)
+        ]
+    )
+    adapter = V2StrategyAdapter(
+        defn,
+        order_store=store,
+        bridge=LiveExecutionBridge.from_definition(broker, defn),
+        broker=broker,
+        account_type_override="paper",
+    )
+    assert await adapter.sync_open_orders(as_of=date(2023, 5, 2)) == 0
+
+
+@pytest.mark.asyncio
+async def test_open_buy_missing_quote_is_fail_closed(tmp_path: Path) -> None:
+    """시가 호가 조회 실패(quote is None) 시 매수는 fail-closed로 차단된다."""
+    from src.executor.live_runner import LiveDailyRunner  # noqa: PLC0415
+
+    close_day = date(2023, 5, 2)
+    runner_obj, store, _cb, call_log, _notes = _build_runner_env(tmp_path, close_day)
+    assert isinstance(runner_obj, LiveDailyRunner)
+    buy_dec = AdapterDecision(
+        symbol="000660",
+        as_of=close_day,
+        action=SignalAction.BUY,
+        reason="entry",
+        market_state=MarketState.TREND_UP,
+        intent=OrderIntent("b-noq", "000660", Side.BUY, Decimal("5")),
+        reference_price=Decimal("10000"),
+    )
+    store.upsert_v2_decision(
+        StoredV2Decision(
+            intent_order_id="b-noq",
+            symbol="000660",
+            as_of=close_day,
+            side=OrderSide.BUY,
+            quantity=5,
+            reference_price=10_000,
+            reason="entry",
+            market_state="TREND_UP",
+            sector="IT",
+            entry_atr_pct=0.03,
+            created_at=datetime(2023, 5, 2, 16, 35, tzinfo=UTC),
+        )
+    )
+    submitted, skipped, reasons = await runner_obj._submit_open_buys(  # noqa: SLF001
+        buys=[buy_dec],
+        quotes={},
+        fallback_cash=500_000,
+        ts=datetime(2023, 5, 3, 9, 0, tzinfo=UTC),
+    )
+    assert submitted == 0
+    assert skipped == 1
+    assert reasons["000660"] == "missing_open_quote"
+    assert call_log == []
+    assert store.list_v2_decisions() == []
+
+
+@pytest.mark.asyncio
+async def test_balance_sync_error_trips_breaker_and_halts_gracefully(tmp_path: Path) -> None:
+    """run_close_phase/run_open_phase의 잔고 조회 오류는 서킷브레이커 발동 후 안전 중단한다."""
+    from src.broker.kis.client import KISApiError  # noqa: PLC0415
+    from src.executor.live_runner import LiveDailyRunner  # noqa: PLC0415
+
+    close_day = date(2023, 5, 2)
+    runner_obj, _store, cb, _call_log, _notes = _build_runner_env(tmp_path, close_day)
+    assert isinstance(runner_obj, LiveDailyRunner)
+    broker = runner_obj._broker  # noqa: SLF001
+    broker.get_balance = AsyncMock(side_effect=KISApiError("EGW00201"))
+
+    rep_c = await runner_obj.run_close_phase(close_day)
+    assert rep_c.status == "HALTED_SYNC_ERROR"
+    assert cb.triggered is True
+
+    rep_o = await runner_obj.run_open_phase(date(2023, 5, 3))
+    assert rep_o.status == "HALTED_SYNC_ERROR"
+
+
+def test_halted_held_exposure_is_included_in_total_exposure(tmp_path: Path) -> None:
+    """거래정지 보유종목(halted_held)도 평가 노출(total_exp) 및 섹터 노출에 포함된다."""
+    from src.executor.live_runner import LiveDailyRunner  # noqa: PLC0415
+
+    close_day = date(2023, 5, 2)
+    runner_obj, store, _cb, _call_log, _notes = _build_runner_env(tmp_path, close_day)
+    assert isinstance(runner_obj, LiveDailyRunner)
+    store.set_position_meta(PositionMeta("020560", date(2023, 4, 20), "AIR", 8_550, 10))
+    df_halted = _make_ohlcv(
+        "020560", pd.bdate_range("2023-04-20", periods=5), base=8_550.0, drift=0.0
+    )
+    pos_map = {"020560": Position("020560", "아시아나", 10, 8_550, 8_550)}
+    items, sec_exp, sec_cnt, total_exp = runner_obj._build_symbol_eval_items(  # noqa: SLF001
+        bars={"020560": df_halted},
+        features={"020560": df_halted},
+        pos_map=pos_map,
+        halted_held={"020560"},
+    )
+    assert "020560" not in items
+    assert total_exp == Decimal("85500")
+    assert sec_exp["AIR"] == Decimal("85500")
+    assert sec_cnt["AIR"] == 1
+
+
+@pytest.mark.asyncio
+async def test_daemon_tick_marks_kill_switch_done_and_build_runner_without_db_url(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HALTED_KILL_SWITCH 반복 실행을 차단하고 DB_URL 없이도 _build_runner가 동작한다."""
+    from scripts.run_live_trading import KST, _build_runner, _daemon_tick, build_parser  # noqa: PLC0415
+    from src.executor.live_runner import OpenPhaseReport  # noqa: PLC0415
+
+    store = OrderStore(tmp_path / "ks_done.db")
+    runner = AsyncMock()
+    runner.run_open_phase = AsyncMock(
+        return_value=OpenPhaseReport(trade_date=date(2023, 5, 2), status="HALTED_KILL_SWITCH")
+    )
+    now_open = datetime(2023, 5, 2, 9, 1, tzinfo=KST)
+    await _daemon_tick(runner, store, lambda _m: True, now_open)
+    await _daemon_tick(runner, store, lambda _m: True, now_open)
+    assert runner.run_open_phase.await_count == 1
+    assert store.get_runtime_state("daemon_last_open_date") == "2023-05-02"
+
+    monkeypatch.delenv("DB_URL", raising=False)
+    monkeypatch.setenv("KIS_ACCOUNT_TYPE", "paper")
+    monkeypatch.setenv("KIS_APP_KEY", "dummy-key")
+    monkeypatch.setenv("KIS_APP_SECRET", "dummy-secret")
+    monkeypatch.setenv("KIS_ACCOUNT_NUMBER", "50000000-01")
+    args = build_parser().parse_args(
+        ["--phase", "close", "--state-dir", str(tmp_path / "no_db")]
+    )
+    built_runner, _rec, _st, _nt, broker = _build_runner(args)
+    assert built_runner is not None
+    close_fn = getattr(broker, "close", None)
+    if callable(close_fn):
+        await close_fn()

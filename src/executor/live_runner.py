@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import cast
 
+import httpx
 import numpy as np
 import pandas as pd
 from trading_engine.common import Side
@@ -25,7 +26,9 @@ from trading_engine.strategy.universe_selector import (
 )
 from trading_engine.strategy_def.schemas import StrategyDefinition
 
-from src.broker.base import BrokerAdapter, OrderSide, Position, Quote
+from src.broker.base import Balance, BrokerAdapter, OrderSide, Position, Quote
+from src.broker.kis.broker import KISBroker
+from src.broker.kis.client import KISApiError
 from src.executor.circuit_breaker import (
     AccountState,
     BrokerHealth,
@@ -293,6 +296,22 @@ class LiveDailyRunner:
             logger.exception("Failed to fetch orderable cash for %s; using fallback", symbol)
         return max(0, fallback_cash)
 
+    async def _fetch_broker_snapshot(self, day: date) -> tuple[Balance, list[Position]] | None:
+        """잔고·포지션을 조회하고 통신 예외 시 서킷브레이커 발동 후 None을 반환한다."""
+        try:
+            if isinstance(self._broker, KISBroker):
+                return await self._broker.get_balance_and_positions()
+            balance = await self._broker.get_balance()
+            positions = await self._broker.get_positions()
+            return balance, positions
+        except (KISApiError, httpx.HTTPError, OSError) as exc:
+            logger.exception("Broker balance/position sync failed on %s", day)
+            self._breaker.trip(HaltingReason.BALANCE_SYNC_FAILURE, on_date=day)
+            self._notify(
+                f"[RUNNER {day}] 브로커 잔고 동기화 실패 — 신규 매수 차단: {type(exc).__name__}"
+            )
+            return None
+
     def _evaluate_circuit_breaker(self, *, day: date, total_value_krw: int) -> None:
         self._breaker.rollover_day(day)
         if total_value_krw <= 0:
@@ -348,17 +367,12 @@ class LiveDailyRunner:
         total_exp = Decimal("0")
         for sym, fdf in features.items():
             bdf = bars.get(sym)
-            if bdf is None or bdf.empty or fdf.empty or sym in halted_held:
+            if bdf is None or bdf.empty or fdf.empty:
                 continue
             last_b = bdf.iloc[-1]
             cur_px_f = float(last_b["close"])
             pos = pos_map.get(sym)
             meta = self._store.get_position_meta(sym) if pos is not None else None
-            feat = self._adapter.build_symbol_feature_dict(
-                fdf,
-                close_price=cur_px_f,
-                entry_atr_pct=meta.entry_atr_pct if meta is not None else None,
-            )
             sector = (
                 meta.sector
                 if (meta is not None and meta.sector)
@@ -370,6 +384,13 @@ class LiveDailyRunner:
                 sec_key = sector.strip() or "UNKNOWN"
                 sec_exp[sec_key] = sec_exp.get(sec_key, Decimal("0")) + val
                 sec_cnt[sec_key] = sec_cnt.get(sec_key, 0) + 1
+            if sym in halted_held:
+                continue
+            feat = self._adapter.build_symbol_feature_dict(
+                fdf,
+                close_price=cur_px_f,
+                entry_atr_pct=meta.entry_atr_pct if meta is not None else None,
+            )
             bars_held = (
                 int((bdf["timestamp"].dt.date > meta.entry_date).sum())
                 if meta is not None
@@ -615,8 +636,14 @@ class LiveDailyRunner:
 
         # 장중 지연 체결분을 대사 직전에 catch-up 동기화
         await self._adapter.sync_open_orders(as_of=as_of)
-        balance = await self._broker.get_balance()
-        positions = await self._broker.get_positions()
+        snapshot = await self._fetch_broker_snapshot(as_of)
+        if snapshot is None:
+            return ClosePhaseReport(
+                as_of=as_of,
+                status="HALTED_SYNC_ERROR",
+                detail="balance_sync_failure",
+            )
+        balance, positions = snapshot
         self._evaluate_circuit_breaker(day=as_of, total_value_krw=balance.total_value_krw)
         recon = await self._reconciler.reconcile(
             balance=balance,
@@ -778,27 +805,27 @@ class LiveDailyRunner:
                 self._store.remove_v2_decision(dec.symbol, OrderSide.BUY)
                 continue
             quote = quotes.get(dec.symbol)
-            ref_px = (
-                quote.open_price
-                if (quote is not None and quote.open_price > 0)
-                else int(dec.reference_price)
-            )
+            if quote is None:
+                reasons[dec.symbol] = "missing_open_quote"
+                skipped += 1
+                self._notify(f"[OPEN] 매수 차단 {dec.symbol}: missing_open_quote")
+                self._store.remove_v2_decision(dec.symbol, OrderSide.BUY)
+                continue
+            ref_px = quote.open_price if quote.open_price > 0 else int(dec.reference_price)
             if remaining_cash is None:
                 remaining_cash = await self._fetch_orderable_cash(
                     dec.symbol, max(1, ref_px), fallback_cash
                 )
-            target = dec
-            if quote is not None:
-                adj, blk = self._adapter.adjust_decision_for_open_quote(
-                    dec, quote, available_orderable_cash=remaining_cash
-                )
-                if adj is None:
-                    reasons[dec.symbol] = blk or "buy_blocked"
-                    skipped += 1
-                    self._notify(f"[OPEN] 매수 차단 {dec.symbol}: {reasons[dec.symbol]}")
-                    self._store.remove_v2_decision(dec.symbol, OrderSide.BUY)
-                    continue
-                target = adj
+            adj, blk = self._adapter.adjust_decision_for_open_quote(
+                dec, quote, available_orderable_cash=remaining_cash
+            )
+            if adj is None:
+                reasons[dec.symbol] = blk or "buy_blocked"
+                skipped += 1
+                self._notify(f"[OPEN] 매수 차단 {dec.symbol}: {reasons[dec.symbol]}")
+                self._store.remove_v2_decision(dec.symbol, OrderSide.BUY)
+                continue
+            target = adj
             out: LiveOrderOutcome | None = await self._adapter.submit_decision(
                 target,
                 ts=ts,
@@ -843,8 +870,14 @@ class LiveDailyRunner:
             )
 
         await self._adapter.sync_open_orders(as_of=trade_date)
-        balance = await self._broker.get_balance()
-        positions = await self._broker.get_positions()
+        snapshot = await self._fetch_broker_snapshot(trade_date)
+        if snapshot is None:
+            return OpenPhaseReport(
+                trade_date=trade_date,
+                status="HALTED_SYNC_ERROR",
+                detail="balance_sync_failure",
+            )
+        balance, positions = snapshot
         self._adapter.set_start_of_day_equity(Decimal(balance.total_value_krw))
         self._evaluate_circuit_breaker(day=trade_date, total_value_krw=balance.total_value_krw)
         recon = await self._reconciler.reconcile(
