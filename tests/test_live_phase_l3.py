@@ -1521,6 +1521,37 @@ async def test_refresh_ohlcv_cache_skips_explicit_halted_symbols(
     assert manifest["skipped_halted"] == ["020560"]
 
 
+def test_krx_calendar_ssot_shared_with_v2_adapter_and_handles_sep28() -> None:
+    """v2_strategy_adapter와 trading_calendar가 단일 KrxCalendar SSOT(보정 포함)를 공유한다."""
+    import sys  # noqa: PLC0415
 
+    from trading_engine.krx_calendar import (  # noqa: PLC0415
+        EXTRA_HOLIDAYS,
+        TEMP_HOLIDAYS,
+    )
 
+    from src.executor.v2_strategy_adapter import (  # noqa: PLC0415
+        _add_krx_trading_days,
+        is_krx_trading_day,
+    )
 
+    scripts_dir = str(_REPO_ROOT / "trading_engine" / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import trading_calendar  # noqa: PLC0415
+
+    assert trading_calendar.TEMP_HOLIDAYS is TEMP_HOLIDAYS
+    assert trading_calendar.EXTRA_HOLIDAYS is EXTRA_HOLIDAYS
+    assert is_krx_trading_day(date(2026, 9, 28)) is True
+    assert trading_calendar.is_trading_day(date(2026, 9, 28)) is True
+    assert _add_krx_trading_days(date(2026, 9, 25), 1) == date(2026, 9, 28)
+    assert is_krx_trading_day(date(2016, 1, 1)) is False
+    assert is_krx_trading_day(date(2035, 1, 2)) is True
+
+    EXTRA_HOLIDAYS.add(date(2026, 9, 28))
+    try:
+        assert is_krx_trading_day(date(2026, 9, 28)) is False
+        assert trading_calendar.is_trading_day(date(2026, 9, 28)) is False
+    finally:
+        EXTRA_HOLIDAYS.discard(date(2026, 9, 28))
+    assert is_krx_trading_day(date(2026, 9, 28)) is True

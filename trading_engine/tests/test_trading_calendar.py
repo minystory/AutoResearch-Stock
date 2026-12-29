@@ -92,3 +92,29 @@ def _base_is_trading(day: date, table: py_holidays.HolidayBase, excluded: set[da
     if day in excluded:
         return True
     return day.weekday() < 5 and day.isoformat() not in table
+
+
+def test_trading_calendar_imports_without_pythonpath() -> None:
+    """cron·호스트 단독 실행(PYTHONPATH 미설정)에서도 trading_calendar import가 동작한다."""
+    import os  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+
+    scripts_dir = str(Path(__file__).resolve().parents[1] / "scripts")
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import datetime, sys; "
+                f"sys.path.insert(0, {scripts_dir!r}); "
+                "import trading_calendar as tc; "
+                "assert tc.is_trading_day(datetime.date(2026, 9, 28)) is True"
+            ),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr

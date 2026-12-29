@@ -14,11 +14,10 @@ import math
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Protocol, cast
 
-import holidays
 import pandas as pd
 from trading_engine.backtest.rebalance import (
     RebalanceConfig,
@@ -33,6 +32,12 @@ from trading_engine.execution.live_bridge import (
     LiveOrderOutcome,
     LiveOrderStatus,
     floor_share_quantity,
+)
+from trading_engine.krx_calendar import (
+    add_krx_trading_days as _add_krx_trading_days,
+)
+from trading_engine.krx_calendar import (
+    is_krx_trading_day as _is_krx_trading_day,
 )
 from trading_engine.portfolio.portfolio_snapshot import PortfolioSnapshot
 from trading_engine.portfolio.position import Position
@@ -154,28 +159,8 @@ def map_engine_regime_to_market_state(state: EngineRegime) -> MarketState:
 
 
 def is_krx_trading_day(day: date) -> bool:
-    """주말 및 대한민국 공휴일을 제외한 KRX 거래일 여부를 반환한다."""
-    weekday_count = 5
-    if day.weekday() >= weekday_count:
-        return False
-    kr_holidays = holidays.country_holidays("KR", years={day.year})
-    return day not in kr_holidays
-
-
-def _add_krx_trading_days(start: date, trading_days: int) -> date:
-    """주말 및 KRX 공휴일(holidays KR)을 제외한 거래일 기준 재진입 락아웃 만료일."""
-    cur = start
-    remaining = max(0, trading_days)
-    loaded_years = {start.year, start.year + 1}
-    kr_holidays = holidays.country_holidays("KR", years=loaded_years)
-    while remaining > 0:
-        cur = cur + timedelta(days=1)
-        if cur.year not in loaded_years:
-            loaded_years.add(cur.year)
-            kr_holidays = holidays.country_holidays("KR", years=loaded_years)
-        if cur.weekday() < 5 and cur not in kr_holidays:  # noqa: PLR2004
-            remaining -= 1
-    return cur
+    """KRX 거래일 여부를 반환한다(`trading_engine.krx_calendar` SSOT 위임)."""
+    return _is_krx_trading_day(day)
 
 
 @dataclass(frozen=True)
