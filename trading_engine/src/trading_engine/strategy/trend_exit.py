@@ -237,6 +237,7 @@ class TrendTrailingExitPolicy(ExitPolicy):
             self._p.stale_time_stop_bars is not None
             and context.bars_since_entry >= self._p.stale_time_stop_bars
         ):
+            # 호환 필드: loader가 floor <= min_pnl 불변식을 검증하므로 현재 구간에서는 방어적 유지
             if pnl_pct <= self._p.stale_profit_floor:
                 return ExitDecision(
                     should_exit=True,
@@ -362,6 +363,8 @@ class TrendTrailingExitPolicy(ExitPolicy):
 
     def evaluate(self, context: StrategyContext) -> ExitDecision:
         """손실 청산과 수익 청산을 P0-11 원칙에 따라 엄격히 분리해 판정한다."""
+        if context.current_price <= 0.0:
+            return ExitDecision(should_exit=False, reason="invalid_nonpositive_price")
         f = context.features or {}
         st = self._get_or_init_state(context)
 

@@ -67,6 +67,8 @@
   },
   "sizing": {
     "mode": "atr_risk_budget",
+    "regime_scaling_mode": "portfolio_cap_only",
+    "max_participation_pct": 0.005,
     "slot_count": 5,
     "risk_per_trade_pct": 0.01,
     "min_stop_pct": 0.02,

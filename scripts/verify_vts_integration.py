@@ -209,7 +209,7 @@ async def _main_async(args: argparse.Namespace) -> int:
 
     gate = KisCallGate(
         state_path=Path(args.gate_path),
-        min_interval=0.35,
+        min_interval=1.1,
         jitter=0.05,
         daily_cap=20_000,
     )

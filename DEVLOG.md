@@ -2,6 +2,32 @@
 
 ---
 
+## [2026-12-29] 작업자: AI Agent — A-to-Z 파이프라인 리뷰 후속 수정 (Tier 1 `7532103` + Tier 2 완료, `/goal`)
+
+### Tier 1 (`7532103`, 선행 커밋 완료)
+- `trading_engine/src/trading_engine/execution/live_bridge.py` — `compute_limit_price` / `compute_limit_price_for_symbol` / `submit_intent`에 `min_price`/`max_price` 상하한가 클램프 추가
+- `src/executor/stop_retry.py` — `StopRetryResult`에 `order_ids`·`cancelled_order_ids` 누적 추적 및 `cancel_and_reprice_sell(..., lower_limit=...)` 하한가 클램프 (`_next_reprice_tick` 분리)
+- `src/executor/v2_strategy_adapter.py` — `AdapterDecision.lower_limit`/`upper_limit` 전달, 다단계 `stop_retry` 중간 부분체결 합산·취소 마감, `sync_open_orders()` 실제 상태/체결수량 변화분만 카운트
+- `trading_engine/src/trading_engine/krx_calendar.py` — `EXTRA_HOLIDAYS`에 `2026-12-31` 연말 휴장일 반영
+- `src/broker/kis/broker.py` — 단일 `inquire-balance` 호출로 잔고·포지션을 반환하는 `get_balance_and_positions()` 추가
+- `src/executor/live_runner.py` — `_fetch_broker_snapshot()` 예외 시 `CircuitBreaker.trip(BALANCE_SYNC_FAILURE)` 연동, `_submit_open_buys()` `quote is None` fail-closed 차단, `halted_held` 노출 합산
+- `scripts/run_live_trading.py` — `V2StrategyAdapter(..., account_type_override=acct_type)` 전달(`DB_URL` 미설정 크래시 방지), `HALTED_KILL_SWITCH` `done_statuses` 포함(`30초` 반복 실행 차단)
+
+### Tier 2 (본 커밋)
+- `scripts/refresh_ohlcv_cache.py` — `_normalize_datetime_index()`(`RangeIndex+timestamp` 승격 및 tz-aware UTC→KST 정규화), `KRX_GATE.acquire()` `KrxBlockedError` 폴백 전환, `pykrx` 빈 응답 폴백/fail-closed 처리
+- `src/executor/market_data_feed.py` — `load_daily_bars()`/`load_benchmark_bars()` 손상 피클(`EOFError`/`UnpicklingError`/`NotImplementedError`) 방어
+- `scripts/run_live_trading.py` — `--halted-symbols` 전달, `_maybe_refresh_ohlcv()` 실패 시 경고 알림 + `300s` 쿨다운 적용(P0-2 로깅 포함)
+- `pyproject.toml` — `psycopg[binary]>=3.2.0` 의존성 추가(컨테이너 `OHLCV_DB` 폴백 대비)
+- `scripts/verify_vts_integration.py` — 공유 VTS 게이트 간격 `1.1s` 통일 (`0.35s` → `1.1s`)
+- `trading_engine/src/trading_engine/strategy/trend_exit.py` — `current_price <= 0.0` 방어 가드(`invalid_nonpositive_price`) 추가
+- `trading_engine/configs/strategies/paper_vts_v2.json` — `sizing.regime_scaling_mode="portfolio_cap_only"`, `sizing.max_participation_pct=0.005` 명시
+
+### 검증 및 거버넌스
+- [x] `P0-10` 청산 CCI 0줄 확인, `P0-11` 손실/수익 청산 2분리 유지
+- [x] 보호 파일 9경로 **0줄 변경**, `OOS(2024+)` 미열람, 외부 API/DB 호출 0회, 로컬 커밋만 수행(미푸시)
+
+---
+
 ## [2026-12-29] 작업자: AI Agent — `OHLCV_DB` 폴백 연동(`docker-compose.live.yml`·`.env.example`·거래정지 제외·데몬 시각 조정) 완료
 
 ### 변경 파일

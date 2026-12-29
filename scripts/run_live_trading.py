@@ -45,6 +45,7 @@ _INTRADAY_SYNC_END = time(15, 45)
 _REFRESH_WINDOW = (time(16, 20), time(16, 35))
 _CLOSE_WINDOW = (time(16, 35), time(16, 50))
 _INTRADAY_SYNC_INTERVAL_SECONDS = 900.0
+_REFRESH_RETRY_COOLDOWN_SECONDS = 300.0
 _DAEMON_POLL_SECONDS = 30.0
 _PAPER_MIN_INTERVAL = 1.1
 _REAL_MIN_INTERVAL = 0.35
@@ -113,6 +114,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--fallback-ohlcv-db",
         action="store_true",
         help="pykrx 실패/차단 시 OHLCV_DB 확정 봉(KST 15:35+) 폴백 사용",
+    )
+    parser.add_argument(
+        "--halted-symbols",
+        type=str,
+        default="",
+        help="자동 갱신 정체·누락 판정에서 제외할 거래정지 종목(콤마 구분, 예: 020560)",
     )
     parser.add_argument(
         "--allow-real",
@@ -205,6 +212,35 @@ async def _maybe_sync_intraday(
         notifier(f"[DAEMON ERROR] sync {today.isoformat()}: {type(exc).__name__}")
 
 
+async def _maybe_refresh_ohlcv(
+    refresh_fn: Callable[[date], Awaitable[bool]],
+    order_store: OrderStore,
+    notifier: Callable[[str], bool],
+    now_kst: datetime,
+) -> None:
+    today = now_kst.date()
+    today_str = today.isoformat()
+    last_attempt_raw = order_store.get_runtime_state("daemon_last_refresh_attempt_ts")
+    if last_attempt_raw:
+        try:
+            elapsed = (now_kst - datetime.fromisoformat(last_attempt_raw)).total_seconds()
+            if elapsed < _REFRESH_RETRY_COOLDOWN_SECONDS:
+                return
+        except ValueError:
+            logger.warning("Invalid daemon_last_refresh_attempt_ts; retrying refresh")
+    order_store.set_runtime_state("daemon_last_refresh_attempt_ts", now_kst.isoformat())
+    try:
+        ok = await refresh_fn(today)
+        if ok:
+            order_store.set_runtime_state("daemon_last_refresh_date", today_str)
+        else:
+            logger.warning("Daemon OHLCV refresh returned False on %s", today_str)
+            notifier(f"[DAEMON WARN] refresh {today_str}: 일부 종목 갱신 실패 (5분 후 재시도)")
+    except Exception as exc:
+        logger.exception("Daemon OHLCV refresh error")
+        notifier(f"[DAEMON ERROR] refresh {today_str}: {type(exc).__name__}")
+
+
 async def _daemon_tick(
     runner: LiveDailyRunner,
     order_store: OrderStore,
@@ -237,13 +273,7 @@ async def _daemon_tick(
         and _REFRESH_WINDOW[0] <= cur_t < _REFRESH_WINDOW[1]
         and order_store.get_runtime_state("daemon_last_refresh_date") != today_str
     ):
-        try:
-            ok = await refresh_fn(today)
-            if ok:
-                order_store.set_runtime_state("daemon_last_refresh_date", today_str)
-        except Exception as exc:
-            logger.exception("Daemon OHLCV refresh error")
-            notifier(f"[DAEMON ERROR] refresh {today_str}: {type(exc).__name__}")
+        await _maybe_refresh_ohlcv(refresh_fn, order_store, notifier, now_kst)
     elif (
         _CLOSE_WINDOW[0] <= cur_t < _CLOSE_WINDOW[1]
         and order_store.get_runtime_state("daemon_last_close_date") != today_str
@@ -283,7 +313,12 @@ async def _async_main(args: argparse.Namespace) -> int:
     runner, reconciler, order_store, notifier, broker = _build_runner(args)
     refresh_fn: Callable[[date], Awaitable[bool]] | None = None
     if args.auto_refresh_ohlcv:
-        from scripts.refresh_ohlcv_cache import refresh_ohlcv_cache  # noqa: PLC0415
+        from scripts.refresh_ohlcv_cache import (  # noqa: PLC0415
+            _parse_symbol_csv,
+            refresh_ohlcv_cache,
+        )
+
+        halted_syms = _parse_symbol_csv(args.halted_symbols)
 
         async def _auto_refresh(day: date) -> bool:
             return await refresh_ohlcv_cache(
@@ -292,6 +327,7 @@ async def _async_main(args: argparse.Namespace) -> int:
                 manifest_path=args.state_dir / "ohlcv_refresh_manifest.json",
                 source=args.ohlcv_source,
                 fallback_to_ohlcv_db=args.fallback_ohlcv_db,
+                halted_symbols=halted_syms,
             )
 
         refresh_fn = _auto_refresh

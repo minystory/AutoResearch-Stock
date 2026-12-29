@@ -374,3 +374,36 @@ def test_effective_atr_stop_mult_uses_exit_section_for_mechanical_strategies() -
     )
     assert resolve_effective_atr_stop_mult(mech_defn) == pytest.approx(3.0)
     assert resolve_effective_atr_stop_mult(legacy_defn) == pytest.approx(1.5)
+
+
+def test_trend_exit_ignores_nonpositive_current_price() -> None:
+    """거래정지·결측 0원 종가 유입 시 오발동 청산 없이 보류(fail-safe)한다."""
+    t0 = datetime(2023, 5, 2)
+    policy = TrendTrailingExitPolicy()
+    # 먼저 정상 +6% 상승으로 Zone 2 트레일 래치를 활성화
+    policy.evaluate(
+        StrategyContext(
+            timestamp=t0 + timedelta(days=5),
+            symbol="005930",
+            position_held=True,
+            bars_since_entry=5,
+            entry_price=10_000.0,
+            current_price=10_600.0,
+            entry_timestamp=t0,
+            features={"entry_atr_pct": 0.03, "atr_pct": 0.03},
+        )
+    )
+    dec_zero = policy.evaluate(
+        StrategyContext(
+            timestamp=t0 + timedelta(days=6),
+            symbol="005930",
+            position_held=True,
+            bars_since_entry=6,
+            entry_price=10_000.0,
+            current_price=0.0,
+            entry_timestamp=t0,
+            features={"entry_atr_pct": 0.03, "atr_pct": 0.03},
+        )
+    )
+    assert dec_zero.should_exit is False
+    assert dec_zero.reason == "invalid_nonpositive_price"

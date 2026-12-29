@@ -1876,3 +1876,167 @@ async def test_daemon_tick_marks_kill_switch_done_and_build_runner_without_db_ur
     close_fn = getattr(broker, "close", None)
     if callable(close_fn):
         await close_fn()
+
+
+@pytest.mark.asyncio
+async def test_refresh_ohlcv_cache_falls_back_when_krx_gate_already_blocked(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """KRX_GATE.acquire() 자체가 KrxBlockedError를 내도 폴백 활성화 시 OHLCV_DB로 전환한다."""
+    import json  # noqa: PLC0415
+
+    from scripts import refresh_ohlcv_cache as mod  # noqa: PLC0415
+    from src.collector.krx_gate import KrxBlockedError  # noqa: PLC0415
+
+    async def _blocked_acquire() -> None:
+        raise KrxBlockedError("cooldown active")
+
+    fallback_df = _make_ohlcv("102110", pd.bdate_range("2026-12-24", periods=3), use_index=True)
+    monkeypatch.setattr(mod.KRX_GATE, "acquire", _blocked_acquire)
+    manifest_path = tmp_path / "manifest.json"
+    ok = await mod.refresh_ohlcv_cache(
+        tmp_path / "cache",
+        benchmark="102110",
+        end_date=date(2026, 12, 28),
+        manifest_path=manifest_path,
+        fallback_to_ohlcv_db=True,
+        db_fetcher=lambda _s, _st, _en: fallback_df,
+    )
+    assert ok is True
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["fallback_used_count"] == 1
+    assert manifest["symbols"]["102110"]["source"] == "ohlcv-db"
+
+
+@pytest.mark.asyncio
+async def test_refresh_ohlcv_cache_empty_pykrx_falls_back_or_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """pykrx가 예외 없이 빈 DataFrame을 반환하면 무경고 ok 대신 폴백 또는 실패 처리한다."""
+    import json  # noqa: PLC0415
+
+    from scripts import refresh_ohlcv_cache as mod  # noqa: PLC0415
+
+    async def _noop_acquire() -> None:
+        return None
+
+    monkeypatch.setattr(mod.KRX_GATE, "acquire", _noop_acquire)
+    monkeypatch.setattr(mod, "_fetch_pykrx_sync", lambda _s, _st, _en: pd.DataFrame())
+
+    # 폴백 미활성 시 fail-closed
+    cache_no_fb = tmp_path / "no_fb"
+    cache_no_fb.mkdir()
+    _make_ohlcv("102110", pd.bdate_range("2026-12-20", periods=2), use_index=True).to_pickle(
+        cache_no_fb / "102110.pkl"
+    )
+    mp_no_fb = tmp_path / "mp_no_fb.json"
+    ok_no_fb = await mod.refresh_ohlcv_cache(
+        cache_no_fb,
+        benchmark="102110",
+        end_date=date(2026, 12, 28),
+        manifest_path=mp_no_fb,
+    )
+    assert ok_no_fb is False
+    assert json.loads(mp_no_fb.read_text(encoding="utf-8"))["failed_symbols"] == ["102110"]
+
+    # 폴백 활성 시 DB로 복구
+    fallback_df = _make_ohlcv("102110", pd.bdate_range("2026-12-24", periods=3), use_index=True)
+    mp_fb = tmp_path / "mp_fb.json"
+    ok_fb = await mod.refresh_ohlcv_cache(
+        tmp_path / "with_fb",
+        benchmark="102110",
+        end_date=date(2026, 12, 28),
+        manifest_path=mp_fb,
+        fallback_to_ohlcv_db=True,
+        db_fetcher=lambda _s, _st, _en: fallback_df,
+    )
+    assert ok_fb is True
+    assert json.loads(mp_fb.read_text(encoding="utf-8"))["fallback_used_count"] == 1
+
+
+def test_refresh_ohlcv_cache_merge_handles_utc_tz_and_range_index_timestamp() -> None:
+    """_merge_ohlcv는 tz-aware UTC 인덱스와 RangeIndex+timestamp 컬럼을 KST 자정으로 병합."""
+    from scripts.refresh_ohlcv_cache import _merge_ohlcv  # noqa: PLC0415
+
+    ex_utc = pd.DataFrame(
+        {
+            "open": [100.0],
+            "high": [102.0],
+            "low": [99.0],
+            "close": [101.0],
+            "volume": [1000.0],
+        },
+        index=pd.DatetimeIndex(["2026-12-27 15:00:00+00:00"]),
+    )
+    incoming_range = pd.DataFrame(
+        {
+            "timestamp": ["2026-12-28 15:00:00+00:00"],
+            "open": [101.0],
+            "high": [103.0],
+            "low": [100.0],
+            "close": [102.0],
+            "volume": [1200.0],
+        }
+    )
+    merged = _merge_ohlcv(ex_utc, incoming_range)
+    assert [pd.Timestamp(d).date() for d in merged.index] == [
+        date(2026, 12, 28),
+        date(2026, 12, 29),
+    ]
+    assert merged.index.tz is None
+
+
+def test_market_data_feed_corrupt_benchmark_returns_empty_and_not_fresh(
+    tmp_path: Path,
+) -> None:
+    """손상된 벤치마크 피클 파일은 예외 크래시 대신 빈 프레임과 fresh=False를 반환한다."""
+    from src.executor.market_data_feed import LocalCacheMarketDataFeed  # noqa: PLC0415
+
+    (tmp_path / "102110.pkl").write_bytes(b"not-a-pickle")
+    feed = LocalCacheMarketDataFeed(cache_dir=tmp_path)
+    bench = feed.load_benchmark_bars(as_of=date(2026, 12, 29), symbol="102110")
+    assert bench.empty
+    fresh, stale = feed.verify_freshness({}, bench, as_of=date(2026, 12, 29))
+    assert fresh is False
+    assert stale == ["102110"]
+
+
+@pytest.mark.asyncio
+async def test_daemon_tick_refresh_failure_warns_and_throttles_retries(tmp_path: Path) -> None:
+    """refresh_fn 실패(False) 시 경고 알림을 보내고 5분 쿨다운 동안 재시도를 억제한다."""
+    from scripts.run_live_trading import KST, _daemon_tick  # noqa: PLC0415
+
+    store = OrderStore(tmp_path / "ref_cd.db")
+    runner = AsyncMock()
+    notes: list[str] = []
+    calls = 0
+
+    async def _fail_refresh(_d: date) -> bool:
+        nonlocal calls
+        calls += 1
+        return False
+
+    t1 = datetime(2023, 5, 9, 16, 20, tzinfo=KST)
+    t2 = datetime(2023, 5, 9, 16, 21, tzinfo=KST)
+    t3 = datetime(2023, 5, 9, 16, 26, tzinfo=KST)
+
+    notify = lambda m: notes.append(m) or True  # noqa: E731
+    await _daemon_tick(runner, store, notify, t1, refresh_fn=_fail_refresh)
+    await _daemon_tick(runner, store, notify, t2, refresh_fn=_fail_refresh)
+    assert calls == 1
+    assert any("DAEMON WARN" in n for n in notes)
+
+    await _daemon_tick(runner, store, notify, t3, refresh_fn=_fail_refresh)
+    assert calls == 2  # noqa: PLR2004
+
+
+def test_paper_vts_v2_explicit_sizing_guards() -> None:
+    """paper_vts_v2.json은 regime_scaling_mode와 max_participation_pct를 명시해야 한다."""
+    from trading_engine.strategy_def.loader import load_strategy_definition  # noqa: PLC0415
+
+    cfg_path = _REPO_ROOT / "trading_engine" / "configs" / "strategies" / "paper_vts_v2.json"
+    defn = load_strategy_definition(cfg_path)
+    assert defn.sizing.regime_scaling_mode == "portfolio_cap_only"
+    assert defn.sizing.max_participation_pct == pytest.approx(0.005)

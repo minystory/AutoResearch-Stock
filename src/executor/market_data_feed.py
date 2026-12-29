@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import pickle
 from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
 from datetime import date
@@ -129,7 +130,14 @@ class LocalCacheMarketDataFeed:
                 continue
             try:
                 norm = _normalize_ohlcv(_read_frame(path), symbol)
-            except (OSError, ValueError, TypeError):
+            except (
+                OSError,
+                ValueError,
+                TypeError,
+                EOFError,
+                pickle.UnpicklingError,
+                NotImplementedError,
+            ):
                 logger.warning("Failed to load daily bars for %s", symbol)
                 continue
             causal = norm.loc[norm["timestamp"] <= cutoff].reset_index(drop=True)
@@ -158,7 +166,18 @@ class LocalCacheMarketDataFeed:
             return pd.DataFrame(columns=["timestamp", "symbol", *_REQUIRED_PRICE_COLS])
 
         cutoff = pd.Timestamp(as_of)
-        norm = _normalize_ohlcv(_read_frame(path), symbol)
+        try:
+            norm = _normalize_ohlcv(_read_frame(path), symbol)
+        except (
+            OSError,
+            ValueError,
+            TypeError,
+            EOFError,
+            pickle.UnpicklingError,
+            NotImplementedError,
+        ) as exc:
+            logger.warning("Failed to load benchmark %s (%s)", symbol, type(exc).__name__)
+            return pd.DataFrame(columns=["timestamp", "symbol", *_REQUIRED_PRICE_COLS])
         return norm.loc[norm["timestamp"] <= cutoff].reset_index(drop=True)
 
     def verify_freshness(

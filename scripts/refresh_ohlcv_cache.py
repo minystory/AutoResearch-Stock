@@ -71,17 +71,30 @@ def _default_end_date(now_kst: datetime | None = None) -> date:
     return now.date() - timedelta(days=1)
 
 
+def _normalize_datetime_index(df: pd.DataFrame) -> pd.DataFrame:
+    """RangeIndex+timestamp 승격 및 tz-aware UTC->KST 자정 naive 정규화를 수행한다."""
+    out = df.copy()
+    if not isinstance(out.index, pd.DatetimeIndex) and "timestamp" in out.columns:
+        idx_series = pd.to_datetime(out["timestamp"], errors="coerce")
+        out = out.drop(columns=["timestamp"])
+    else:
+        idx_series = pd.Series(pd.to_datetime(out.index, errors="coerce"), index=out.index)
+    if idx_series.dt.tz is not None:
+        idx_series = idx_series.dt.tz_convert("Asia/Seoul").dt.tz_localize(None)
+    out.index = pd.DatetimeIndex(idx_series.dt.normalize())
+    return out.loc[out.index.notna()]
+
+
 def _normalize_pykrx_frame(raw: pd.DataFrame) -> pd.DataFrame:
     if raw.empty:
         return pd.DataFrame(columns=list(_PRICE_COLS))
-    df = raw.rename(columns=_KR_COLS)
+    df = _normalize_datetime_index(raw.rename(columns=_KR_COLS))
     missing = [c for c in _PRICE_COLS if c not in df.columns]
     if missing:
         raise ValueError(f"pykrx output missing columns: {missing}")
-    idx = pd.DatetimeIndex(pd.to_datetime(df.index)).tz_localize(None).normalize()
     out = pd.DataFrame(
         {c: pd.to_numeric(df[c], errors="coerce").to_numpy(dtype=float) for c in _PRICE_COLS},
-        index=idx,
+        index=df.index,
     )
     out = out.dropna(subset=list(_PRICE_COLS))
     return out.loc[~out.index.duplicated(keep="last")].sort_index()
@@ -168,13 +181,14 @@ def _fetch_ohlcv_db_sync(
 
 def _merge_ohlcv(existing: pd.DataFrame | None, incoming: pd.DataFrame) -> pd.DataFrame:
     if existing is None or existing.empty:
-        return incoming
+        if incoming.empty:
+            return incoming
+        return _normalize_datetime_index(incoming)[list(_PRICE_COLS)]
     if incoming.empty:
-        return existing
-    ex = existing.copy()
-    ex.index = pd.DatetimeIndex(pd.to_datetime(ex.index)).tz_localize(None).normalize()
-    ex = ex[list(_PRICE_COLS)]
-    merged = pd.concat([ex, incoming], axis=0)
+        return _normalize_datetime_index(existing)[list(_PRICE_COLS)]
+    ex = _normalize_datetime_index(existing)[list(_PRICE_COLS)]
+    inc = _normalize_datetime_index(incoming)[list(_PRICE_COLS)]
+    merged = pd.concat([ex, inc], axis=0)
     return merged.loc[~merged.index.duplicated(keep="last")].sort_index()
 
 
@@ -243,10 +257,21 @@ async def _resolve_symbol_bars(  # noqa: PLR0913
         incoming = await asyncio.to_thread(fetch_db, sym, start_date, target_end)
         return incoming, "ohlcv-db", krx_blocked
 
-    await KRX_GATE.acquire()
     try:
+        await KRX_GATE.acquire()
         raw = await asyncio.to_thread(_fetch_pykrx_sync, sym, start_date, target_end)
-        return _normalize_pykrx_frame(raw), "pykrx", False
+        norm = _normalize_pykrx_frame(raw)
+        if norm.empty and fallback_to_ohlcv_db:
+            logger.warning("pykrx returned empty for %s; trying OHLCV_DB fallback", sym)
+            incoming = await asyncio.to_thread(fetch_db, sym, start_date, target_end)
+            return incoming, "ohlcv-db", False
+        return norm, "pykrx", False
+    except KrxBlockedError:
+        if not fallback_to_ohlcv_db:
+            raise
+        logger.warning("KRX gate blocked on %s; switching remaining to OHLCV_DB", sym)
+        incoming = await asyncio.to_thread(fetch_db, sym, start_date, target_end)
+        return incoming, "ohlcv-db", True
     except Exception as exc:
         if is_block_error(exc):
             KRX_GATE.record_block()
@@ -384,7 +409,7 @@ async def refresh_ohlcv_cache(  # noqa: PLR0913, PLR0915
                 fail_syms.append(sym)
                 continue
 
-            if used_source == "ohlcv-db" and incoming.empty:
+            if incoming.empty:
                 _record_empty_db_result(sym, existing, skipped_halted, fail_syms)
                 continue
 
