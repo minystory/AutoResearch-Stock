@@ -79,6 +79,19 @@ class Order:
     krx_fwdg_ord_orgno: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class Quote:
+    """단일 종목 실시간 시세/시가/상하한가 스냅샷."""
+
+    code: str
+    current_price: int
+    open_price: int
+    prev_close: int
+    upper_limit: int = 0
+    lower_limit: int = 0
+    volume: int = 0
+
+
 class BrokerAdapter(Protocol):
     """Protocol that all broker implementations must satisfy.
 

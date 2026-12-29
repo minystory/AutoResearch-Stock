@@ -61,10 +61,14 @@ from trading_engine.strategy_def.loader import (
 )
 from trading_engine.strategy_def.schemas import CciTuningParameters, StrategyDefinition
 
-from src.broker.base import OrderResult, OrderSide, OrderStatusKind
+from src.broker.base import Order, OrderResult, OrderSide, OrderStatusKind
+from src.executor.circuit_breaker import CircuitBreaker, HaltingReason
+from src.executor.idempotency import IdempotencyGuard
+from src.executor.kill_switch import KillSwitch
 from src.executor.order_store import OrderStore, PositionMeta, StoredOrderState
 from src.executor.scheduler import ExecutionScheduler
 from src.executor.v2_strategy_adapter import (
+    AdapterDecision,
     V2StrategyAdapter,
     canonical_entry_timestamp,
     enforce_real_account_safety,
@@ -1370,4 +1374,433 @@ class TestCrossStageLinkageFixes:
         )
         assert blocked.action == SignalAction.HOLD
         assert blocked.reason == "stop_lockout"
+
+
+class TestPhaseL1LiveSafetyAndFillSync:
+    @staticmethod
+    def _defn() -> StrategyDefinition:
+        return strategy_definition_from_dict(
+            {
+                "strategy_id": "phase_l1_live",
+                "version": "1.0.0",
+                "strategy_kind": "breakout",
+                "cci_tuning": {"stop_lockout_bars": 5},
+                "execution": {
+                    "round_to_krx_tick": True,
+                    "slippage_cap_pct": 0.005,
+                    "etf_symbols": ["102110"],
+                },
+                "exit": {
+                    "atr_stop_mult": 2.5,
+                    "max_stop_loss_pct": 0.15,
+                    "use_dist_day_stop": True,
+                    "tp1_sell_ratio": 0.5,
+                    "tp1_trigger_pct": 0.08,
+                    "defer_tp1_latch": True,
+                },
+            }
+        )
+
+    @pytest.mark.asyncio
+    async def test_safety_gates_and_write_ahead_pending(self, tmp_path: Path) -> None:
+        """KillSwitch/CircuitBreaker/Idempotency 차단 및 예외 시 Write-Ahead PENDING 보존."""
+        defn = self._defn()
+        t0 = datetime(2023, 5, 2, 9, 0, tzinfo=UTC)
+        ks = KillSwitch(flag_path=tmp_path / ".halt_trading", env_var="TEST_L1_KS_NONE")
+        cb = CircuitBreaker()
+        idem = IdempotencyGuard(db_path=tmp_path / "idem.db", fail_closed=True)
+        store = OrderStore(tmp_path / "l1_gate.db")
+        broker = AsyncMock()
+        broker.is_paper = True
+        broker.place_buy_order = AsyncMock(
+            return_value=OrderResult(
+                "KIS-OK", "005930", OrderSide.BUY, 10, 10050, OrderStatusKind.PENDING
+            )
+        )
+        broker.place_sell_order = AsyncMock(
+            return_value=OrderResult(
+                "KIS-S", "005930", OrderSide.SELL, 10, 9950, OrderStatusKind.PENDING
+            )
+        )
+        adapter = V2StrategyAdapter(
+            defn,
+            order_store=store,
+            bridge=LiveExecutionBridge.from_definition(broker, defn),
+            broker=broker,
+            account_type_override="paper",
+            kill_switch=ks,
+            breaker=cb,
+            idempotency=idem,
+        )
+        buy_dec = AdapterDecision(
+            symbol="005930",
+            as_of=t0.date(),
+            action=SignalAction.BUY,
+            reason="entry",
+            market_state=MarketState.TREND_UP,
+            intent=OrderIntent("int-b1", "005930", Side.BUY, Decimal("10")),
+            reference_price=Decimal("10000"),
+            sector="IT",
+            entry_atr_pct=0.03,
+        )
+        sell_dec = AdapterDecision(
+            symbol="005930",
+            as_of=t0.date(),
+            action=SignalAction.SELL,
+            reason="dist_day_stop: body=-3.0%",
+            market_state=MarketState.TREND_UP,
+            intent=OrderIntent("int-s1", "005930", Side.SELL, Decimal("10")),
+            triggers_stop_lockout=True,
+            reference_price=Decimal("10000"),
+        )
+
+        # 1) KillSwitch 활성 시 BUY 차단, SELL 허용
+        ks.trigger("manual halt")
+        ks_buy = await adapter.submit_decision(buy_dec, ts=t0)
+        assert ks_buy is not None and ks_buy.status == LiveOrderStatus.REJECTED
+        assert ks_buy.message.startswith("kill_switch_active:")
+        assert broker.place_buy_order.call_count == 0
+        ks_sell = await adapter.submit_decision(sell_dec, ts=t0)
+        assert ks_sell is not None and ks_sell.status == LiveOrderStatus.PENDING
+        assert broker.place_sell_order.call_count == 1
+        ks.reset(approved=True)
+
+        # 2) CircuitBreaker 트립 시 BUY 차단
+        cb.trip(HaltingReason.DAILY_LOSS_LIMIT, on_date=t0.date())
+        cb_buy = await adapter.submit_decision(buy_dec, ts=t0)
+        assert cb_buy is not None and cb_buy.status == LiveOrderStatus.REJECTED
+        assert cb_buy.message.startswith("circuit_breaker_tripped:")
+        assert broker.place_buy_order.call_count == 0
+        cb.reset()
+
+        # 3) 첫 BUY 성공 후 동일 키 중복 BUY 차단
+        ok_buy = await adapter.submit_decision(buy_dec, ts=t0)
+        assert ok_buy is not None and ok_buy.status == LiveOrderStatus.PENDING
+        assert broker.place_buy_order.call_count == 1
+        dup_buy = await adapter.submit_decision(buy_dec, ts=t0)
+        assert dup_buy is not None and dup_buy.status == LiveOrderStatus.REJECTED
+        assert dup_buy.message == "duplicate_order_blocked"
+        assert broker.place_buy_order.call_count == 1
+
+        # 4) 브로커 네트워크 예외 발생 시 사전 기록된 Write-Ahead PENDING 주문 보존
+        broker.place_buy_order = AsyncMock(side_effect=OSError("net timeout"))
+        wal_dec = AdapterDecision(
+            symbol="000660",
+            as_of=t0.date(),
+            action=SignalAction.BUY,
+            reason="entry",
+            market_state=MarketState.TREND_UP,
+            intent=OrderIntent("int-wal", "000660", Side.BUY, Decimal("5")),
+            reference_price=Decimal("20000"),
+        )
+        with pytest.raises(OSError, match="net timeout"):
+            await adapter.submit_decision(wal_dec, ts=t0)
+        wal_ord = store.get_order("int-wal")
+        assert wal_ord is not None and wal_ord.state == StoredOrderState.PENDING
+
+    @pytest.mark.asyncio
+    async def test_async_pending_fill_sync_position_meta_tp1_and_krx_holiday_lockout(
+        self, tmp_path: Path
+    ) -> None:
+        """PENDING -> PARTIAL -> FILLED 동기화, TP1 래치, 어린이날 제외 5거래일 락아웃."""
+        defn = self._defn()
+        t0 = datetime(2023, 5, 2, 9, 0, tzinfo=UTC)
+        store = OrderStore(tmp_path / "l1_sync.db")
+        broker = AsyncMock()
+        broker.is_paper = True
+        broker.place_buy_order = AsyncMock(
+            return_value=OrderResult(
+                "KIS-B1", "005930", OrderSide.BUY, 100, 10050, OrderStatusKind.PENDING
+            )
+        )
+        broker.place_sell_order = AsyncMock(
+            side_effect=[
+                OrderResult(
+                    "KIS-TP1", "005930", OrderSide.SELL, 50, 10800, OrderStatusKind.PENDING
+                ),
+                OrderResult(
+                    "KIS-SL", "005930", OrderSide.SELL, 50, 9600, OrderStatusKind.PENDING
+                ),
+            ]
+        )
+        adapter = V2StrategyAdapter(
+            defn,
+            order_store=store,
+            bridge=LiveExecutionBridge.from_definition(broker, defn),
+            broker=broker,
+            account_type_override="paper",
+        )
+        buy_dec = AdapterDecision(
+            symbol="005930",
+            as_of=t0.date(),
+            action=SignalAction.BUY,
+            reason="entry",
+            market_state=MarketState.TREND_UP,
+            intent=OrderIntent("int-b1", "005930", Side.BUY, Decimal("100")),
+            reference_price=Decimal("10000"),
+            sector="IT",
+            entry_atr_pct=0.03,
+        )
+        sub = await adapter.submit_decision(buy_dec, ts=t0, sync_fill=False)
+        assert sub is not None and sub.status == LiveOrderStatus.PENDING
+        bound = store.get_order("KIS-B1")
+        assert bound is not None and bound.state == StoredOrderState.SUBMITTED
+        assert store.get_position_meta("005930") is None
+
+        # 1회차 PARTIAL(40) -> 2회차 FILLED(100): 누적 140이 아닌 정확히 100주
+        broker.get_today_orders = AsyncMock(
+            side_effect=[
+                [
+                    Order(
+                        "KIS-B1", "005930", OrderSide.BUY, 100, 10000,
+                        filled_quantity=40, status=OrderStatusKind.PARTIAL, created_at=t0,
+                    )
+                ],
+                [
+                    Order(
+                        "KIS-B1", "005930", OrderSide.BUY, 100, 10000,
+                        filled_quantity=100, status=OrderStatusKind.FILLED, created_at=t0,
+                    )
+                ],
+            ]
+        )
+        done_b = await adapter.sync_and_finalize_order(
+            buy_dec,
+            order_id="KIS-B1",
+            submitted_qty=100,
+            limit_price=10050,
+            poll_attempts=2,
+            ts=t0,
+        )
+        assert done_b.status == LiveOrderStatus.FILLED
+        expected_buy_qty = 100
+        expected_rem_qty = 50
+        meta = store.get_position_meta("005930")
+        assert meta is not None
+        assert meta.quantity == expected_buy_qty
+        assert meta.entry_date == t0.date()
+        assert meta.sector == "IT"
+        assert meta.entry_atr_pct == pytest.approx(0.03)
+
+        # TP1 상태 초기화 후 부분 매도(50주) 체결 동기화 -> tp1_taken=True, 락아웃 없음
+        adapter._strategy.exit_policy.restore_trail_state(  # noqa: SLF001
+            "005930",
+            entry_key=canonical_entry_timestamp(t0.date()),
+            peak_close=10900.0,
+            tp1_taken=False,
+            trail_level=10200.0,
+        )
+        tp1_dec = AdapterDecision(
+            symbol="005930",
+            as_of=t0.date(),
+            action=SignalAction.SELL,
+            reason="profit_tp1_partial: pnl=9.00%",
+            market_state=MarketState.TREND_UP,
+            intent=OrderIntent("int-tp1", "005930", Side.SELL, Decimal("50")),
+            sell_ratio=0.5,
+            is_tp1_partial=True,
+            reference_price=Decimal("10850"),
+        )
+        broker.get_today_orders = AsyncMock(
+            return_value=[
+                Order(
+                    "KIS-TP1", "005930", OrderSide.SELL, 50, 10800,
+                    filled_quantity=50, status=OrderStatusKind.FILLED, created_at=t0,
+                )
+            ]
+        )
+        done_tp1 = await adapter.submit_decision(tp1_dec, ts=t0, sync_fill=True, poll_attempts=1)
+        assert done_tp1 is not None and done_tp1.status == LiveOrderStatus.FILLED
+        meta_after_tp1 = store.get_position_meta("005930")
+        assert meta_after_tp1 is not None
+        assert meta_after_tp1.quantity == expected_rem_qty
+        assert meta_after_tp1.tp1_taken is True
+        st = adapter._strategy.exit_policy.get_trail_state("005930")  # noqa: SLF001
+        assert st is not None and st[2] is True
+        assert "005930" not in store.list_active_lockouts(t0.date())
+
+        # dist_day_stop 전량 매도(50주, 2023-05-02): 메타 삭제 + 어린이날 제외 5거래일(05-10)
+        sl_dec = AdapterDecision(
+            symbol="005930",
+            as_of=t0.date(),
+            action=SignalAction.SELL,
+            reason="dist_day_stop: body=-3.0%",
+            market_state=MarketState.TREND_UP,
+            intent=OrderIntent("int-sl", "005930", Side.SELL, Decimal("50")),
+            triggers_stop_lockout=True,
+            reference_price=Decimal("9600"),
+        )
+        broker.get_today_orders = AsyncMock(
+            return_value=[
+                Order(
+                    "KIS-SL", "005930", OrderSide.SELL, 50, 9600,
+                    filled_quantity=50, status=OrderStatusKind.FILLED, created_at=t0,
+                )
+            ]
+        )
+        done_sl = await adapter.submit_decision(sl_dec, ts=t0, sync_fill=True, poll_attempts=1)
+        assert done_sl is not None and done_sl.status == LiveOrderStatus.FILLED
+        assert store.get_position_meta("005930") is None
+        assert "005930" in store.list_active_lockouts(date(2023, 5, 9))
+        assert "005930" not in store.list_active_lockouts(date(2023, 5, 10))
+
+    @pytest.mark.asyncio
+    async def test_unfilled_stop_sell_reprices_and_finalizes_store(self, tmp_path: Path) -> None:
+        """손절 SELL 미체결 시 정정·재호가(cancel_and_reprice_sell)로 체결 확정 및 장부 정리."""
+        defn = self._defn()
+        t0 = datetime(2023, 5, 2, 9, 0, tzinfo=UTC)
+        store = OrderStore(tmp_path / "l1_reprice.db")
+        store.set_position_meta(PositionMeta("005930", t0.date(), "IT", 10_000, 50))
+        store.create_order(
+            order_id="KIS-SL1",
+            code="005930",
+            side=OrderSide.SELL,
+            quantity=50,
+            price=9600,
+            state=StoredOrderState.SUBMITTED,
+        )
+        broker = AsyncMock()
+        broker.is_paper = True
+        broker.get_today_orders = AsyncMock(
+            return_value=[
+                Order(
+                    "KIS-SL1", "005930", OrderSide.SELL, 50, 9600,
+                    filled_quantity=0, status=OrderStatusKind.PENDING, created_at=t0,
+                )
+            ]
+        )
+        broker.cancel_order = AsyncMock(return_value=True)
+        broker.place_sell_order = AsyncMock(
+            return_value=OrderResult(
+                "KIS-SL2", "005930", OrderSide.SELL, 50, 9550, OrderStatusKind.FILLED
+            )
+        )
+        adapter = V2StrategyAdapter(
+            defn,
+            order_store=store,
+            bridge=LiveExecutionBridge.from_definition(broker, defn),
+            broker=broker,
+            account_type_override="paper",
+        )
+        sl_dec = AdapterDecision(
+            symbol="005930",
+            as_of=t0.date(),
+            action=SignalAction.SELL,
+            reason="atr_stop: pnl=-8.0%",
+            market_state=MarketState.TREND_UP,
+            intent=OrderIntent("int-sl1", "005930", Side.SELL, Decimal("50")),
+            triggers_stop_lockout=True,
+            reference_price=Decimal("9600"),
+        )
+        out = await adapter.sync_and_finalize_order(
+            sl_dec,
+            order_id="KIS-SL1",
+            submitted_qty=50,
+            limit_price=9600,
+            poll_attempts=1,
+            enable_stop_reprice=True,
+            ts=t0,
+        )
+        assert out.status == LiveOrderStatus.FILLED
+        assert out.broker_order_id == "KIS-SL2"
+        old_ord = store.get_order("KIS-SL1")
+        new_ord = store.get_order("KIS-SL2")
+        assert old_ord is not None and old_ord.state == StoredOrderState.CANCELLED
+        assert new_ord is not None and new_ord.state == StoredOrderState.FILLED
+        assert store.get_position_meta("005930") is None
+        assert "005930" in store.list_active_lockouts(date(2023, 5, 9))
+
+    @pytest.mark.asyncio
+    async def test_scheduler_submit_v2_decisions_executes_sells_before_buys_and_respects_breaker(
+        self, tmp_path: Path
+    ) -> None:
+        """submit_v2_decisions는 SELL 우선 실행 및 breaker 발동 시 BUY 차단을 보장한다."""
+        defn = self._defn()
+        t0 = datetime(2023, 5, 2, 9, 0, tzinfo=UTC)
+        call_order: list[str] = []
+        broker = AsyncMock()
+        broker.is_paper = True
+
+        buy_seq = 0
+        sell_seq = 0
+
+        async def _fake_buy(code: str, qty: int, price: int | None = None) -> OrderResult:
+            nonlocal buy_seq
+            buy_seq += 1
+            call_order.append(f"BUY:{code}")
+            return OrderResult(
+                f"B{buy_seq}", code, OrderSide.BUY, qty, price, OrderStatusKind.FILLED
+            )
+
+        async def _fake_sell(code: str, qty: int, price: int | None = None) -> OrderResult:
+            nonlocal sell_seq
+            sell_seq += 1
+            call_order.append(f"SELL:{code}")
+            return OrderResult(
+                f"S{sell_seq}", code, OrderSide.SELL, qty, price, OrderStatusKind.FILLED
+            )
+
+        broker.place_buy_order = AsyncMock(side_effect=_fake_buy)
+        broker.place_sell_order = AsyncMock(side_effect=_fake_sell)
+        store = OrderStore(tmp_path / "sched_ord.db")
+        cb = CircuitBreaker()
+        adapter = V2StrategyAdapter(
+            defn,
+            order_store=store,
+            bridge=LiveExecutionBridge.from_definition(broker, defn),
+            broker=broker,
+            account_type_override="paper",
+            breaker=cb,
+        )
+        sched = ExecutionScheduler(
+            PortfolioManager(broker),
+            broker,
+            breaker=cb,
+            order_store=store,
+            v2_adapter=adapter,
+            account_type_override="paper",
+        )
+        buy_dec = AdapterDecision(
+            symbol="000660",
+            as_of=t0.date(),
+            action=SignalAction.BUY,
+            reason="entry",
+            market_state=MarketState.TREND_UP,
+            intent=OrderIntent("int-sb", "000660", Side.BUY, Decimal("5")),
+            reference_price=Decimal("20000"),
+        )
+        sell_dec = AdapterDecision(
+            symbol="005930",
+            as_of=t0.date(),
+            action=SignalAction.SELL,
+            reason="exit",
+            market_state=MarketState.TREND_UP,
+            intent=OrderIntent("int-ss", "005930", Side.SELL, Decimal("5")),
+            reference_price=Decimal("10000"),
+        )
+        await sched.submit_v2_decisions([buy_dec, sell_dec], ts=t0)
+        assert call_order == ["SELL:005930", "BUY:000660"]
+
+        call_order.clear()
+        cb.trip(HaltingReason.DAILY_LOSS_LIMIT, on_date=t0.date())
+        buy_dec_2 = AdapterDecision(
+            symbol="000660",
+            as_of=t0.date(),
+            action=SignalAction.BUY,
+            reason="entry",
+            market_state=MarketState.TREND_UP,
+            intent=OrderIntent("int-sb-2", "000660", Side.BUY, Decimal("5")),
+            reference_price=Decimal("20000"),
+        )
+        sell_dec_2 = AdapterDecision(
+            symbol="005930",
+            as_of=t0.date(),
+            action=SignalAction.SELL,
+            reason="exit",
+            market_state=MarketState.TREND_UP,
+            intent=OrderIntent("int-ss-2", "005930", Side.SELL, Decimal("5")),
+            reference_price=Decimal("10000"),
+        )
+        await sched.submit_v2_decisions([buy_dec_2, sell_dec_2], ts=t0)
+        assert call_order == ["SELL:005930"]
 

@@ -10,7 +10,7 @@ import contextlib
 import logging
 import sqlite3
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -115,6 +115,26 @@ class PositionMeta:
     supertrend_level: float | None = None
 
 
+@dataclass(frozen=True)
+class StoredV2Decision:
+    """장마감 평가 후 익일 시가 집행을 위해 영속 저장하는 V2 대기 결정."""
+
+    intent_order_id: str
+    symbol: str
+    as_of: date
+    side: OrderSide
+    quantity: int
+    reference_price: int
+    reason: str
+    market_state: str
+    sell_ratio: float = 1.0
+    is_tp1_partial: bool = False
+    triggers_stop_lockout: bool = False
+    sector: str = ""
+    entry_atr_pct: float | None = None
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+
 class OrderStore:
     """SQLite 기반 영속 주문/신호/포지션 진입일 저장소."""
 
@@ -188,6 +208,23 @@ class OrderStore:
                     reason TEXT NOT NULL DEFAULT '',
                     updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS v2_pending_decisions (
+                    symbol TEXT NOT NULL,
+                    side TEXT NOT NULL,
+                    intent_order_id TEXT NOT NULL,
+                    as_of TEXT NOT NULL,
+                    quantity INTEGER NOT NULL,
+                    reference_price INTEGER NOT NULL,
+                    reason TEXT NOT NULL,
+                    market_state TEXT NOT NULL,
+                    sell_ratio REAL NOT NULL DEFAULT 1.0,
+                    is_tp1_partial INTEGER NOT NULL DEFAULT 0,
+                    triggers_stop_lockout INTEGER NOT NULL DEFAULT 0,
+                    sector TEXT NOT NULL DEFAULT '',
+                    entry_atr_pct REAL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (symbol, side)
+                );
                 """
             )
             existing_cols = {
@@ -254,6 +291,64 @@ class OrderStore:
         with self._connection() as conn:
             conn.execute("DELETE FROM signal_queue")
 
+    # ── V2 대기 결정 영속 큐 관리 (Phase L3) ──────────────────────────
+
+    def upsert_v2_decision(self, decision: StoredV2Decision) -> None:
+        """V2 대기 결정을 (symbol, side) 키로 영속 저장 또는 갱신한다."""
+        with self._connection() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO v2_pending_decisions
+                    (symbol, side, intent_order_id, as_of, quantity, reference_price,
+                     reason, market_state, sell_ratio, is_tp1_partial,
+                     triggers_stop_lockout, sector, entry_atr_pct, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    decision.symbol,
+                    decision.side.value,
+                    decision.intent_order_id,
+                    decision.as_of.isoformat(),
+                    decision.quantity,
+                    decision.reference_price,
+                    decision.reason,
+                    decision.market_state,
+                    decision.sell_ratio,
+                    int(decision.is_tp1_partial),
+                    int(decision.triggers_stop_lockout),
+                    decision.sector,
+                    decision.entry_atr_pct,
+                    decision.created_at.isoformat(),
+                ),
+            )
+
+    def list_v2_decisions(self) -> list[StoredV2Decision]:
+        """영속 V2 대기 결정을 SELL 우선, 종목코드 오름차순으로 반환한다."""
+        with self._connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT symbol, side, intent_order_id, as_of, quantity, reference_price,
+                       reason, market_state, sell_ratio, is_tp1_partial,
+                       triggers_stop_lockout, sector, entry_atr_pct, created_at
+                FROM v2_pending_decisions
+                ORDER BY CASE WHEN side = 'SELL' THEN 0 ELSE 1 END, symbol ASC
+                """
+            ).fetchall()
+        return [_row_to_v2_decision(r) for r in rows]
+
+    def remove_v2_decision(self, symbol: str, side: OrderSide) -> None:
+        """지정된 (symbol, side) V2 대기 결정을 큐에서 삭제한다."""
+        with self._connection() as conn:
+            conn.execute(
+                "DELETE FROM v2_pending_decisions WHERE symbol = ? AND side = ?",
+                (symbol, side.value),
+            )
+
+    def clear_v2_decisions(self) -> None:
+        """V2 대기 결정 큐를 전체 삭제한다."""
+        with self._connection() as conn:
+            conn.execute("DELETE FROM v2_pending_decisions")
+
     # ── 주문 상태 머신 영속 관리 ──────────────────────────────────────
 
     def create_order(  # noqa: PLR0913
@@ -286,6 +381,55 @@ class OrderStore:
             quantity=quantity,
             filled_quantity=0,
             price=price,
+            state=state,
+            updated_at=now,
+        )
+
+    def bind_broker_order(
+        self,
+        intent_order_id: str,
+        *,
+        broker_order_id: str,
+        price: int | None = None,
+        state: StoredOrderState = StoredOrderState.SUBMITTED,
+    ) -> StoredOrder:
+        """사전 기록된 PENDING 주문에 브로커 주문번호를 원자적으로 바인딩한다."""
+        now = datetime.now(UTC)
+        target_id = broker_order_id or intent_order_id
+        with self._connection(immediate=True) as conn:
+            row = conn.execute(
+                "SELECT order_id, code, side, quantity, filled_quantity, price, state "
+                "FROM orders WHERE order_id = ?",
+                (intent_order_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"Unknown order_id: {intent_order_id}")
+            current_state = StoredOrderState(str(row["state"]))
+            if current_state != StoredOrderState.PENDING:
+                raise InvalidOrderTransitionError(
+                    f"bind_broker_order requires PENDING for {intent_order_id}: {current_state}"
+                )
+            if state not in _ALLOWED_TRANSITIONS[current_state]:
+                raise InvalidOrderTransitionError(
+                    f"Invalid transition for {intent_order_id}: {current_state} -> {state}"
+                )
+            next_price = (
+                price
+                if price is not None
+                else (int(row["price"]) if row["price"] is not None else None)
+            )
+            conn.execute(
+                "UPDATE orders SET order_id = ?, price = ?, state = ?, updated_at = ? "
+                "WHERE order_id = ?",
+                (target_id, next_price, state.value, now.isoformat(), intent_order_id),
+            )
+        return StoredOrder(
+            order_id=target_id,
+            code=str(row["code"]),
+            side=OrderSide(str(row["side"])),
+            quantity=int(row["quantity"]),
+            filled_quantity=int(row["filled_quantity"]),
+            price=next_price,
             state=state,
             updated_at=now,
         )
@@ -451,6 +595,136 @@ class OrderStore:
         with self._connection() as conn:
             conn.execute("DELETE FROM position_meta WHERE code = ?", (code,))
 
+    def record_buy_fill(  # noqa: PLR0913
+        self,
+        code: str,
+        *,
+        entry_date: date,
+        fill_qty: int,
+        fill_price: int,
+        sector: str = "",
+        entry_atr_pct: float | None = None,
+    ) -> PositionMeta:
+        """매수 체결 증분을 position_meta에 원자적으로 반영한다(가중 평균단가·수량 누적)."""
+        if fill_qty <= 0:
+            raise ValueError(f"fill_qty must be positive: {fill_qty}")
+        now = datetime.now(UTC).isoformat()
+        with self._connection(immediate=True) as conn:
+            row = conn.execute(
+                "SELECT code, entry_date, sector, avg_price, quantity, "
+                "peak_close, tp1_taken, trail_level, entry_atr_pct, supertrend_level "
+                "FROM position_meta WHERE code = ?",
+                (code,),
+            ).fetchone()
+            if row is None:
+                meta = PositionMeta(
+                    code=code,
+                    entry_date=entry_date,
+                    sector=sector,
+                    avg_price=fill_price,
+                    quantity=fill_qty,
+                    peak_close=float(fill_price),
+                    tp1_taken=False,
+                    trail_level=None,
+                    entry_atr_pct=entry_atr_pct,
+                    supertrend_level=None,
+                )
+                conn.execute(
+                    """
+                    INSERT INTO position_meta
+                        (code, entry_date, sector, avg_price, quantity, updated_at,
+                         peak_close, tp1_taken, trail_level, entry_atr_pct, supertrend_level)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, NULL)
+                    """,
+                    (
+                        meta.code,
+                        meta.entry_date.isoformat(),
+                        meta.sector,
+                        meta.avg_price,
+                        meta.quantity,
+                        now,
+                        meta.peak_close,
+                        meta.entry_atr_pct,
+                    ),
+                )
+                return meta
+            old_qty = int(row["quantity"])
+            old_avg = int(row["avg_price"])
+            old_peak = float(row["peak_close"] or 0.0)
+            old_sector = str(row["sector"])
+            old_atr = float(row["entry_atr_pct"]) if row["entry_atr_pct"] is not None else None
+            new_qty = old_qty + fill_qty
+            new_avg = (old_qty * old_avg + fill_qty * fill_price) // new_qty
+            new_peak = max(old_peak, float(fill_price))
+            eff_sector = old_sector or sector
+            eff_atr = old_atr if old_atr is not None else entry_atr_pct
+            conn.execute(
+                """
+                UPDATE position_meta
+                SET sector = ?, avg_price = ?, quantity = ?, peak_close = ?,
+                    entry_atr_pct = ?, updated_at = ?
+                WHERE code = ?
+                """,
+                (eff_sector, new_avg, new_qty, new_peak, eff_atr, now, code),
+            )
+            return PositionMeta(
+                code=code,
+                entry_date=date.fromisoformat(str(row["entry_date"])),
+                sector=eff_sector,
+                avg_price=new_avg,
+                quantity=new_qty,
+                peak_close=new_peak,
+                tp1_taken=bool(row["tp1_taken"]),
+                trail_level=float(row["trail_level"]) if row["trail_level"] is not None else None,
+                entry_atr_pct=eff_atr,
+                supertrend_level=(
+                    float(row["supertrend_level"])
+                    if row["supertrend_level"] is not None
+                    else None
+                ),
+            )
+
+    def record_sell_fill(self, code: str, *, filled_qty: int) -> PositionMeta | None:
+        """매도 체결 증분을 차감하고 전량 청산 시 position_meta 행을 삭제한다."""
+        if filled_qty <= 0:
+            return self.get_position_meta(code)
+        now = datetime.now(UTC).isoformat()
+        with self._connection(immediate=True) as conn:
+            row = conn.execute(
+                "SELECT code, entry_date, sector, avg_price, quantity, "
+                "peak_close, tp1_taken, trail_level, entry_atr_pct, supertrend_level "
+                "FROM position_meta WHERE code = ?",
+                (code,),
+            ).fetchone()
+            if row is None:
+                return None
+            remaining = max(0, int(row["quantity"]) - filled_qty)
+            if remaining == 0:
+                conn.execute("DELETE FROM position_meta WHERE code = ?", (code,))
+                return None
+            conn.execute(
+                "UPDATE position_meta SET quantity = ?, updated_at = ? WHERE code = ?",
+                (remaining, now, code),
+            )
+            return PositionMeta(
+                code=code,
+                entry_date=date.fromisoformat(str(row["entry_date"])),
+                sector=str(row["sector"]),
+                avg_price=int(row["avg_price"]),
+                quantity=remaining,
+                peak_close=float(row["peak_close"] or 0.0),
+                tp1_taken=bool(row["tp1_taken"]),
+                trail_level=float(row["trail_level"]) if row["trail_level"] is not None else None,
+                entry_atr_pct=(
+                    float(row["entry_atr_pct"]) if row["entry_atr_pct"] is not None else None
+                ),
+                supertrend_level=(
+                    float(row["supertrend_level"])
+                    if row["supertrend_level"] is not None
+                    else None
+                ),
+            )
+
     def list_position_metas(self) -> list[PositionMeta]:
         """영속 저장된 전체 포지션 메타데이터를 반환한다."""
         with self._connection() as conn:
@@ -546,4 +820,23 @@ def _row_to_order(row: sqlite3.Row) -> StoredOrder:
         price=int(row["price"]) if row["price"] is not None else None,
         state=StoredOrderState(str(row["state"])),
         updated_at=datetime.fromisoformat(str(row["updated_at"])),
+    )
+
+
+def _row_to_v2_decision(row: sqlite3.Row) -> StoredV2Decision:
+    return StoredV2Decision(
+        intent_order_id=str(row["intent_order_id"]),
+        symbol=str(row["symbol"]),
+        as_of=date.fromisoformat(str(row["as_of"])),
+        side=OrderSide(str(row["side"])),
+        quantity=int(row["quantity"]),
+        reference_price=int(row["reference_price"]),
+        reason=str(row["reason"]),
+        market_state=str(row["market_state"]),
+        sell_ratio=float(row["sell_ratio"]),
+        is_tp1_partial=bool(row["is_tp1_partial"]),
+        triggers_stop_lockout=bool(row["triggers_stop_lockout"]),
+        sector=str(row["sector"]),
+        entry_atr_pct=float(row["entry_atr_pct"]) if row["entry_atr_pct"] is not None else None,
+        created_at=datetime.fromisoformat(str(row["created_at"])),
     )

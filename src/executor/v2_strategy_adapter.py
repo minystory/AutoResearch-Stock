@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
-from decimal import Decimal
-from typing import Protocol
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from typing import Protocol, cast
 
+import holidays
 import pandas as pd
 from trading_engine.backtest.rebalance import (
     RebalanceConfig,
@@ -31,6 +32,7 @@ from trading_engine.execution.live_bridge import (
     LiveExecutionBridge,
     LiveOrderOutcome,
     LiveOrderStatus,
+    floor_share_quantity,
 )
 from trading_engine.portfolio.portfolio_snapshot import PortfolioSnapshot
 from trading_engine.portfolio.position import Position
@@ -64,8 +66,15 @@ from trading_engine.strategy_def.loader import (
 )
 from trading_engine.strategy_def.schemas import StrategyDefinition
 
+from src.broker.base import BrokerAdapter, Quote
+from src.broker.base import OrderSide as BrokerOrderSide
+from src.broker.base import Position as BrokerPosition
 from src.core.settings import get_settings
+from src.executor.circuit_breaker import CircuitBreaker
+from src.executor.idempotency import IdempotencyGuard, OrderKey
+from src.executor.kill_switch import KillSwitch
 from src.executor.order_store import OrderStore, StoredOrderState
+from src.executor.stop_retry import cancel_and_reprice_sell
 from src.regime.core_regime import CoreRegimeConfig, EngineRegime, evaluate_series
 
 logger = logging.getLogger("autoresearchstock.executor.v2_adapter")
@@ -139,15 +148,69 @@ def map_engine_regime_to_market_state(state: EngineRegime) -> MarketState:
     return MarketState.UNKNOWN
 
 
-def _add_weekdays(start: date, trading_days: int) -> date:
-    """주말을 제외한 거래일(월~금) 기준 재진입 락아웃 만료일을 계산한다."""
+def is_krx_trading_day(day: date) -> bool:
+    """주말 및 대한민국 공휴일을 제외한 KRX 거래일 여부를 반환한다."""
+    weekday_count = 5
+    if day.weekday() >= weekday_count:
+        return False
+    kr_holidays = holidays.country_holidays("KR", years={day.year})
+    return day not in kr_holidays
+
+
+def _add_krx_trading_days(start: date, trading_days: int) -> date:
+    """주말 및 KRX 공휴일(holidays KR)을 제외한 거래일 기준 재진입 락아웃 만료일."""
     cur = start
     remaining = max(0, trading_days)
+    loaded_years = {start.year, start.year + 1}
+    kr_holidays = holidays.country_holidays("KR", years=loaded_years)
     while remaining > 0:
         cur = cur + timedelta(days=1)
-        if cur.weekday() < 5:  # noqa: PLR2004
+        if cur.year not in loaded_years:
+            loaded_years.add(cur.year)
+            kr_holidays = holidays.country_holidays("KR", years=loaded_years)
+        if cur.weekday() < 5 and cur not in kr_holidays:  # noqa: PLR2004
             remaining -= 1
     return cur
+
+
+@dataclass(frozen=True)
+class SymbolEvalInput:
+    """다종목 배치 평가 시 개별 종목 입력 스냅샷."""
+
+    symbol: str
+    features: dict[str, object]
+    current_price: float
+    position_qty: Decimal = Decimal("0")
+    entry_price: float = 0.0
+    entry_timestamp: datetime | None = None
+    bars_since_entry: int = 0
+    adtv_20: float | None = None
+    atr_pct: float | None = None
+    sector: str = ""
+
+
+@dataclass(frozen=True)
+class BatchEvalRequest:
+    """다종목 배치 예약 평가 요청 파라미터 객체."""
+
+    ts: datetime
+    market_state: MarketState
+    forced_reduce_pct: float
+    exposure_scale: float
+    equity: Decimal
+    cash: Decimal
+    current_total_exposure: Decimal | None = None
+    ranked_symbols: Sequence[str] = ()
+    items: Mapping[str, SymbolEvalInput] = field(default_factory=dict)
+    allow_new_buy: bool = True
+    position_count: int | None = None
+    drawdown: Decimal = Decimal("0")
+    peak_equity: Decimal | None = None
+    sector_exposures: Mapping[str, Decimal] | None = None
+    sector_counts: Mapping[str, int] | None = None
+
+
+_OPEN_LIMIT_UP_THRESHOLD = 0.299
 
 
 @dataclass(frozen=True)
@@ -164,6 +227,8 @@ class AdapterDecision:
     is_tp1_partial: bool = False
     triggers_stop_lockout: bool = False
     reference_price: Decimal = Decimal("0")
+    sector: str = ""
+    entry_atr_pct: float | None = None
 
 
 class V2StrategyAdapter:
@@ -178,10 +243,18 @@ class V2StrategyAdapter:
         broker: object,
         allow_real_trading: bool = False,
         account_type_override: str | None = None,
+        kill_switch: KillSwitch | None = None,
+        breaker: CircuitBreaker | None = None,
+        idempotency: IdempotencyGuard | None = None,
     ) -> None:
         self._def = definition
         self._fingerprint: str = str(strategy_definition_fingerprint(definition))
-        tp1_on = definition.cci_tuning.tp1_sell_ratio is not None
+        tp1_on = (
+            definition.cci_tuning.tp1_sell_ratio is not None
+            or definition.exit.tp1_sell_ratio is not None
+            or definition.exit.use_trend_exit
+            or definition.strategy_kind in ("breakout", "quality_uptrend_rebalance")
+        )
         enforce_real_account_safety(
             broker,
             using_v2_ssot_bridge=True,
@@ -191,8 +264,12 @@ class V2StrategyAdapter:
             order_store=order_store,
             account_type_override=account_type_override,
         )
+        self._broker = broker
         self._store = order_store
         self._bridge = bridge
+        self._kill_switch = kill_switch
+        self._breaker = breaker
+        self._idempotency = idempotency
         self._strategy = create_strategy_for_definition(definition)
         self._risk = RiskManager(config=build_risk_config_from_definition(definition))
 
@@ -519,9 +596,273 @@ class V2StrategyAdapter:
                 market_state=market_state,
                 intent=intent,
                 reference_price=ref_px,
+                sector=sector,
+                entry_atr_pct=atr_pct,
             )
 
         return AdapterDecision(symbol, as_of, SignalAction.HOLD, sig.reason, market_state)
+
+    def evaluate_batch(self, req: BatchEvalRequest) -> list[AdapterDecision]:
+        """보유 청산 우선 평가 후 랭킹 순 후보에 현금·노출·섹터·일일한도를 누적 예약한다."""
+        sell_decisions: list[AdapterDecision] = []
+        buy_decisions: list[AdapterDecision] = []
+        sold_symbols: set[str] = set()
+        held_symbols = sorted(
+            sym for sym, item in req.items.items() if item.position_qty > 0
+        )
+        base_exposure = (
+            req.current_total_exposure
+            if req.current_total_exposure is not None
+            else max(Decimal("0"), req.equity - req.cash)
+        )
+        base_pos_count = (
+            req.position_count if req.position_count is not None else len(held_symbols)
+        )
+
+        # 1패스: 보유 종목 청산 평가 (유니버스 이탈 여부와 무관)
+        for sym in held_symbols:
+            item = req.items[sym]
+            dec = self.evaluate_symbol(
+                symbol=sym,
+                ts=req.ts,
+                market_state=req.market_state,
+                forced_reduce_pct=req.forced_reduce_pct,
+                exposure_scale=req.exposure_scale,
+                features=item.features,
+                current_price=item.current_price,
+                equity=req.equity,
+                cash=req.cash,
+                position_qty=item.position_qty,
+                entry_price=item.entry_price,
+                entry_timestamp=item.entry_timestamp,
+                bars_since_entry=item.bars_since_entry,
+                adtv_20=item.adtv_20,
+                atr_pct=item.atr_pct,
+                allow_new_buy=False,
+                position_count=base_pos_count,
+                sector=item.sector,
+                drawdown=req.drawdown,
+                peak_equity=req.peak_equity,
+                sector_exposures=req.sector_exposures,
+                sector_counts=req.sector_counts,
+                current_total_exposure=base_exposure,
+            )
+            if dec.action == SignalAction.SELL:
+                sell_decisions.append(dec)
+                sold_symbols.add(sym)
+
+        if not req.allow_new_buy or req.forced_reduce_pct >= 1.0:
+            return sell_decisions
+
+        # 2패스: 랭킹 순 후보 종목에 현금/노출/섹터/일일신규한도 누적 예약
+        reserved_cash = Decimal("0")
+        reserved_exposure = Decimal("0")
+        reserved_positions = 0
+        reserved_sec_exp = dict(req.sector_exposures) if req.sector_exposures is not None else {}
+        reserved_sec_cnt = dict(req.sector_counts) if req.sector_counts is not None else {}
+        daily_new_entries = 0
+        max_daily = self._def.sizing.max_daily_new_positions
+        unit_buf = Decimal("1") + Decimal(str(self._def.sizing.cost_buffer_pct))
+        seen_candidates: set[str] = set()
+
+        for sym in req.ranked_symbols:
+            if max_daily > 0 and daily_new_entries >= max_daily:
+                break
+            if sym in seen_candidates or sym in held_symbols or sym in sold_symbols:
+                continue
+            cand = req.items.get(sym)
+            if cand is None or cand.position_qty > 0:
+                continue
+            seen_candidates.add(sym)
+            eff_cash = max(Decimal("0"), req.cash - reserved_cash)
+            eff_exposure = base_exposure + reserved_exposure
+            dec = self.evaluate_symbol(
+                symbol=sym,
+                ts=req.ts,
+                market_state=req.market_state,
+                forced_reduce_pct=req.forced_reduce_pct,
+                exposure_scale=req.exposure_scale,
+                features=cand.features,
+                current_price=cand.current_price,
+                equity=req.equity,
+                cash=eff_cash,
+                position_qty=Decimal("0"),
+                adtv_20=cand.adtv_20,
+                atr_pct=cand.atr_pct,
+                allow_new_buy=True,
+                position_count=base_pos_count + reserved_positions,
+                sector=cand.sector,
+                drawdown=req.drawdown,
+                peak_equity=req.peak_equity,
+                sector_exposures=reserved_sec_exp,
+                sector_counts=reserved_sec_cnt,
+                current_total_exposure=eff_exposure,
+            )
+            if dec.action != SignalAction.BUY or dec.intent is None:
+                continue
+            buy_decisions.append(dec)
+            est_val = dec.intent.quantity * dec.reference_price
+            reserved_cash += est_val * unit_buf
+            reserved_exposure += est_val
+            reserved_positions += 1
+            sec_key = cand.sector.strip() or "UNKNOWN"
+            reserved_sec_exp[sec_key] = reserved_sec_exp.get(sec_key, Decimal("0")) + est_val
+            reserved_sec_cnt[sec_key] = reserved_sec_cnt.get(sec_key, 0) + 1
+            daily_new_entries += 1
+
+        return sell_decisions + buy_decisions
+
+    def build_gap_emergency_sell_decisions(
+        self,
+        *,
+        trade_date: date,
+        positions: Sequence[BrokerPosition],
+        quotes: Mapping[str, Quote],
+        market_state: MarketState,
+        skip_symbols: AbstractSet[str] = frozenset(),
+    ) -> list[AdapterDecision]:
+        """09:00 시가 갭하락 비상 손절 결정을 산출한다(전일 이전 진입 보유분 한정)."""
+        gap_stop_pct = self._def.sizing.gap_emergency_stop_pct
+        if gap_stop_pct is None or gap_stop_pct <= 0.0:
+            return []
+        out: list[AdapterDecision] = []
+        stop_factor = Decimal("1") - Decimal(str(gap_stop_pct))
+        for pos in positions:
+            if pos.quantity <= 0 or pos.code in skip_symbols:
+                continue
+            meta = self._store.get_position_meta(pos.code)
+            if meta is None or meta.entry_date >= trade_date:
+                continue
+            quote = quotes.get(pos.code)
+            if quote is None:
+                continue
+            open_px = quote.open_price if quote.open_price > 0 else quote.current_price
+            avg_px = pos.avg_price if pos.avg_price > 0 else meta.avg_price
+            if open_px <= 0 or avg_px <= 0:
+                continue
+            stop_px = Decimal(avg_px) * stop_factor
+            if Decimal(open_px) > stop_px:
+                continue
+            out.append(
+                AdapterDecision(
+                    symbol=pos.code,
+                    as_of=trade_date,
+                    action=SignalAction.SELL,
+                    reason=f"gap_emergency_stop: open={open_px}<=stop={stop_px:.2f}",
+                    market_state=market_state,
+                    intent=OrderIntent(
+                        order_id=f"{pos.code}-GAPSTOP-{trade_date.isoformat()}",
+                        symbol=pos.code,
+                        side=Side.SELL,
+                        quantity=Decimal(pos.quantity),
+                    ),
+                    sell_ratio=1.0,
+                    triggers_stop_lockout=True,
+                    reference_price=Decimal(open_px),
+                    sector=meta.sector,
+                    entry_atr_pct=meta.entry_atr_pct,
+                )
+            )
+        return out
+
+    def _adjust_buy_for_open_quote(
+        self,
+        decision: AdapterDecision,
+        intent: OrderIntent,
+        quote: Quote,
+        open_px: int,
+        available_orderable_cash: int | None,
+    ) -> tuple[AdapterDecision | None, str | None]:
+        prev_close = quote.prev_close if quote.prev_close > 0 else int(decision.reference_price)
+        open_gap = (open_px / prev_close) - 1.0 if prev_close > 0 else 0.0
+        if open_gap >= _OPEN_LIMIT_UP_THRESHOLD or (
+            quote.upper_limit > 0 and open_px >= quote.upper_limit
+        ):
+            return None, "limit_up_blocked"
+        max_gap = self._def.sizing.max_open_gap_pct
+        if max_gap is not None and open_gap > max_gap:
+            return None, f"open_gap_blocked: gap={open_gap:.4f}"
+
+        limit_px = self._bridge.compute_limit_price_for_symbol(
+            decision.symbol, Decimal(open_px), Side.BUY
+        )
+        if quote.upper_limit > 0:
+            limit_px = min(limit_px, quote.upper_limit)
+
+        orig_qty = floor_share_quantity(intent.quantity)
+        orig_budget = (
+            orig_qty * int(decision.reference_price)
+            if decision.reference_price > 0
+            else orig_qty * open_px
+        )
+        if orig_budget <= 0:
+            return None, "invalid_budget"
+        new_qty = min(orig_qty, orig_budget // open_px)
+        if available_orderable_cash is not None:
+            unit_cost = Decimal(limit_px) * (
+                Decimal("1") + Decimal(str(self._def.sizing.cost_buffer_pct))
+            )
+            cash_qty = int(
+                (Decimal(max(0, available_orderable_cash)) / unit_cost).to_integral_value(
+                    rounding=ROUND_FLOOR
+                )
+            )
+            new_qty = min(new_qty, cash_qty)
+        if new_qty <= 0:
+            return None, "insufficient_orderable_cash"
+
+        adjusted_intent = OrderIntent(
+            order_id=intent.order_id,
+            symbol=decision.symbol,
+            side=Side.BUY,
+            quantity=Decimal(new_qty),
+            created_at=intent.created_at,
+        )
+        return replace(decision, intent=adjusted_intent, reference_price=Decimal(open_px)), None
+
+    def adjust_decision_for_open_quote(
+        self,
+        decision: AdapterDecision,
+        quote: Quote,
+        *,
+        available_orderable_cash: int | None = None,
+    ) -> tuple[AdapterDecision | None, str | None]:
+        """09:00 시가 기준으로 상한가/갭과열 차단, 예산·주문가능현금 수량 재계산을 수행한다."""
+        if decision.intent is None:
+            return None, "missing_intent"
+        open_px = quote.open_price if quote.open_price > 0 else quote.current_price
+        if open_px <= 0:
+            return None, "invalid_open_price"
+        if decision.action == SignalAction.SELL:
+            eff_px = max(open_px, quote.lower_limit) if quote.lower_limit > 0 else open_px
+            warning = (
+                "limit_down_warning"
+                if (quote.lower_limit > 0 and open_px <= quote.lower_limit)
+                else None
+            )
+            return replace(decision, reference_price=Decimal(eff_px)), warning
+        return self._adjust_buy_for_open_quote(
+            decision, decision.intent, quote, open_px, available_orderable_cash
+        )
+
+    def estimate_buy_cash_needed(self, decision: AdapterDecision) -> int:
+        """BUY 주문 제출 후 예약 차감할 예상 소요 현금(비용 버퍼 포함)을 계산한다."""
+        if (
+            decision.intent is None
+            or decision.intent.side != Side.BUY
+            or decision.reference_price <= 0
+        ):
+            return 0
+        qty = floor_share_quantity(decision.intent.quantity)
+        if qty <= 0:
+            return 0
+        limit_px = self._bridge.compute_limit_price_for_symbol(
+            decision.symbol, decision.reference_price, Side.BUY
+        )
+        unit_cost = Decimal(limit_px) * (
+            Decimal("1") + Decimal(str(self._def.sizing.cost_buffer_pct))
+        )
+        return int((Decimal(qty) * unit_cost).to_integral_value(rounding=ROUND_CEILING))
 
     def select_universe(
         self,
@@ -684,6 +1025,7 @@ class V2StrategyAdapter:
                     market_state=market_state,
                     intent=sell_order,
                     sell_ratio=sell_ratio,
+                    triggers_stop_lockout=is_stop_lockout_reason(reason),
                     reference_price=ref_px,
                 )
             )
@@ -699,70 +1041,353 @@ class V2StrategyAdapter:
                         market_state=market_state,
                         intent=buy_order,
                         reference_price=bar.close,
+                        sector=sector_map.get(buy_order.symbol, "") if sector_map else "",
+                        entry_atr_pct=atr_map.get(buy_order.symbol) if atr_map else None,
                     )
                 )
         return out
 
-    async def submit_decision(
-        self, decision: AdapterDecision, *, ts: datetime | None = None
+    def _check_pre_submit_gates(
+        self,
+        decision: AdapterDecision,
+        intent: OrderIntent,
+        b_side: BrokerOrderSide,
+        int_qty: int,
+    ) -> tuple[LiveOrderOutcome | None, OrderKey | None]:
+        def _reject(msg: str) -> LiveOrderOutcome:
+            return LiveOrderOutcome(
+                intent_order_id=intent.order_id,
+                broker_order_id="",
+                symbol=decision.symbol,
+                side=intent.side,
+                requested_qty=intent.quantity,
+                submitted_qty=int_qty,
+                limit_price=None,
+                residual_value=Decimal("0"),
+                status=LiveOrderStatus.REJECTED,
+                message=msg,
+            )
+
+        if intent.side == Side.BUY and self._kill_switch is not None:
+            active, ks_reason = self._kill_switch.is_active()
+            if active:
+                return _reject(f"kill_switch_active: {ks_reason}"), None
+        if intent.side == Side.BUY and self._breaker is not None and self._breaker.triggered:
+            return _reject(f"circuit_breaker_tripped: {self._breaker.last_reason.name}"), None
+        idem_key: OrderKey | None = None
+        if self._idempotency is not None:
+            idem_key = self._idempotency.make_key(decision.as_of, decision.symbol, b_side)
+            if self._idempotency.is_duplicate(idem_key):
+                return _reject("duplicate_order_blocked"), None
+        return None, idem_key
+
+    @staticmethod
+    def _resolve_next_order_state(
+        status: LiveOrderStatus,
+        stored_qty: int | None,
+        target_filled: int,
+    ) -> StoredOrderState | None:
+        if status == LiveOrderStatus.FILLED:
+            if stored_qty is not None and target_filled < stored_qty:
+                return StoredOrderState.PARTIAL
+            return StoredOrderState.FILLED
+        mapping = {
+            LiveOrderStatus.PARTIAL: StoredOrderState.PARTIAL,
+            LiveOrderStatus.CANCELLED: StoredOrderState.CANCELLED,
+            LiveOrderStatus.REJECTED: StoredOrderState.FAILED,
+        }
+        return mapping.get(status)
+
+    def _apply_order_progress(  # noqa: PLR0913
+        self,
+        decision: AdapterDecision,
+        *,
+        order_id: str,
+        side: Side,
+        status: LiveOrderStatus,
+        filled_qty: int,
+        fill_price: int,
+    ) -> None:
+        stored = self._store.get_order(order_id)
+        prev_filled = stored.filled_quantity if stored is not None else 0
+        cur_state = stored.state if stored is not None else StoredOrderState.SUBMITTED
+        terminal_states = (
+            StoredOrderState.FILLED,
+            StoredOrderState.CANCELLED,
+            StoredOrderState.FAILED,
+        )
+        if cur_state in terminal_states:
+            return
+
+        target_filled = max(prev_filled, filled_qty)
+        next_state = self._resolve_next_order_state(
+            status, stored.quantity if stored is not None else None, target_filled
+        )
+        if next_state is not None:
+            self._store.transition_order(order_id, next_state, filled_quantity=target_filled)
+
+        delta_qty = max(0, target_filled - prev_filled)
+        if delta_qty > 0:
+            if side == Side.BUY:
+                self._store.record_buy_fill(
+                    decision.symbol,
+                    entry_date=decision.as_of,
+                    fill_qty=delta_qty,
+                    fill_price=fill_price,
+                    sector=decision.sector,
+                    entry_atr_pct=decision.entry_atr_pct,
+                )
+            else:
+                self._store.record_sell_fill(decision.symbol, filled_qty=delta_qty)
+
+        if side == Side.SELL and target_filled > 0:
+            if decision.is_tp1_partial:
+                if self._store.commit_tp1_if_filled(decision.symbol, order_id):
+                    exit_policy = self._strategy.exit_policy
+                    if hasattr(exit_policy, "confirm_tp1_fill"):
+                        exit_policy.confirm_tp1_fill(decision.symbol)
+            elif decision.triggers_stop_lockout and self._def.cci_tuning.stop_lockout_bars > 0:
+                lockout_until = _add_krx_trading_days(
+                    decision.as_of, self._def.cci_tuning.stop_lockout_bars
+                )
+                self._store.set_stop_lockout(
+                    decision.symbol, lockout_until, reason=decision.reason
+                )
+
+    async def submit_decision(  # noqa: PLR0913
+        self,
+        decision: AdapterDecision,
+        *,
+        ts: datetime | None = None,
+        sync_fill: bool = False,
+        poll_attempts: int = 3,
+        wait_fn: Callable[[], Awaitable[None]] | None = None,
+        enable_stop_reprice: bool = False,
+        stop_reprice_step_pct: float = 0.005,
+        stop_reprice_max_attempts: int = 3,
     ) -> LiveOrderOutcome | None:
-        """`LiveExecutionBridge` 재사용으로 주문 제출·상태 기록·TP1 체결 커밋을 수행한다."""
+        """안전 게이트 + Write-Ahead PENDING + 브로커 제출 + (선택적) 체결 동기화."""
         if decision.intent is None or decision.reference_price <= 0:
             return None
-        from src.broker.base import OrderSide as BrokerOrderSide  # noqa: PLC0415
+        intent = decision.intent
+        int_qty = floor_share_quantity(intent.quantity)
+        if int_qty == 0:
+            return await self._bridge.submit_intent(
+                intent, decision.reference_price, timestamp=ts
+            )
 
+        b_side = BrokerOrderSide.BUY if intent.side == Side.BUY else BrokerOrderSide.SELL
+        blocked, idem_key = self._check_pre_submit_gates(decision, intent, b_side, int_qty)
+        if blocked is not None:
+            return blocked
+
+        # Write-Ahead PENDING: 브로커 전송 직전 기록하여 네트워크 예외 시 고아 주문 감지
+        self._store.create_order(
+            order_id=intent.order_id,
+            code=decision.symbol,
+            side=b_side,
+            quantity=int_qty,
+            price=int(decision.reference_price),
+            state=StoredOrderState.PENDING,
+        )
         outcome = await self._bridge.submit_intent(
-            decision.intent,
+            intent,
             decision.reference_price,
             timestamp=ts,
         )
         if outcome.status == LiveOrderStatus.SKIPPED_ZERO_QTY:
+            self._store.transition_order(intent.order_id, StoredOrderState.CANCELLED)
+            return outcome
+        if outcome.status == LiveOrderStatus.REJECTED:
+            self._store.bind_broker_order(
+                intent.order_id,
+                broker_order_id=outcome.broker_order_id or intent.order_id,
+                price=outcome.limit_price,
+                state=StoredOrderState.FAILED,
+            )
             return outcome
 
-        b_side = BrokerOrderSide.BUY if decision.intent.side == Side.BUY else BrokerOrderSide.SELL
-        order_id = outcome.broker_order_id or decision.intent.order_id
-        self._store.create_order(
-            order_id=order_id,
-            code=decision.symbol,
-            side=b_side,
-            quantity=outcome.submitted_qty,
+        order_id = outcome.broker_order_id or intent.order_id
+        self._store.bind_broker_order(
+            intent.order_id,
+            broker_order_id=order_id,
             price=outcome.limit_price,
             state=StoredOrderState.SUBMITTED,
         )
-        if outcome.status == LiveOrderStatus.FILLED:
-            self._store.transition_order(
-                order_id, StoredOrderState.FILLED, filled_quantity=outcome.submitted_qty
-            )
-        elif outcome.status == LiveOrderStatus.PARTIAL and outcome.fill is not None:
-            self._store.transition_order(
-                order_id, StoredOrderState.PARTIAL, filled_quantity=int(outcome.fill.quantity)
-            )
-        elif outcome.status == LiveOrderStatus.CANCELLED:
-            self._store.transition_order(order_id, StoredOrderState.CANCELLED)
-        elif outcome.status == LiveOrderStatus.REJECTED:
-            self._store.transition_order(order_id, StoredOrderState.FAILED)
+        if idem_key is not None and self._idempotency is not None:
+            self._idempotency.record(idem_key, order_id)
 
-        if decision.is_tp1_partial and self._store.commit_tp1_if_filled(decision.symbol, order_id):
-            exit_policy = self._strategy.exit_policy
-            if hasattr(exit_policy, "confirm_tp1_fill"):
-                exit_policy.confirm_tp1_fill(decision.symbol)
-
-        sell_filled = outcome.status == LiveOrderStatus.FILLED or (
-            outcome.status == LiveOrderStatus.PARTIAL
-            and outcome.fill is not None
-            and int(outcome.fill.quantity) > 0
+        fill_px = (
+            int(outcome.fill.price)
+            if outcome.fill is not None
+            else (outcome.limit_price or int(decision.reference_price))
         )
-        if (
-            decision.intent.side == Side.SELL
-            and not decision.is_tp1_partial
-            and sell_filled
-            and decision.triggers_stop_lockout
-            and self._def.cci_tuning.stop_lockout_bars > 0
+        if outcome.status in (
+            LiveOrderStatus.FILLED,
+            LiveOrderStatus.PARTIAL,
+            LiveOrderStatus.CANCELLED,
         ):
-            lockout_until = _add_weekdays(
-                decision.as_of, self._def.cci_tuning.stop_lockout_bars
+            filled_qty = (
+                int(outcome.fill.quantity)
+                if outcome.fill is not None
+                else (outcome.submitted_qty if outcome.status == LiveOrderStatus.FILLED else 0)
             )
-            self._store.set_stop_lockout(
-                decision.symbol, lockout_until, reason=decision.reason
+            self._apply_order_progress(
+                decision,
+                order_id=order_id,
+                side=intent.side,
+                status=outcome.status,
+                filled_qty=filled_qty,
+                fill_price=fill_px,
+            )
+
+        if sync_fill and outcome.status in (LiveOrderStatus.PENDING, LiveOrderStatus.PARTIAL):
+            outcome = await self.sync_and_finalize_order(
+                decision,
+                order_id=order_id,
+                submitted_qty=outcome.submitted_qty,
+                limit_price=outcome.limit_price,
+                poll_attempts=poll_attempts,
+                wait_fn=wait_fn,
+                enable_stop_reprice=enable_stop_reprice,
+                stop_reprice_step_pct=stop_reprice_step_pct,
+                stop_reprice_max_attempts=stop_reprice_max_attempts,
+                ts=ts,
             )
         return outcome
+
+    async def sync_and_finalize_order(  # noqa: PLR0913
+        self,
+        decision: AdapterDecision,
+        *,
+        order_id: str,
+        submitted_qty: int,
+        limit_price: int | None,
+        poll_attempts: int = 3,
+        wait_fn: Callable[[], Awaitable[None]] | None = None,
+        enable_stop_reprice: bool = False,
+        stop_reprice_step_pct: float = 0.005,
+        stop_reprice_max_attempts: int = 3,
+        ts: datetime | None = None,
+    ) -> LiveOrderOutcome:
+        """비동기 주문을 폴링 동기화하고 필요 시 손절 정정·재호가 후 장부를 확정한다."""
+        intent = decision.intent
+        side = intent.side if intent is not None else Side.SELL
+        intent_order_id = intent.order_id if intent is not None else order_id
+        requested_qty = intent.quantity if intent is not None else Decimal(submitted_qty)
+        fallback_px = Decimal(limit_price) if limit_price else decision.reference_price
+
+        cur_order_id = order_id
+        cur_status = LiveOrderStatus.PENDING
+        cur_fill = None
+        cur_price = limit_price or int(decision.reference_price)
+        cur_filled = 0
+
+        for _ in range(max(1, poll_attempts)):
+            if wait_fn is not None:
+                await wait_fn()
+            st, fill = await self._bridge.sync_order_fill(
+                intent_order_id=intent_order_id,
+                broker_order_id=cur_order_id,
+                side=side,
+                fallback_price=fallback_px,
+                timestamp=ts,
+            )
+            if st == LiveOrderStatus.NOT_FOUND:
+                continue
+            cur_status = st
+            cur_fill = fill
+            if fill is not None:
+                cur_filled = int(fill.quantity)
+                cur_price = int(fill.price)
+            self._apply_order_progress(
+                decision,
+                order_id=cur_order_id,
+                side=side,
+                status=st,
+                filled_qty=cur_filled,
+                fill_price=cur_price,
+            )
+            if st in (
+                LiveOrderStatus.FILLED,
+                LiveOrderStatus.CANCELLED,
+                LiveOrderStatus.REJECTED,
+            ):
+                break
+
+        remaining = max(0, submitted_qty - cur_filled)
+        if (
+            enable_stop_reprice
+            and side == Side.SELL
+            and decision.triggers_stop_lockout
+            and not decision.is_tp1_partial
+            and remaining > 0
+            and cur_status in (LiveOrderStatus.PENDING, LiveOrderStatus.PARTIAL)
+            and hasattr(self._broker, "cancel_order")
+            and hasattr(self._broker, "place_sell_order")
+            and hasattr(self._broker, "get_today_orders")
+        ):
+            retry_res = await cancel_and_reprice_sell(
+                cast(BrokerAdapter, self._broker),
+                order_id=cur_order_id,
+                code=decision.symbol,
+                original_qty=submitted_qty,
+                reference_price=cur_price,
+                is_etf=self._bridge.is_etf_symbol(decision.symbol),
+                step_discount_pct=stop_reprice_step_pct,
+                max_reprices=stop_reprice_max_attempts,
+                wait_fn=wait_fn,
+            )
+            cur_price = retry_res.last_price
+            if retry_res.final_order_id != cur_order_id:
+                self._apply_order_progress(
+                    decision,
+                    order_id=cur_order_id,
+                    side=side,
+                    status=LiveOrderStatus.CANCELLED,
+                    filled_qty=cur_filled,
+                    fill_price=cur_price,
+                )
+                cur_order_id = retry_res.final_order_id
+                reprice_qty = max(1, remaining)
+                self._store.create_order(
+                    order_id=cur_order_id,
+                    code=decision.symbol,
+                    side=BrokerOrderSide.SELL,
+                    quantity=reprice_qty,
+                    price=cur_price,
+                    state=StoredOrderState.SUBMITTED,
+                )
+                if retry_res.filled:
+                    cur_status = LiveOrderStatus.FILLED
+                    self._apply_order_progress(
+                        decision,
+                        order_id=cur_order_id,
+                        side=side,
+                        status=LiveOrderStatus.FILLED,
+                        filled_qty=reprice_qty,
+                        fill_price=cur_price,
+                    )
+            elif retry_res.filled:
+                cur_status = LiveOrderStatus.FILLED
+                self._apply_order_progress(
+                    decision,
+                    order_id=cur_order_id,
+                    side=side,
+                    status=LiveOrderStatus.FILLED,
+                    filled_qty=submitted_qty,
+                    fill_price=cur_price,
+                )
+
+        return LiveOrderOutcome(
+            intent_order_id=intent_order_id,
+            broker_order_id=cur_order_id,
+            symbol=decision.symbol,
+            side=side,
+            requested_qty=requested_qty,
+            submitted_qty=submitted_qty,
+            limit_price=cur_price,
+            residual_value=Decimal("0"),
+            status=cur_status,
+            fill=cur_fill,
+        )

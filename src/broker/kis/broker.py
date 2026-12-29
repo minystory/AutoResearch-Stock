@@ -4,7 +4,7 @@ AutoResearchStock — KIS OpenAPI broker implementing BrokerAdapter.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -15,8 +15,9 @@ from src.broker.base import (
     OrderSide,
     OrderStatusKind,
     Position,
+    Quote,
 )
-from src.broker.kis.client import KISApiError, KISClient
+from src.broker.kis.client import KST, KISApiError, KISClient
 from src.collector.kis_gate import KisCallGate
 
 logger = logging.getLogger("autoresearchstock.broker.kis")
@@ -125,6 +126,29 @@ def _parse_daily_order(item: dict[str, Any]) -> Order:
     )
 
 
+def _parse_quote(code: str, raw: dict[str, Any]) -> Quote:
+    """inquire-price 응답을 Quote 스냅샷으로 변환한다."""
+    output = raw.get("output", {})
+    if not isinstance(output, dict):
+        output = {}
+    cur_px = int(float(output.get("stck_prpr", 0) or 0))
+    open_raw = output.get("stck_oprc")
+    open_px = int(float(open_raw)) if open_raw not in (None, "", "0", 0) else cur_px
+    prev_px = int(float(output.get("stck_sdpr", 0) or 0))
+    upper_px = int(float(output.get("stck_mxpr", 0) or 0))
+    lower_px = int(float(output.get("stck_llam", 0) or 0))
+    vol = int(float(output.get("acml_vol", 0) or 0))
+    return Quote(
+        code=code,
+        current_price=cur_px,
+        open_price=open_px,
+        prev_close=prev_px,
+        upper_limit=upper_px,
+        lower_limit=lower_px,
+        volume=vol,
+    )
+
+
 class KISBroker:
     """BrokerAdapter implementation using KIS OpenAPI.
 
@@ -154,6 +178,16 @@ class KISBroker:
         self._account = account_number
         self._type = account_type
         self._orders: list[Order] = []
+        self._orders_date: date | None = None
+
+    def _today_kst(self) -> date:
+        return datetime.now(KST).date()
+
+    def _reset_orders_if_new_day(self) -> None:
+        today = self._today_kst()
+        if self._orders_date is not None and self._orders_date != today:
+            self._orders.clear()
+        self._orders_date = today
 
     @property
     def is_paper(self) -> bool:
@@ -186,11 +220,18 @@ class KISBroker:
         val = output.get("ord_psbl_cash") or output.get("nrcvb_buy_amt") or 0
         return int(float(val))
 
+    async def get_quote(self, code: str) -> Quote:
+        """inquire-price TR로 종목 현재가·시가·상하한가를 조회한다."""
+        token = await self._client.ensure_token()
+        raw = await self._client.get_current_price(token, code)
+        return _parse_quote(code, raw)
+
     async def place_buy_order(
         self, code: str, qty: int, price: int | None = None
     ) -> OrderResult:
         if price is None:
             raise ValueError("price required: market orders not supported")
+        self._reset_orders_if_new_day()
         token = await self._client.ensure_token()
         order_price = price
         try:
@@ -225,6 +266,7 @@ class KISBroker:
     ) -> OrderResult:
         if price is None:
             raise ValueError("price required: market orders not supported")
+        self._reset_orders_if_new_day()
         token = await self._client.ensure_token()
         order_price = price
         try:
@@ -305,6 +347,7 @@ class KISBroker:
 
     async def get_today_orders(self) -> list[Order]:
         """KIS inquire-daily-ccld API에서 당일 주문/체결 내역을 동기화해 복사본으로 반환한다."""
+        self._reset_orders_if_new_day()
         token = await self._client.ensure_token()
         raw = await self._client.get_today_orders(self._account, token)
         output1 = raw.get("output1", [])

@@ -250,3 +250,37 @@ async def test_krx_tick_rounder_and_from_definition_factory() -> None:
     )
     # 15,000 * 1.005 = 15,075 -> 10원 호가 내림 = 15,070
     assert out.limit_price == 15_070
+
+
+@pytest.mark.asyncio
+async def test_from_definition_applies_etf_5krw_tick_rounding_only_for_etf_symbols() -> None:
+    """etf_symbols 종목만 2,000원 이상 5원 호가를 쓰고 일반주식은 주식 호가를 쓴다."""
+    defn = strategy_definition_from_dict(
+        {
+            "strategy_id": "exec_def_etf_bridge",
+            "execution": {
+                "round_to_krx_tick": True,
+                "slippage_cap_pct": 0.005,
+                "etf_symbols": ["102110"],
+            },
+        }
+    )
+    broker = _FakeLiveBroker(result_status=_FakeStatus.FILLED)
+    bridge = LiveExecutionBridge.from_definition(broker, defn)
+    assert bridge.is_etf_symbol("102110") is True
+    assert bridge.is_etf_symbol("005930") is False
+
+    ts = datetime(2026, 12, 21, 9, 0, tzinfo=UTC)
+    # 35,000 * 1.005 = 35,175 -> ETF 5원 호가 유지(35,175), 주식 50원 호가 내림(35,150)
+    etf_out = await bridge.submit_intent(
+        OrderIntent(order_id="etf-1", symbol="102110", side=Side.BUY, quantity=Decimal("10")),
+        Decimal("35000"),
+        timestamp=ts,
+    )
+    stock_out = await bridge.submit_intent(
+        OrderIntent(order_id="stk-1", symbol="005930", side=Side.BUY, quantity=Decimal("10")),
+        Decimal("35000"),
+        timestamp=ts,
+    )
+    assert etf_out.limit_price == 35_175
+    assert stock_out.limit_price == 35_150

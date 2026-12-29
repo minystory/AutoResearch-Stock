@@ -629,3 +629,173 @@ class TestRaiseOnErrorNonJsonBody:
         client = KISClient("k", "s", "paper")
         with pytest.raises(KISApiError, match="503"):
             client._raise_on_error(self._http_error_non_json(), "balance")
+
+
+class TestKISPaginationAndDayRollover:
+    """Phase L2: 연속조회(tr_cont) 페이지네이션 및 익일 메모리 주문 초기화 검증."""
+
+    @staticmethod
+    def _paged_resp(payload: dict, tr_cont: str = "") -> AsyncMock:
+        mock_resp = AsyncMock()
+        mock_resp.is_success = True
+        mock_resp.status_code = 200
+        mock_resp.headers = {"tr_cont": tr_cont}
+        mock_resp.json = lambda: payload
+        return mock_resp
+
+    @pytest.mark.asyncio
+    async def test_get_balance_and_today_orders_paginate_with_tr_cont(self) -> None:
+        client = KISClient("k", "s", "paper")
+        bal_p1 = self._paged_resp(
+            {
+                "rt_cd": "0",
+                "output1": [{"pdno": "005930", "hldg_qty": "10"}],
+                "output2": [{"dnca_tot_amt": "10000000"}],
+                "ctx_area_fk100": "FK1",
+                "ctx_area_nk100": "NK1",
+            },
+            tr_cont="M",
+        )
+        bal_p2 = self._paged_resp(
+            {
+                "rt_cd": "0",
+                "output1": [{"pdno": "000660", "hldg_qty": "5"}],
+                "output2": [{"dnca_tot_amt": "10000000"}],
+                "ctx_area_fk100": "",
+                "ctx_area_nk100": "",
+            },
+            tr_cont="D",
+        )
+        expected_pages = 2
+        with patch.object(
+            httpx.AsyncClient, "get", new=AsyncMock(side_effect=[bal_p1, bal_p2])
+        ) as mock_get:
+            merged = await client.get_balance("1234567801", "tok")
+        assert mock_get.call_count == expected_pages
+        assert mock_get.call_args_list[1].kwargs["headers"]["tr_cont"] == "N"
+        assert mock_get.call_args_list[1].kwargs["params"]["CTX_AREA_FK100"] == "FK1"
+        assert mock_get.call_args_list[1].kwargs["params"]["CTX_AREA_NK100"] == "NK1"
+        assert [r["pdno"] for r in merged["output1"]] == ["005930", "000660"]
+
+        ord_p1 = self._paged_resp(
+            {
+                "rt_cd": "0",
+                "output1": [{"odno": "001", "pdno": "005930"}],
+                "ctx_area_fk100": "OFK1",
+                "ctx_area_nk100": "ONK1",
+            },
+            tr_cont="F",
+        )
+        ord_p2 = self._paged_resp(
+            {
+                "rt_cd": "0",
+                "output1": [{"odno": "002", "pdno": "000660"}],
+                "ctx_area_fk100": "",
+                "ctx_area_nk100": "",
+            },
+            tr_cont="D",
+        )
+        with patch.object(
+            httpx.AsyncClient, "get", new=AsyncMock(side_effect=[ord_p1, ord_p2])
+        ) as mock_get:
+            merged_ord = await client.get_today_orders("1234567801", "tok")
+        assert mock_get.call_count == expected_pages
+        assert mock_get.call_args_list[1].kwargs["headers"]["tr_cont"] == "N"
+        assert mock_get.call_args_list[1].kwargs["params"]["CTX_AREA_FK100"] == "OFK1"
+        assert [r["odno"] for r in merged_ord["output1"]] == ["001", "002"]
+
+    @pytest.mark.asyncio
+    async def test_get_today_orders_clears_stale_orders_on_new_kst_date(self) -> None:
+        from datetime import date  # noqa: PLC0415
+
+        broker = KISBroker("k", "s", "1234567801", "paper")
+        place_ok = self._paged_resp(
+            {
+                "rt_cd": "0",
+                "msg1": "ok",
+                "output": {"ODNO": "0001234567", "KRX_FWDG_ORD_ORGNO": "06010"},
+            }
+        )
+        empty_orders = self._paged_resp({"rt_cd": "0", "output1": []})
+        with (
+            patch(
+                "src.broker.kis.client.KISClient.ensure_token",
+                new=AsyncMock(return_value="tok"),
+            ),
+            patch.object(httpx.AsyncClient, "post", new=AsyncMock(return_value=place_ok)),
+            patch.object(httpx.AsyncClient, "get", new=AsyncMock(return_value=empty_orders)),
+            patch.object(broker, "_today_kst", return_value=date(2023, 5, 2)),
+        ):
+            await broker.place_buy_order("005930", 10, 50000)
+            same_day = await broker.get_today_orders()
+            assert len(same_day) == 1
+
+        with (
+            patch(
+                "src.broker.kis.client.KISClient.ensure_token",
+                new=AsyncMock(return_value="tok"),
+            ),
+            patch.object(httpx.AsyncClient, "get", new=AsyncMock(return_value=empty_orders)),
+            patch.object(broker, "_today_kst", return_value=date(2023, 5, 3)),
+        ):
+            next_day = await broker.get_today_orders()
+            assert next_day == []
+
+
+class TestKISQuoteApi:
+    """KIS 시가/현재가 조회 API(FHKST01010100) 및 Quote 파싱 검증."""
+
+    @pytest.mark.asyncio
+    async def test_get_current_price_and_broker_get_quote(self) -> None:
+        from src.broker.base import Quote  # noqa: PLC0415
+
+        payload = {
+            "rt_cd": "0",
+            "output": {
+                "stck_prpr": "71500",
+                "stck_oprc": "71000",
+                "stck_sdpr": "70000",
+                "stck_mxpr": "91000",
+                "stck_llam": "49000",
+                "acml_vol": "1234567",
+            },
+        }
+        mock_resp = AsyncMock()
+        mock_resp.is_success = True
+        mock_resp.status_code = 200
+        mock_resp.json = lambda: payload
+
+        client = KISClient("k", "s", "paper")
+        with patch.object(
+            httpx.AsyncClient, "get", new=AsyncMock(return_value=mock_resp)
+        ) as mock_get:
+            raw = await client.get_current_price("tok", "005930")
+
+        assert raw["rt_cd"] == "0"
+        call_url = mock_get.call_args.args[0]
+        assert call_url.endswith("/uapi/domestic-stock/v1/quotations/inquire-price")
+        assert mock_get.call_args.kwargs["headers"]["tr_id"] == "FHKST01010100"
+        assert mock_get.call_args.kwargs["params"] == {
+            "FID_COND_MRKT_DIV_CODE": "J",
+            "FID_INPUT_ISCD": "005930",
+        }
+
+        broker = KISBroker("k", "s", "1234567801", "paper")
+        with (
+            patch(
+                "src.broker.kis.client.KISClient.ensure_token",
+                new=AsyncMock(return_value="tok"),
+            ),
+            patch.object(httpx.AsyncClient, "get", new=AsyncMock(return_value=mock_resp)),
+        ):
+            quote = await broker.get_quote("005930")
+
+        assert quote == Quote(
+            code="005930",
+            current_price=71_500,
+            open_price=71_000,
+            prev_close=70_000,
+            upper_limit=91_000,
+            lower_limit=49_000,
+            volume=1_234_567,
+        )

@@ -12,6 +12,7 @@ Architecture:
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
@@ -441,18 +442,49 @@ class ExecutionScheduler:
             )
         return results
 
-    async def submit_v2_decisions(
+    async def submit_v2_decisions(  # noqa: PLR0913
         self,
         decisions: list[AdapterDecision],
         *,
         ts: datetime | None = None,
+        sync_fill: bool = False,
+        enable_stop_reprice: bool = False,
+        poll_attempts: int = 3,
+        wait_fn: Callable[[], Awaitable[None]] | None = None,
     ) -> list[object]:
-        """V2 SSOT 어댑터 결정을 기존 LiveExecutionBridge 경유로 집행한다 (R-2C-04)."""
+        """V2 SSOT 어댑터 결정을 매도 우선·서킷브레이커 가드 하에 집행한다 (R-2C-04)."""
         if self._v2_adapter is None:
             raise RuntimeError("v2_adapter is not configured on ExecutionScheduler")
+        sells = [d for d in decisions if d.action.value == "SELL"]
+        buys = [d for d in decisions if d.action.value == "BUY"]
         outcomes: list[object] = []
-        for dec in decisions:
-            out = await self._v2_adapter.submit_decision(dec, ts=ts)
+        for dec in sells:
+            out = await self._v2_adapter.submit_decision(
+                dec,
+                ts=ts,
+                sync_fill=sync_fill,
+                poll_attempts=poll_attempts,
+                wait_fn=wait_fn,
+                enable_stop_reprice=enable_stop_reprice,
+            )
+            if out is not None:
+                outcomes.append(out)
+        for dec in buys:
+            if self._breaker is not None and self._breaker.triggered:
+                logger.warning(
+                    "V2 buy skipped for %s: circuit breaker tripped (%s)",
+                    dec.symbol,
+                    self._breaker.last_reason.name,
+                )
+                continue
+            out = await self._v2_adapter.submit_decision(
+                dec,
+                ts=ts,
+                sync_fill=sync_fill,
+                poll_attempts=poll_attempts,
+                wait_fn=wait_fn,
+                enable_stop_reprice=enable_stop_reprice,
+            )
             if out is not None:
                 outcomes.append(out)
         return outcomes

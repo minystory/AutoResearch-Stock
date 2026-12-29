@@ -2,6 +2,52 @@
 
 ---
 
+## [2026-12-29] 작업자: AI Agent — Phase L3(실전 일일 러너·`MarketDataFeed`·`TelegramNotifier`·KIS 시가/주문가능현금 게이트·다종목 배치 예약·`docker-compose.live.yml`) 완료
+
+### 변경 및 신규 파일
+- `src/broker/base.py`, `src/broker/kis/client.py`, `src/broker/kis/broker.py` — `Quote` 데이터클래스, `KISClient.get_current_price()`(`FHKST01010100`), `KISBroker.get_quote()`(`_parse_quote`) 추가
+- `trading_engine/src/trading_engine/execution/live_bridge.py` — `compute_limit_price_for_symbol()` 공개 헬퍼 분리 및 `LiveBrokerProtocol.get_today_orders` 반환 타입 공변화(`Sequence[BrokerOrderProtocol]`, `KISBroker` 무억제 타입 호환)
+- `src/executor/order_store.py` — `StoredV2Decision` 및 `v2_pending_decisions` 테이블(`upsert_v2_decision`, `list_v2_decisions` SELL 우선 정렬, `remove_v2_decision`, `clear_v2_decisions`) 추가
+- `src/executor/v2_strategy_adapter.py` — `is_krx_trading_day()`, `SymbolEvalInput`, `BatchEvalRequest`, `evaluate_batch()`(현금·노출·섹터·일일신규한도 누적 예약), `build_gap_emergency_sell_decisions()`(전일 이전 진입 한정), `adjust_decision_for_open_quote()`(상한가·갭과열 차단, 예산·주문가능현금 수량 재계산, 점하한가 경고), `estimate_buy_cash_needed()` 추가
+- `src/executor/notifier.py`(신규) — `TelegramNotifier`(4,000자 절단, 예외·실패 시 토큰·URL 비노출)
+- `src/executor/market_data_feed.py`(신규) — `LocalCacheMarketDataFeed`(`.pkl`/`.parquet`/`.csv`, `DatetimeIndex`/`timestamp`/`date`/한글 컬럼 정규화, `<= as_of` 인과 절단, 0원 거래정지 제외, `verify_freshness` stale fail-closed)
+- `src/executor/live_runner.py`(신규) — `LiveDailyRunner`(`run_close_phase`·`run_open_phase`, 갭 비상손절이 TP1 부분 익절 대기 주문을 대체하도록 우선 처리, 매도 우선·주문가능현금 차감 매수·재대사·알림)
+- `scripts/run_live_trading.py`(신규) — `--phase {close,open,reconcile,daemon}` CLI(`KisCallGate` 필수 경유, `--allow-real` 기본 `False`, `logging` 전용)
+- `docker-compose.live.yml`(신규) — `live-worker` 분리 Compose(`KIS_ACCOUNT_TYPE:-paper`, `KILL_SWITCH:-0`, `./data/state` 볼륨, 하드코딩 시크릿 부재)
+- `tests/test_broker_kis.py`, `tests/test_live_phase_l3.py`(신규) — `TestKISQuoteApi` 및 Phase L3 통합 테스트 7건 추가
+
+### 검증 및 거버넌스
+- [x] `ruff check --no-cache` (수정·신규 11파일): **All checks passed!**
+- [ ] `ruff check --no-cache` (레거시 3파일: `client.py`, `broker.py`, `test_broker_kis.py`): 기저 **20 errors** 잔존 (미수정 구간, 신규 추가 에러 0건)
+- [x] `mypy --ignore-missing-imports --no-incremental --follow-imports=silent` (수정·신규 `src/`·`scripts/` 11파일): **Success: no issues found in 11 source files** (`# type: ignore` 0건)
+- [x] `pytest trading_engine/tests -q --no-cov -p no:cacheprovider -o addopts=""`: **338 passed, 1 warning in 5.87s**
+- [x] `pytest tests/test_live_phase_l3.py tests/test_v2_ssot_parity.py tests/test_no_legacy_rule_engine_in_live.py tests/test_phase2_execution_safety.py tests/test_broker_kis.py tests/test_executor_scheduler.py tests/test_stop_retry.py tests/test_verify_vts_integration.py -v --no-cov`: **93 passed, 2 warnings in 14.98s**
+- [x] `scripts/run_live_trading.py --help`: `.env` 없이 정상 종료(exit 0)
+- [x] 보호 파일 9경로(`src/main.py`, `src/core/settings.py`, `docker-compose.yml`, `Dockerfile`, `experiment_ledger.jsonl`, `cci_tuned_fr_b60_*.json`, `src/regime/core_regime.py`, `src/rule_engine/`): **0줄 변경**, `OOS(2024+)` 미열람, `STAGE2_PASSED_WHITELIST` 빈 상태(`PAPER_ONLY`) 유지
+
+---
+
+## [2026-12-29] 작업자: AI Agent — Phase L1(실전 주문 안전·체결 동기화·장부 기록·KRX 공휴일 락아웃·ETF 5원 호가) 및 Phase L2(`KISClient` 연속조회·KST 일자 롤오버) 완료
+
+### 변경 파일
+- `trading_engine/src/trading_engine/execution/live_bridge.py` — `etf_symbols` / `etf_tick_rounder` 추가 및 `is_etf_symbol()` 기반 종목별 ETF 5원 호가 라운딩 적용 (`BLOCKER-7`)
+- `src/executor/order_store.py` — 원자적(`BEGIN IMMEDIATE`) `bind_broker_order()`, `record_buy_fill()`, `record_sell_fill()` 추가 (가중평균단가 갱신·잔량 0 삭제) (`BLOCKER-2`)
+- `src/executor/v2_strategy_adapter.py` — `KillSwitch`·`CircuitBreaker`·`IdempotencyGuard` 사전 게이트, Write-Ahead `PENDING` 기록, `bind_broker_order` + 비동기 체결 폴링(`sync_and_finalize_order`) + 손절 미체결 정정·재호가(`cancel_and_reprice_sell`), `position_meta`·`TP1`·KRX 공휴일 제외 재진입 락아웃(`holidays.country_holidays("KR", ...)`) 반영, `exit.tp1_sell_ratio`/`use_trend_exit` 가드 확장 (`BLOCKER-2`·`BLOCKER-3`·`BLOCKER-6`)
+- `src/executor/scheduler.py` — `submit_v2_decisions()` 매도 우선 실행(`SELL` → `BUY`), `CircuitBreaker` 발동 시 `BUY` 차단, `sync_fill`·`enable_stop_reprice` 옵션 전달 (`BLOCKER-3`)
+- `src/broker/kis/client.py` — `get_balance()`·`get_today_orders()`에 `tr_cont in {"F", "M"}` 및 `CTX_AREA_FK100`/`NK100` 연속조회 루프(`_MAX_PAGES = 20`) 추가 (`BLOCKER-5`)
+- `src/broker/kis/broker.py` — `_orders_date` / `_today_kst()` / `_reset_orders_if_new_day()` 추가로 KST 일자 롤오버 시 이전 거래일 `_orders` 초기화 (`BLOCKER-5`)
+- `trading_engine/tests/test_live_bridge.py`, `tests/test_v2_ssot_parity.py`, `tests/test_broker_kis.py` — Phase L1/L2 TDD 테스트 7건 추가 및 `sell_dec_2`/고유 브로커 ID·`PLR2004`/`E501`/`SLF001` 정리
+
+### 검증 및 거버넌스
+- [x] `ruff check --no-cache` (수정·신규 5파일: `live_bridge.py`, `order_store.py`, `v2_strategy_adapter.py`, `test_live_bridge.py`, `test_v2_ssot_parity.py`): **All checks passed!**
+- [ ] `ruff check --no-cache` (기존 레거시 4파일: `scheduler.py`, `client.py`, `broker.py`, `test_broker_kis.py`): 기저 **31 errors** 잔존 (`PLR0913`/`I001`/`E501`/`SLF001`/`PLR2004` 등 미수정 구간, 신규 추가 에러 0건)
+- [x] `mypy --ignore-missing-imports --no-incremental --follow-imports=silent` (수정 `src/` 6파일): **Success: no issues found in 6 source files** (`# type: ignore` 0건)
+- [x] `pytest trading_engine/tests -q --no-cov -p no:cacheprovider -o addopts=""`: **338 passed, 1 warning in 6.48s**
+- [x] `pytest tests/test_v2_ssot_parity.py tests/test_no_legacy_rule_engine_in_live.py tests/test_phase2_execution_safety.py tests/test_broker_kis.py tests/test_executor_scheduler.py tests/test_stop_retry.py tests/test_verify_vts_integration.py -v --no-cov`: **85 passed, 2 warnings in 14.02s**
+- [x] 보호 파일 8경로(`src/main.py`, `src/core/settings.py`, `docker-compose.yml`, `experiment_ledger.jsonl`, `cci_tuned_fr_b60_*.json`, `src/regime/core_regime.py`, `src/rule_engine/`) **0줄 변경**, `OOS(2024+)` 미열람, `STAGE2_PASSED_WHITELIST` 빈 상태(`PAPER_ONLY`) 유지
+
+---
+
 ## [2026-12-29] 작업자: AI Agent — 전주기 교차 연결 보완 (`MAJOR-1~3` · `MINOR-1` 수정)
 
 ### 변경 파일

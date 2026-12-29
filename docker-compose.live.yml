@@ -1,0 +1,42 @@
+# AutoResearchStock — 실전/페이퍼 V2 일일 자동매매 워커 Compose (Phase L3)
+# 기본 docker-compose.yml은 수정하지 않고 분리 운용하며, 기본값은 PAPER_ONLY(fail-closed).
+# 실행 예시:
+#   docker compose -f docker-compose.live.yml up -d --build
+
+services:
+  live-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: autoresearchstock-live-worker
+    restart: unless-stopped
+    environment:
+      PYTHONPATH: /app:/app/trading_engine/src
+      TZ: ${TZ:-Asia/Seoul}
+      KIS_ACCOUNT_TYPE: ${KIS_ACCOUNT_TYPE:-paper}
+      KIS_APP_KEY: ${KIS_APP_KEY}
+      KIS_APP_SECRET: ${KIS_APP_SECRET}
+      KIS_ACCOUNT_NUMBER: ${KIS_ACCOUNT_NUMBER}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID}
+      TELEGRAM_CHAT_ID_CHECKER: ${TELEGRAM_CHAT_ID_CHECKER}
+      KILL_SWITCH: ${KILL_SWITCH:-0}
+      LIVE_STRATEGY_CONFIG: ${LIVE_STRATEGY_CONFIG:-trading_engine/configs/strategies/cci_tuned_balanced_10b.json}
+    volumes:
+      - ./trading_engine:/app/trading_engine:ro
+      - ./scripts:/app/scripts:ro
+      - ./data/state:/app/data/state
+      - ./data/ohlcv_cache:/app/data/ohlcv_cache:ro
+    command:
+      [
+        "python",
+        "scripts/run_live_trading.py",
+        "--phase",
+        "daemon",
+        "--config",
+        "${LIVE_STRATEGY_CONFIG:-trading_engine/configs/strategies/cci_tuned_balanced_10b.json}",
+        "--cache-dir",
+        "/app/data/ohlcv_cache",
+        "--state-dir",
+        "/app/data/state",
+      ]

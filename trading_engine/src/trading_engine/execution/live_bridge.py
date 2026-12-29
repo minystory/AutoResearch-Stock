@@ -9,7 +9,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_CEILING, ROUND_DOWN, ROUND_FLOOR, Decimal
@@ -109,7 +110,7 @@ class LiveBrokerProtocol(Protocol):
 
     async def get_order_status(self, order_id: str) -> object: ...
 
-    async def get_today_orders(self) -> list[BrokerOrderProtocol]: ...
+    async def get_today_orders(self) -> Sequence[BrokerOrderProtocol]: ...
 
 
 @dataclass(frozen=True)
@@ -221,12 +222,39 @@ class LiveExecutionBridge:
         *,
         slippage_cap_pct: Decimal = Decimal("0.005"),
         tick_rounder: TickRounder | None = None,
+        etf_symbols: AbstractSet[str] | Sequence[str] = frozenset(),
+        etf_tick_rounder: TickRounder | None = None,
     ) -> None:
         if slippage_cap_pct < Decimal("0"):
             raise ValueError(f"slippage_cap_pct must be non-negative: {slippage_cap_pct}")
         self._broker = broker
         self._slippage_cap_pct = slippage_cap_pct
         self._tick_rounder = tick_rounder
+        self._etf_symbols: frozenset[str] = frozenset(etf_symbols)
+        self._etf_tick_rounder = etf_tick_rounder
+
+    def is_etf_symbol(self, symbol: str) -> bool:
+        """종목이 ETF 5원 호가 적용 대상인지 반환한다."""
+        return symbol in self._etf_symbols
+
+    def compute_limit_price_for_symbol(
+        self,
+        symbol: str,
+        reference_price: Decimal,
+        side: Side,
+    ) -> int:
+        """종목 유형(ETF 5원 호가 포함)에 맞는 지정가를 산출한다."""
+        rounder = (
+            self._etf_tick_rounder
+            if (symbol in self._etf_symbols and self._etf_tick_rounder is not None)
+            else self._tick_rounder
+        )
+        return compute_limit_price(
+            reference_price,
+            side,
+            slippage_cap_pct=self._slippage_cap_pct,
+            tick_rounder=rounder,
+        )
 
     @classmethod
     def from_definition(
@@ -236,10 +264,17 @@ class LiveExecutionBridge:
     ) -> LiveExecutionBridge:
         """StrategyDefinition.execution 설정으로 브리지를 생성한다."""
         e = definition.execution
+        etf_rounder = (
+            (lambda price, side: krx_tick_rounder(price, side, is_etf=True))
+            if e.round_to_krx_tick
+            else None
+        )
         return cls(
             broker,
             slippage_cap_pct=Decimal(str(e.slippage_cap_pct)),
             tick_rounder=krx_tick_rounder if e.round_to_krx_tick else None,
+            etf_symbols=e.etf_symbols,
+            etf_tick_rounder=etf_rounder,
         )
 
     async def submit_intent(
@@ -271,11 +306,10 @@ class LiveExecutionBridge:
                 message="floored integer quantity is 0",
             )
 
-        limit_price = compute_limit_price(
+        limit_price = self.compute_limit_price_for_symbol(
+            intent.symbol,
             reference_price,
             intent.side,
-            slippage_cap_pct=self._slippage_cap_pct,
-            tick_rounder=self._tick_rounder,
         )
 
         if intent.side == Side.BUY:

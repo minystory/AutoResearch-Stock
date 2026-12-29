@@ -10,6 +10,7 @@ import contextlib
 import json
 import logging
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -31,6 +32,7 @@ _TR_IDS: dict[str, dict[str, str]] = {
         "balance": "VTTC8434R",
         "orderable_cash": "VTTC8908R",
         "daily_orders": "VTTC0081R",
+        "price": "FHKST01010100",
         "buy": "VTTC0012U",
         "sell": "VTTC0011U",
         "cancel": "VTTC0013U",
@@ -39,6 +41,7 @@ _TR_IDS: dict[str, dict[str, str]] = {
         "balance": "TTTC8434R",
         "orderable_cash": "TTTC8908R",
         "daily_orders": "TTTC0081R",
+        "price": "FHKST01010100",
         "buy": "TTTC0012U",
         "sell": "TTTC0011U",
         "cancel": "TTTC0013U",
@@ -51,6 +54,32 @@ _EXCHANGES = frozenset({"KRX", "NXT", "SOR"})
 # ORD_DVSN for order-cash: "00" = 지정가 (limit). Phase 1 is limit-only —
 # "01" (시장가/market) is never sent, so a missing price is a caller error.
 _ORD_DVSN_LIMIT = "00"
+_MAX_PAGES = 20
+_CONT_TR_CODES = frozenset({"F", "M"})
+
+
+def _as_output_list(val: Any) -> list[Any]:
+    if isinstance(val, dict):
+        return [val]
+    if isinstance(val, list):
+        return list(val)
+    return []
+
+
+def _next_page_keys(headers: object, data: Mapping[str, Any]) -> tuple[bool, str, str]:
+    """KIS 연속조회 헤더(tr_cont in F/M)와 페이지 키가 유효하면 다음 페이지 정보를 반환한다."""
+    if not isinstance(headers, Mapping):
+        return False, "", ""
+    tr_cont = headers.get("tr_cont")
+    if not isinstance(tr_cont, str) or tr_cont.upper() not in _CONT_TR_CODES:
+        return False, "", ""
+    fk_raw = data.get("ctx_area_fk100")
+    nk_raw = data.get("ctx_area_nk100")
+    fk = fk_raw if isinstance(fk_raw, str) else ""
+    nk = nk_raw if isinstance(nk_raw, str) else ""
+    if not (fk.strip() or nk.strip()):
+        return False, "", ""
+    return True, fk, nk
 
 
 def _split_account(account: str) -> tuple[str, str]:
@@ -168,34 +197,54 @@ class KISClient:
             return self._token.access_token
 
     async def get_balance(self, account: str, token: str) -> dict[str, Any]:
-        """GET /uapi/domestic-stock/v1/trading/inquire-balance"""
+        """GET /uapi/domestic-stock/v1/trading/inquire-balance (연속조회 지원)."""
         cano, prdt = _split_account(account)
-        await self._acquire_gate()
-        resp = await self._http.get(
-            f"{self._base}/uapi/domestic-stock/v1/trading/inquire-balance",
-            params={
-                "CANO": cano,
-                "ACNT_PRDT_CD": prdt,
-                "AFHR_FLPR_YN": "N",
-                "OFL_YN": "",
-                "INQR_DVSN": "02",
-                "UNPR_DVSN": "01",
-                "FUND_STTL_ICLD_YN": "N",
-                "FNCG_AMT_AUTO_RDPT_YN": "N",
-                "PRCS_DVSN": "00",
-                "CTX_AREA_FK100": "",
-                "CTX_AREA_NK100": "",
-            },
-            headers={
+        fk100 = ""
+        nk100 = ""
+        merged_output1: list[Any] = []
+        first_output2: Any = None
+        last_data: dict[str, Any] = {}
+        for page in range(_MAX_PAGES):
+            await self._acquire_gate()
+            headers = {
                 "authorization": f"Bearer {token}",
                 "appkey": self._app_key,
                 "appsecret": self._app_secret,
                 "tr_id": self._tr_ids["balance"],
-            },
-        )
-        self._raise_on_error(resp, "balance")
-        data: dict[str, Any] = resp.json()
-        return data
+            }
+            if page > 0:
+                headers["tr_cont"] = "N"
+            resp = await self._http.get(
+                f"{self._base}/uapi/domestic-stock/v1/trading/inquire-balance",
+                params={
+                    "CANO": cano,
+                    "ACNT_PRDT_CD": prdt,
+                    "AFHR_FLPR_YN": "N",
+                    "OFL_YN": "",
+                    "INQR_DVSN": "02",
+                    "UNPR_DVSN": "01",
+                    "FUND_STTL_ICLD_YN": "N",
+                    "FNCG_AMT_AUTO_RDPT_YN": "N",
+                    "PRCS_DVSN": "00",
+                    "CTX_AREA_FK100": fk100,
+                    "CTX_AREA_NK100": nk100,
+                },
+                headers=headers,
+            )
+            self._raise_on_error(resp, "balance")
+            data: dict[str, Any] = resp.json()
+            last_data = data
+            merged_output1.extend(_as_output_list(data.get("output1")))
+            if first_output2 is None and "output2" in data:
+                first_output2 = data["output2"]
+            has_next, fk100, nk100 = _next_page_keys(resp.headers, data)
+            if not has_next:
+                break
+        if len(merged_output1) > 0 or "output1" in last_data:
+            last_data = dict(last_data, output1=merged_output1)
+        if first_output2 is not None:
+            last_data = dict(last_data, output2=first_output2)
+        return last_data
 
     async def get_orderable_cash(
         self,
@@ -230,6 +279,32 @@ class KISClient:
         data: dict[str, Any] = resp.json()
         return data
 
+    async def get_current_price(
+        self,
+        token: str,
+        code: str,
+        *,
+        market_div: str = "J",
+    ) -> dict[str, Any]:
+        """GET /uapi/domestic-stock/v1/quotations/inquire-price (현재가/시가/상하한가)."""
+        await self._acquire_gate()
+        resp = await self._http.get(
+            f"{self._base}/uapi/domestic-stock/v1/quotations/inquire-price",
+            params={
+                "FID_COND_MRKT_DIV_CODE": market_div,
+                "FID_INPUT_ISCD": code,
+            },
+            headers={
+                "authorization": f"Bearer {token}",
+                "appkey": self._app_key,
+                "appsecret": self._app_secret,
+                "tr_id": self._tr_ids["price"],
+            },
+        )
+        self._raise_on_error(resp, "price")
+        data: dict[str, Any] = resp.json()
+        return data
+
     async def get_today_orders(
         self,
         account: str,
@@ -238,38 +313,53 @@ class KISClient:
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> dict[str, Any]:
-        """GET /uapi/domestic-stock/v1/trading/inquire-daily-ccld (일별 주문체결 조회)."""
+        """GET /uapi/domestic-stock/v1/trading/inquire-daily-ccld (연속조회 지원)."""
         today_ymd = datetime.now(KST).strftime("%Y%m%d")
         cano, prdt = _split_account(account)
-        await self._acquire_gate()
-        resp = await self._http.get(
-            f"{self._base}/uapi/domestic-stock/v1/trading/inquire-daily-ccld",
-            params={
-                "CANO": cano,
-                "ACNT_PRDT_CD": prdt,
-                "INQR_STRT_DT": start_date or today_ymd,
-                "INQR_END_DT": end_date or today_ymd,
-                "SLL_BUY_DVSN_CD": "00",
-                "INQR_DVSN": "00",
-                "PDNO": "",
-                "CCLD_DVSN": "00",
-                "ORD_GNO_BRNO": "",
-                "ODNO": "",
-                "INQR_DVSN_3": "00",
-                "INQR_DVSN_1": "",
-                "CTX_AREA_FK100": "",
-                "CTX_AREA_NK100": "",
-            },
-            headers={
+        fk100 = ""
+        nk100 = ""
+        merged_output1: list[Any] = []
+        last_data: dict[str, Any] = {}
+        for page in range(_MAX_PAGES):
+            await self._acquire_gate()
+            headers = {
                 "authorization": f"Bearer {token}",
                 "appkey": self._app_key,
                 "appsecret": self._app_secret,
                 "tr_id": self._tr_ids["daily_orders"],
-            },
-        )
-        self._raise_on_error(resp, "daily_orders")
-        data: dict[str, Any] = resp.json()
-        return data
+            }
+            if page > 0:
+                headers["tr_cont"] = "N"
+            resp = await self._http.get(
+                f"{self._base}/uapi/domestic-stock/v1/trading/inquire-daily-ccld",
+                params={
+                    "CANO": cano,
+                    "ACNT_PRDT_CD": prdt,
+                    "INQR_STRT_DT": start_date or today_ymd,
+                    "INQR_END_DT": end_date or today_ymd,
+                    "SLL_BUY_DVSN_CD": "00",
+                    "INQR_DVSN": "00",
+                    "PDNO": "",
+                    "CCLD_DVSN": "00",
+                    "ORD_GNO_BRNO": "",
+                    "ODNO": "",
+                    "INQR_DVSN_3": "00",
+                    "INQR_DVSN_1": "",
+                    "CTX_AREA_FK100": fk100,
+                    "CTX_AREA_NK100": nk100,
+                },
+                headers=headers,
+            )
+            self._raise_on_error(resp, "daily_orders")
+            data: dict[str, Any] = resp.json()
+            last_data = data
+            merged_output1.extend(_as_output_list(data.get("output1")))
+            has_next, fk100, nk100 = _next_page_keys(resp.headers, data)
+            if not has_next:
+                break
+        if len(merged_output1) > 0 or "output1" in last_data:
+            last_data = dict(last_data, output1=merged_output1)
+        return last_data
 
     async def place_order(
         self,
