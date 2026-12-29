@@ -104,6 +104,7 @@
 - **운영자 승인 후 실행** 및 데이터 수집 단계 OOS(`2024+`) 수익률·자산곡선 미열람.
 - **OpenDART**: 일일 안전 상한 `18,000`회(`src/collector/dart_quota.py::DailyCallLedger` 또는 `dart.api_call_log`), 실제 HTTP 시도마다 카운트. 상한 도달 시 즉시 중단·체크포인트 보존. `HTTP 429`는 재시도 금지(`DartRateLimitError`), `status=020` 무재시도(`DartQuotaApiError`), 전역 rate limiter(또는 최소 `0.5s` 간격) 경유.
 - **KIS**: 모든 호출은 `src/collector/kis_gate.py::KisCallGate` 경유(`0.35s` 간격 + 지터, 일 `20,000`회 상한, 스로틀/차단 쿨다운).
+- **OHLCV 공유 DB/데이터 사용**: OHLCV 데이터를 사용하기 전에 `D:\Agent Project\OHLCV\docs\agent-usage\README.md`를 읽고, 사용 후 `D:\Agent Project\OHLCV\docs\agent-usage/`에 사용기록(`YYYYMMDDTHHMMSSZ-AutoResearchStock-<slug>.md`)을 작성해 `OHLCV` 저장소에 트레일러와 함께 `--only` 커밋한다. *(코드 수정·컨테이너 재기동은 `D:\Agent Project\OHLCV\docs\agent-ledger\README.md` 참조)*
 - **시크릿**: `DART_API_KEY`·`KIS_*`·DB 비밀번호는 `.env`에서만 읽고 로그·원장·manifest·채팅에 출력 금지(`P0-A`).
 - **기록**: 수집 전 예상 호출 수, 수집 후 실제 호출 수·원장·커버리지·SHA-256 manifest·PIT 불변성 감사를 `DEVLOG.md`와 `docs/research/`에 기록.
 

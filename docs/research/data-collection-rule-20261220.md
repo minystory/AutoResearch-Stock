@@ -14,6 +14,7 @@
 2. 수집 전에 **예상 호출 수(상한 포함)**와 사용할 API 키 이름(값 아님)을 작업 계획에 기록한다.
 3. Stage 1 통과 전 OOS 구간(`2024-01-01+`)의 수익률·자산곡선·성과 지표는 **열람·평가하지 않는다**. 데이터 수집 단계에서는 커버리지·날짜 범위·PIT 무결성·행 수 등 메타데이터 감사만 허용한다.
 4. 공식 Stage 1/2 평가는 동결 코드·사전 등록·`n_trials` 원장 규칙(`oos-policy-20261205.md`)을 따른다.
+5. **OHLCV 공유 데이터 사용 기록**: OHLCV 데이터를 사용하기 전에 `D:\Agent Project\OHLCV\docs\agent-usage\README.md`를 읽고, 사용 후 `D:\Agent Project\OHLCV\docs\agent-usage/`에 사용기록(`YYYYMMDDTHHMMSSZ-AutoResearchStock-<slug>.md`, `TEMPLATE.md` 기반)을 작성해 `OHLCV` 저장소에 트레일러와 함께 `--only` 커밋한다. *(코드 수정·컨테이너 재기동 원장은 `D:\Agent Project\OHLCV\docs\agent-ledger\README.md` 참조)*
 
 ## 2. OpenDART 호출 규칙 (DC-2 ~ DC-4)
 
