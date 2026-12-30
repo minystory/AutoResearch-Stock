@@ -2,6 +2,23 @@
 
 ---
 
+## [2026-12-30] 작업자: AI Agent — stale 선검사·페이즈 재시도 쿨다운·하이브리드 일봉 자동갱신 폴백
+
+### 변경 파일
+- `src/executor/live_runner.py` — `run_close_phase()`에서 브로커·대사 호출 전 벤치마크(`102110`) 1차 신선도 선검사(stale 시 KIS 호출 0회로 즉시 `HALTED_STALE_DATA`, 중복 `load_benchmark_bars` 제거) (`MAJOR 1`)
+- `scripts/run_live_trading.py` — `_is_cooldown_active()`, `_refresh_window_start()`, `_is_cache_fresh_for_day()`, `_maybe_run_phase()` 추가; `open`/`close` 비완료 상태 300초 종료시각 기준 쿨다운 및 `--refresh-delay-minutes` + `freshness_check`(호스트 선갱신 완료 시 0 호출 스킵) 적용 (`MAJOR 1`, `2번 하이브리드`)
+- `scripts/refresh_ohlcv_cache.py` — `_SUPPORTED_FORMATS` 화이트리스트 검증(`ValueError`), `_discover_cache_symbols()` / `_resolve_load_path()`로 `.pkl`/`.parquet` 혼재 디렉터리 종목 누락 방지 (`MINOR 2`)
+- `src/collector/krx_gate.py` — `KRX_GATE_STATE_PATH` 환경변수 지원(컨테이너 내부 `/app/data/state/krx_call_state.json` 기록)
+- `docker-compose.live.yml` — `./data/ohlcv_cache` `:ro` 제거, `KRX_GATE_STATE_PATH` 설정, `--auto-refresh-ohlcv --ohlcv-source pykrx --fallback-ohlcv-db --ohlcv-format auto --halted-symbols 020560 --refresh-delay-minutes 5` 폴백 활성화(호스트 `16:20 KST` 기본 + 컨테이너 `16:25~16:35 KST` 폴백)
+- `tests/test_live_phase_l3.py` — TDD RED→GREEN 회귀 테스트 6건 추가 및 `test_daemon_step_retries_on_stale_and_survives_exception` 쿨다운 경계(실제 `monotonic` 밀리초 오차 회피 5초 여유) 갱신 (`MINOR 3`)
+
+### 검증 및 거버넌스
+- [x] `ruff` 0 errors, `mypy --explicit-package-bases --follow-imports=silent` 4 files clean
+- [x] `trading_engine/tests` `342 passed, 1 warning in 9.80s`; 루트 `tests/` 선행 `834 passed, 2 skipped` (`test_live_phase_l3.py` 픽스처 수정 후 `test_live_phase_l3.py`+`test_krx_gate.py` `57 passed in 4.59s`), 후속 `test_main.py`~`test_zlr_step0.py` `372 passed, 4 warnings in 489.75s`
+- [x] `P0-10` 청산 CCI 0줄(`P0_10_ZERO_CCI_OK`), 보호 9개 경로 **0줄 변경**, `OOS(2024+)` 미열람, 외부 API/OHLCV_DB 쿼리 0회, 로컬 커밋만 수행(미푸시)
+
+---
+
 ## [2026-12-30] 작업자: AI Agent — `data/ohlcv_cache` Parquet 전환 및 페이퍼 데몬 컨테이너 호환성 확보
 
 ### 원인 및 조치

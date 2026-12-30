@@ -1127,33 +1127,42 @@ async def test_stop_reprice_rejected_marks_cancelled_and_halted_held_does_not_fr
 
 @pytest.mark.asyncio
 async def test_daemon_step_retries_on_stale_and_survives_exception(tmp_path: Path) -> None:
-    """_daemon_tick은 예외 격리·알림, stale 시 재시도 허용, OK 시 영속 마킹을 보장한다."""
+    """_daemon_tick은 예외 격리·알림, 300초 쿨다운 재시도, OK 시 영속 마킹을 보장한다."""
     from scripts.run_live_trading import KST, _daemon_tick  # noqa: PLC0415
     from src.executor.live_runner import ClosePhaseReport  # noqa: PLC0415
 
     store = OrderStore(tmp_path / "daemon.db")
     notes: list[str] = []
     close_runner = AsyncMock()
-    now_close = datetime(2023, 5, 2, 16, 36, tzinfo=KST)
+    t1 = datetime(2023, 5, 2, 16, 36, 0, tzinfo=KST)
+    t1_cd = datetime(2023, 5, 2, 16, 37, 0, tzinfo=KST)
+    t2 = datetime(2023, 5, 2, 16, 41, 5, tzinfo=KST)
+    t2_cd = datetime(2023, 5, 2, 16, 42, 5, tzinfo=KST)
+    t3 = datetime(2023, 5, 2, 16, 46, 10, tzinfo=KST)
+    t3_done = datetime(2023, 5, 2, 16, 47, 10, tzinfo=KST)
 
     close_runner.run_close_phase = AsyncMock(side_effect=RuntimeError("boom"))
-    await _daemon_tick(close_runner, store, lambda m: notes.append(m) or True, now_close)
+    await _daemon_tick(close_runner, store, lambda m: notes.append(m) or True, t1)
+    await _daemon_tick(close_runner, store, lambda m: notes.append(m) or True, t1_cd)
+    assert close_runner.run_close_phase.call_count == 1
     assert store.get_runtime_state("daemon_last_close_date") is None
     assert any("DAEMON ERROR" in n for n in notes)
 
     close_runner.run_close_phase = AsyncMock(
         return_value=ClosePhaseReport(as_of=date(2023, 5, 2), status="HALTED_STALE_DATA")
     )
-    await _daemon_tick(close_runner, store, lambda m: notes.append(m) or True, now_close)
+    await _daemon_tick(close_runner, store, lambda m: notes.append(m) or True, t2)
+    await _daemon_tick(close_runner, store, lambda m: notes.append(m) or True, t2_cd)
+    assert close_runner.run_close_phase.call_count == 1
     assert store.get_runtime_state("daemon_last_close_date") is None
 
     close_runner.run_close_phase = AsyncMock(
         return_value=ClosePhaseReport(as_of=date(2023, 5, 2), status="OK")
     )
-    await _daemon_tick(close_runner, store, lambda m: notes.append(m) or True, now_close)
+    await _daemon_tick(close_runner, store, lambda m: notes.append(m) or True, t3)
     assert store.get_runtime_state("daemon_last_close_date") == "2023-05-02"
     call_count_before = close_runner.run_close_phase.call_count
-    await _daemon_tick(close_runner, store, lambda m: notes.append(m) or True, now_close)
+    await _daemon_tick(close_runner, store, lambda m: notes.append(m) or True, t3_done)
     assert close_runner.run_close_phase.call_count == call_count_before
 
 
@@ -2333,3 +2342,236 @@ def test_run_live_trading_parser_accepts_ohlcv_format() -> None:
     assert default_args.ohlcv_format == "auto"
     pq_args = build_parser().parse_args(["--phase", "daemon", "--ohlcv-format", "parquet"])
     assert pq_args.ohlcv_format == "parquet"
+
+
+@pytest.mark.asyncio
+async def test_run_close_phase_stale_benchmark_skips_broker_calls(tmp_path: Path) -> None:
+    """벤치마크가 stale이면 브로커·대사 호출 0회로 즉시 HALTED_STALE_DATA를 반환한다."""
+    from src.executor.live_runner import LiveDailyRunner  # noqa: PLC0415
+
+    close_day = date(2023, 5, 2)
+    stale_req_day = date(2023, 5, 3)
+    runner_obj, _store, _cb, _call_log, _notes = _build_runner_env(tmp_path, close_day)
+    assert isinstance(runner_obj, LiveDailyRunner)
+
+    broker = runner_obj._broker  # noqa: SLF001
+    reconciler = runner_obj._reconciler  # noqa: SLF001
+    bal_pos_spy = AsyncMock()
+    bal_spy = AsyncMock()
+    pos_spy = AsyncMock()
+    recon_spy = AsyncMock()
+    broker.get_balance_and_positions = bal_pos_spy
+    broker.get_balance = bal_spy
+    broker.get_positions = pos_spy
+    reconciler.reconcile = recon_spy
+
+    rep = await runner_obj.run_close_phase(stale_req_day)
+    assert rep.status == "HALTED_STALE_DATA"
+    assert rep.reconcile_allow_new_buy is False
+    assert "102110" in rep.stale_symbols
+    assert bal_pos_spy.call_count == 0
+    assert bal_spy.call_count == 0
+    assert pos_spy.call_count == 0
+    assert recon_spy.call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_daemon_tick_throttles_open_phase_retries_from_finish_time(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """open 페이즈 비완료 상태는 실행 종료 시각 기준 300초 쿨다운 동안 재시도를 억제한다."""
+    import scripts.run_live_trading as cli_mod  # noqa: PLC0415
+    from src.executor.live_runner import OpenPhaseReport  # noqa: PLC0415
+
+    store = OrderStore(tmp_path / "open_cd.db")
+    runner = AsyncMock()
+    clock = [500.0]
+    calls = 0
+
+    def _fake_monotonic() -> float:
+        return clock[0]
+
+    async def _slow_sync_err(day: date) -> OpenPhaseReport:
+        nonlocal calls
+        calls += 1
+        clock[0] += 60.0
+        return OpenPhaseReport(as_of=day, status="HALTED_SYNC_ERROR")
+
+    runner.run_open_phase = AsyncMock(side_effect=_slow_sync_err)
+    monkeypatch.setattr(cli_mod.time_mod, "monotonic", _fake_monotonic)
+
+    t_start = datetime(2023, 5, 2, 9, 0, tzinfo=cli_mod.KST)
+    t_within_cd = datetime(2023, 5, 2, 9, 4, tzinfo=cli_mod.KST)
+    t_after_cd = datetime(2023, 5, 2, 9, 6, tzinfo=cli_mod.KST)
+
+    await cli_mod._daemon_tick(runner, store, lambda _m: True, t_start)  # noqa: SLF001
+    assert calls == 1
+    await cli_mod._daemon_tick(runner, store, lambda _m: True, t_within_cd)  # noqa: SLF001
+    assert calls == 1
+    await cli_mod._daemon_tick(runner, store, lambda _m: True, t_after_cd)  # noqa: SLF001
+    assert calls == 2  # noqa: PLR2004
+
+
+@pytest.mark.asyncio
+async def test_daemon_tick_refresh_delay_and_skips_when_host_already_fresh(
+    tmp_path: Path,
+) -> None:
+    """refresh_delay_minutes 지연 후 호스트 갱신이 이미 끝났으면 0회 호출로 완료 마킹한다."""
+    from scripts.run_live_trading import KST, _daemon_tick  # noqa: PLC0415
+
+    store = OrderStore(tmp_path / "ref_delay.db")
+    runner = AsyncMock()
+    calls = 0
+
+    async def _fake_refresh(_d: date) -> bool:
+        nonlocal calls
+        calls += 1
+        return True
+
+    t_early = datetime(2023, 5, 9, 16, 22, tzinfo=KST)
+    t_delayed = datetime(2023, 5, 9, 16, 25, tzinfo=KST)
+
+    # 1. 지연 창 이전에는 fresh 여부와 무관하게 실행하지 않음
+    await _daemon_tick(
+        runner,
+        store,
+        lambda _m: True,
+        t_early,
+        refresh_fn=_fake_refresh,
+        refresh_delay_minutes=5,
+        freshness_check=lambda _d: False,
+    )
+    assert calls == 0
+
+    # 2. 이미 fresh이면 refresh_fn 호출 0회로 당일 완료 마킹
+    await _daemon_tick(
+        runner,
+        store,
+        lambda _m: True,
+        t_delayed,
+        refresh_fn=_fake_refresh,
+        refresh_delay_minutes=5,
+        freshness_check=lambda _d: True,
+    )
+    assert calls == 0
+    assert store.get_runtime_state("daemon_last_refresh_date") == "2023-05-09"
+
+    # 3. 미갱신(freshness_check=False)이면 폴백 refresh_fn 실행
+    store2 = OrderStore(tmp_path / "ref_delay2.db")
+    await _daemon_tick(
+        runner,
+        store2,
+        lambda _m: True,
+        t_delayed,
+        refresh_fn=_fake_refresh,
+        refresh_delay_minutes=5,
+        freshness_check=lambda _d: False,
+    )
+    assert calls == 1
+    assert store2.get_runtime_state("daemon_last_refresh_date") == "2023-05-09"
+
+
+def test_is_cache_fresh_for_day_requires_manifest_and_benchmark(tmp_path: Path) -> None:
+    """manifest(날짜/fail_count=0/ok_count>0)와 102110 벤치마크 최신일이 모두 일치해야 True다."""
+    import json  # noqa: PLC0415
+
+    from scripts.run_live_trading import _is_cache_fresh_for_day  # noqa: PLC0415
+
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = tmp_path / "manifest.json"
+    day = date(2026, 12, 29)
+    _make_ohlcv("102110", pd.bdate_range("2026-12-24", periods=4), use_index=True).to_parquet(
+        cache_dir / "102110.parquet"
+    )
+
+    manifest_path.write_text(
+        json.dumps({"end_date": "2026-12-29", "fail_count": 0, "ok_count": 200}),
+        encoding="utf-8",
+    )
+    assert _is_cache_fresh_for_day(cache_dir, manifest_path, day) is True
+    assert _is_cache_fresh_for_day(cache_dir, manifest_path, date(2026, 12, 30)) is False
+
+    manifest_path.write_text(
+        json.dumps({"end_date": "2026-12-29", "fail_count": 1, "ok_count": 199}),
+        encoding="utf-8",
+    )
+    assert _is_cache_fresh_for_day(cache_dir, manifest_path, day) is False
+
+    manifest_path.write_text(
+        json.dumps({"end_date": "2026-12-29", "fail_count": 0, "ok_count": 0}),
+        encoding="utf-8",
+    )
+    assert _is_cache_fresh_for_day(cache_dir, manifest_path, day) is False
+
+    # 벤치마크 날짜가 manifest보다 하루 뒤처지면 False
+    _make_ohlcv("102110", pd.bdate_range("2026-12-23", periods=4), use_index=True).to_parquet(
+        cache_dir / "102110.parquet"
+    )
+    manifest_path.write_text(
+        json.dumps({"end_date": "2026-12-29", "fail_count": 0, "ok_count": 200}),
+        encoding="utf-8",
+    )
+    assert _is_cache_fresh_for_day(cache_dir, manifest_path, day) is False
+
+
+@pytest.mark.asyncio
+async def test_refresh_ohlcv_cache_rejects_invalid_format_and_preserves_mixed_dir_symbols(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """허용되지 않은 포맷은 ValueError로 거부하고, 혼재 디렉터리는 모든 종목을 보존 갱신한다."""
+    from scripts import refresh_ohlcv_cache as mod  # noqa: PLC0415
+
+    assert mod.build_parser().parse_args([]).format == "auto"
+    assert mod.build_parser().parse_args(["--format", "parquet"]).format == "parquet"
+    with pytest.raises(ValueError, match="Unsupported cache format"):
+        mod._resolve_file_ext(tmp_path, "csv")  # noqa: SLF001
+    with pytest.raises(ValueError, match="Unsupported cache format"):
+        mod._resolve_file_ext(tmp_path, "")  # noqa: SLF001
+
+    async def _noop_acquire() -> None:
+        return None
+
+    sample = _make_ohlcv("005930", pd.bdate_range("2026-12-24", periods=3), use_index=True)
+
+    def _fake_pykrx(_sym: str, _start: date, _end: date) -> pd.DataFrame:
+        return sample
+
+    monkeypatch.setattr(mod.KRX_GATE, "acquire", _noop_acquire)
+    monkeypatch.setattr(mod, "_fetch_pykrx_sync", _fake_pykrx)
+
+    mixed_dir = tmp_path / "mixed"
+    mixed_dir.mkdir(parents=True, exist_ok=True)
+    _make_ohlcv("005930", pd.bdate_range("2026-12-21", periods=2), use_index=True).to_pickle(
+        mixed_dir / "005930.pkl"
+    )
+    _make_ohlcv("000660", pd.bdate_range("2026-12-21", periods=2), use_index=True).to_parquet(
+        mixed_dir / "000660.parquet"
+    )
+
+    ok = await mod.refresh_ohlcv_cache(
+        mixed_dir,
+        benchmark="102110",
+        end_date=date(2026, 12, 28),
+        file_format="auto",
+        manifest_path=tmp_path / "mixed_manifest.json",
+    )
+    assert ok is True
+    assert (mixed_dir / "005930.parquet").exists()
+    assert (mixed_dir / "000660.parquet").exists()
+    assert (mixed_dir / "102110.parquet").exists()
+
+
+def test_krx_call_gate_respects_env_state_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """KRX_GATE_STATE_PATH 환경변수가 설정되면 KrxCallGate 기본 상태 경로로 사용한다."""
+    from src.collector.krx_gate import KrxCallGate  # noqa: PLC0415
+
+    custom = tmp_path / "state" / "krx_call_state.json"
+    monkeypatch.setenv("KRX_GATE_STATE_PATH", str(custom))
+    gate = KrxCallGate()
+    assert gate.state_path == custom

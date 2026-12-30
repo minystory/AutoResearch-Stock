@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import random
 import time
 from collections.abc import Awaitable, Callable
@@ -57,7 +58,7 @@ class KrxCallGate:
     def __init__(  # noqa: PLR0913 — 게이트 정책 입력 묶음
         self,
         *,
-        state_path: Path = DEFAULT_STATE_PATH,
+        state_path: Path | None = None,
         min_interval: float = DEFAULT_MIN_INTERVAL,
         jitter: float = DEFAULT_JITTER,
         daily_cap: int = DEFAULT_DAILY_CAP,
@@ -66,7 +67,9 @@ class KrxCallGate:
         clock: Callable[[], float] = time.time,
         sleeper: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
-        """게이트 정책과 상태 저장 경로를 고정한다."""
+        """게이트 정책과 상태 저장 경로를 고정한다(`KRX_GATE_STATE_PATH` 환경변수 지원)."""
+        if state_path is None:
+            state_path = Path(os.environ.get("KRX_GATE_STATE_PATH", str(DEFAULT_STATE_PATH)))
         self.state_path = state_path
         self.min_interval = max(0.0, min_interval)
         self.jitter = max(0.0, jitter)

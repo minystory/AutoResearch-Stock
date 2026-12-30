@@ -656,6 +656,29 @@ class LiveDailyRunner:
                 as_of=as_of, status="HALTED_KILL_SWITCH", detail=ks_reason
             )
 
+        # 브로커·대사 호출 전 벤치마크(102110) 1차 신선도 선검사 (stale 시 KIS 호출 0회)
+        bench = self._feed.load_benchmark_bars(as_of=as_of, symbol=self._cfg.benchmark_symbol)
+        bench_fresh, bench_stale = self._feed.verify_freshness(
+            {},
+            bench,
+            as_of=as_of,
+            benchmark_symbol=self._cfg.benchmark_symbol,
+        )
+        if not bench_fresh:
+            msg = (
+                f"[CLOSE {as_of}] 일봉 stale 감지 — 큐 미갱신(fail-closed): "
+                f"{','.join(bench_stale)}"
+            )
+            logger.warning(msg)
+            self._notify(msg)
+            return ClosePhaseReport(
+                as_of=as_of,
+                status="HALTED_STALE_DATA",
+                reconcile_allow_new_buy=False,
+                stale_symbols=tuple(bench_stale),
+                detail="stale_data",
+            )
+
         # 장중 지연 체결분을 대사 직전에 catch-up 동기화
         await self._adapter.sync_open_orders(as_of=as_of)
         snapshot = await self._fetch_broker_snapshot(as_of)
@@ -685,7 +708,6 @@ class LiveDailyRunner:
                 "Halted held symbols excluded from freshness gate: %s",
                 ",".join(sorted(halted_held)),
             )
-        bench = self._feed.load_benchmark_bars(as_of=as_of, symbol=self._cfg.benchmark_symbol)
         is_fresh, stale = self._feed.verify_freshness(
             bars,
             bench,

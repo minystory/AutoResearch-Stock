@@ -337,14 +337,42 @@ def _write_manifest(manifest_path: Path, manifest: dict[str, object]) -> None:
     tmp_manifest.replace(manifest_path)
 
 
+_SUPPORTED_FORMATS = frozenset({"pkl", "parquet"})
+
+
 def _resolve_file_ext(cache_dir: Path, file_format: str) -> str:
-    """캐시 파일 확장자를 결정한다(`auto`는 기존 `.parquet` 존재 시 `.parquet`, 아니면 `.pkl`)."""
+    """캐시 파일 확장자를 결정·검증한다(`auto`는 `.parquet` 존재 시 유지, 아니면 `.pkl`)."""
     normalized = file_format.strip().lower().lstrip(".")
     if normalized == "auto":
         if cache_dir.exists() and any(cache_dir.glob("*.parquet")):
             return ".parquet"
         return ".pkl"
+    if normalized not in _SUPPORTED_FORMATS:
+        raise ValueError(f"Unsupported cache format: {file_format!r}")
     return f".{normalized}"
+
+
+def _discover_cache_symbols(cache_dir: Path, ext: str) -> list[str]:
+    """캐시 디렉터리 내 `.parquet`/`.pkl` 종목을 병합 수집하고 혼재 시 경고한다."""
+    parquet_syms = {p.stem for p in cache_dir.glob("*.parquet") if p.stem}
+    pkl_syms = {p.stem for p in cache_dir.glob("*.pkl") if p.stem}
+    existing_syms = sorted(parquet_syms | pkl_syms)
+    if parquet_syms and pkl_syms:
+        logger.warning(
+            "Mixed cache extensions detected in %s; refreshing %d symbols as %s",
+            cache_dir,
+            len(existing_syms),
+            ext,
+        )
+    return existing_syms
+
+
+def _resolve_load_path(path: Path, sym: str, alt_ext: str) -> Path:
+    """목표 확장자 파일이 없을 때 대체 확장자 파일에서 기존 이력을 읽도록 선택한다."""
+    if path.exists():
+        return path
+    alt_path = path.with_name(f"{sym}{alt_ext}")
+    return alt_path if alt_path.exists() else path
 
 
 async def refresh_ohlcv_cache(  # noqa: PLR0913, PLR0915
@@ -363,10 +391,11 @@ async def refresh_ohlcv_cache(  # noqa: PLR0913, PLR0915
     """캐시 디렉터리 내 종목과 벤치마크를 증분 갱신하고 manifest를 저장한다."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     ext = _resolve_file_ext(cache_dir, file_format)
+    alt_ext = ".pkl" if ext == ".parquet" else ".parquet"
     target_end = end_date if end_date is not None else _default_end_date()
     bench_sym = benchmark.strip()
 
-    existing_syms = sorted(p.stem for p in cache_dir.glob(f"*{ext}") if p.stem)
+    existing_syms = _discover_cache_symbols(cache_dir, ext)
     symbols = sorted({*existing_syms, bench_sym})
     logger.info(
         "ADR-038 예상 호출: %d종목 (벤치=%s, 상한=%s, 포맷=%s, src=%s, fb=%s)",
@@ -396,8 +425,9 @@ async def refresh_ohlcv_cache(  # noqa: PLR0913, PLR0915
                 skipped_halted.append(sym)
                 continue
             path = cache_dir / f"{sym}{ext}"
-            existing, start_date = _load_existing_and_start(path)
-            if start_date > target_end:
+            load_path = _resolve_load_path(path, sym, alt_ext)
+            existing, start_date = _load_existing_and_start(load_path)
+            if start_date > target_end and path.exists():
                 if existing is not None:
                     manifest_entries[sym] = {
                         "rows": len(existing),

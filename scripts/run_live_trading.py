@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import os
 import sys
@@ -13,6 +14,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
 import dotenv
+import pandas as pd
 
 _ROOT = Path(__file__).resolve().parent.parent
 _TE_SRC = _ROOT / "trading_engine" / "src"
@@ -29,7 +31,12 @@ from src.collector.kis_gate import KisCallGate  # noqa: E402
 from src.executor.circuit_breaker import CircuitBreaker  # noqa: E402
 from src.executor.idempotency import IdempotencyGuard  # noqa: E402
 from src.executor.kill_switch import KillSwitch  # noqa: E402
-from src.executor.live_runner import LiveDailyRunner, LiveRunnerConfig  # noqa: E402
+from src.executor.live_runner import (  # noqa: E402
+    ClosePhaseReport,
+    LiveDailyRunner,
+    LiveRunnerConfig,
+    OpenPhaseReport,
+)
 from src.executor.market_data_feed import LocalCacheMarketDataFeed  # noqa: E402
 from src.executor.notifier import TelegramNotifier  # noqa: E402
 from src.executor.order_store import OrderStore  # noqa: E402
@@ -47,9 +54,12 @@ _REFRESH_WINDOW = (time(16, 20), time(16, 35))
 _CLOSE_WINDOW = (time(16, 35), time(16, 50))
 _INTRADAY_SYNC_INTERVAL_SECONDS = 900.0
 _REFRESH_RETRY_COOLDOWN_SECONDS = 300.0
+_PHASE_RETRY_COOLDOWN_SECONDS = 300.0
 _DAEMON_POLL_SECONDS = 30.0
 _PAPER_MIN_INTERVAL = 1.1
 _REAL_MIN_INTERVAL = 0.35
+_DEFAULT_BENCHMARK_SYMBOL = "102110"
+_DONE_STATUSES = ("OK", "SKIPPED_HOLIDAY", "HALTED_KILL_SWITCH")
 _DEFAULT_STRATEGY_CONFIG = Path("trading_engine/configs/strategies/paper_vts_v2.json")
 
 
@@ -121,6 +131,12 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("auto", "pkl", "parquet"),
         default="auto",
         help="자동 갱신 캐시 파일 포맷(기본 auto: 기존 .parquet 존재 시 유지, 아니면 .pkl)",
+    )
+    parser.add_argument(
+        "--refresh-delay-minutes",
+        type=int,
+        default=0,
+        help="자동 갱신 시작 지연(분, 기본 0 — 호스트 우선 후 폴백 시 5 권장)",
     )
     parser.add_argument(
         "--halted-symbols",
@@ -219,22 +235,102 @@ async def _maybe_sync_intraday(
         notifier(f"[DAEMON ERROR] sync {today.isoformat()}: {type(exc).__name__}")
 
 
+def _is_cooldown_active(
+    order_store: OrderStore,
+    key: str,
+    now_kst: datetime,
+    cooldown_seconds: float,
+) -> bool:
+    """저장된 마지막 시도 종료 시각 기준으로 재시도 쿨다운 활성 여부를 판정한다."""
+    last_attempt_raw = order_store.get_runtime_state(key)
+    if not last_attempt_raw:
+        return False
+    try:
+        elapsed = (now_kst - datetime.fromisoformat(last_attempt_raw)).total_seconds()
+    except ValueError:
+        logger.warning("Invalid %s; retrying", key)
+        return False
+    return elapsed < cooldown_seconds
+
+
+def _refresh_window_start(delay_minutes: int) -> time:
+    """자동 갱신 시작 시각에 지연(분)을 더하되 종료 시각 직전 이하로 유지한다."""
+    base = datetime.combine(date(2000, 1, 1), _REFRESH_WINDOW[0])
+    limit = datetime.combine(date(2000, 1, 1), _REFRESH_WINDOW[1]) - timedelta(seconds=1)
+    shifted = min(base + timedelta(minutes=max(0, delay_minutes)), limit)
+    return shifted.time()
+
+
+def _is_cache_fresh_for_day(
+    cache_dir: Path,
+    manifest_path: Path,
+    day: date,
+    *,
+    benchmark: str = _DEFAULT_BENCHMARK_SYMBOL,
+) -> bool:
+    """manifest(날짜/fail_count=0/ok_count>0)와 벤치마크 최신일이 모두 당일인지 확인한다."""
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if (
+            manifest.get("end_date") != day.isoformat()
+            or int(manifest.get("fail_count", -1)) != 0
+            or int(manifest.get("ok_count", 0)) <= 0
+        ):
+            return False
+        feed = LocalCacheMarketDataFeed(cache_dir=cache_dir)
+        bench = feed.load_benchmark_bars(as_of=day, symbol=benchmark)
+        if bench.empty:
+            return False
+        return bool(pd.Timestamp(bench["timestamp"].max()).date() == day)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        logger.warning("Cache freshness check failed for %s (%s)", day, type(exc).__name__)
+        return False
+
+
+async def _maybe_run_phase(
+    phase: str,
+    phase_fn: Callable[[date], Awaitable[ClosePhaseReport | OpenPhaseReport]],
+    order_store: OrderStore,
+    notifier: Callable[[str], bool],
+    now_kst: datetime,
+) -> None:
+    """open/close 페이즈를 쿨다운 가드와 함께 실행하고 완료/종료시각을 기록한다."""
+    today = now_kst.date()
+    today_str = today.isoformat()
+    attempt_key = f"daemon_last_{phase}_attempt_ts"
+    if _is_cooldown_active(order_store, attempt_key, now_kst, _PHASE_RETRY_COOLDOWN_SECONDS):
+        return
+    started = time_mod.monotonic()
+    try:
+        rep = await phase_fn(today)
+        logger.info("Daemon %s phase finished: %s", phase, rep)
+        if rep.status in _DONE_STATUSES:
+            order_store.set_runtime_state(f"daemon_last_{phase}_date", today_str)
+    except Exception as exc:
+        logger.exception("Daemon %s phase error", phase)
+        notifier(f"[DAEMON ERROR] {phase} {today_str}: {type(exc).__name__}")
+    finally:
+        finished_at = now_kst + timedelta(seconds=max(0.0, time_mod.monotonic() - started))
+        order_store.set_runtime_state(attempt_key, finished_at.isoformat())
+
+
 async def _maybe_refresh_ohlcv(
     refresh_fn: Callable[[date], Awaitable[bool]],
     order_store: OrderStore,
     notifier: Callable[[str], bool],
     now_kst: datetime,
+    *,
+    freshness_check: Callable[[date], bool] | None = None,
 ) -> None:
     today = now_kst.date()
     today_str = today.isoformat()
-    last_attempt_raw = order_store.get_runtime_state("daemon_last_refresh_attempt_ts")
-    if last_attempt_raw:
-        try:
-            elapsed = (now_kst - datetime.fromisoformat(last_attempt_raw)).total_seconds()
-            if elapsed < _REFRESH_RETRY_COOLDOWN_SECONDS:
-                return
-        except ValueError:
-            logger.warning("Invalid daemon_last_refresh_attempt_ts; retrying refresh")
+    attempt_key = "daemon_last_refresh_attempt_ts"
+    if _is_cooldown_active(order_store, attempt_key, now_kst, _REFRESH_RETRY_COOLDOWN_SECONDS):
+        return
+    if freshness_check is not None and freshness_check(today):
+        logger.info("OHLCV cache already fresh for %s; skipping fallback refresh", today_str)
+        order_store.set_runtime_state("daemon_last_refresh_date", today_str)
+        return
     started = time_mod.monotonic()
     try:
         ok = await refresh_fn(today)
@@ -248,71 +344,82 @@ async def _maybe_refresh_ohlcv(
         notifier(f"[DAEMON ERROR] refresh {today_str}: {type(exc).__name__}")
     finally:
         finished_at = now_kst + timedelta(seconds=max(0.0, time_mod.monotonic() - started))
-        order_store.set_runtime_state("daemon_last_refresh_attempt_ts", finished_at.isoformat())
+        order_store.set_runtime_state(attempt_key, finished_at.isoformat())
 
 
-async def _daemon_tick(
+async def _daemon_tick(  # noqa: PLR0913
     runner: LiveDailyRunner,
     order_store: OrderStore,
     notifier: Callable[[str], bool],
     now_kst: datetime,
     *,
     refresh_fn: Callable[[date], Awaitable[bool]] | None = None,
+    refresh_delay_minutes: int = 0,
+    freshness_check: Callable[[date], bool] | None = None,
 ) -> None:
-    """데몬 단일 틱: 예외 격리·알림, 성공/휴장 시에만 일자 마커 영속 저장."""
+    """데몬 단일 틱: 예외 격리·쿨다운 재시도, 성공/휴장 시에만 일자 마커 영속 저장."""
     today = now_kst.date()
     today_str = today.isoformat()
     cur_t = now_kst.timetz().replace(tzinfo=None)
-    done_statuses = ("OK", "SKIPPED_HOLIDAY", "HALTED_KILL_SWITCH")
+    refresh_start = _refresh_window_start(refresh_delay_minutes)
 
     if (
         _OPEN_WINDOW[0] <= cur_t < _OPEN_WINDOW[1]
         and order_store.get_runtime_state("daemon_last_open_date") != today_str
     ):
-        try:
-            rep = await runner.run_open_phase(today)
-            logger.info("Daemon open phase finished: %s", rep)
-            if rep.status in done_statuses:
-                order_store.set_runtime_state("daemon_last_open_date", today_str)
-        except Exception as exc:
-            logger.exception("Daemon open phase error")
-            notifier(f"[DAEMON ERROR] open {today_str}: {type(exc).__name__}")
+        await _maybe_run_phase("open", runner.run_open_phase, order_store, notifier, now_kst)
     elif (
         refresh_fn is not None
         and is_krx_trading_day(today)
-        and _REFRESH_WINDOW[0] <= cur_t < _REFRESH_WINDOW[1]
+        and refresh_start <= cur_t < _REFRESH_WINDOW[1]
         and order_store.get_runtime_state("daemon_last_refresh_date") != today_str
     ):
-        await _maybe_refresh_ohlcv(refresh_fn, order_store, notifier, now_kst)
+        await _maybe_refresh_ohlcv(
+            refresh_fn,
+            order_store,
+            notifier,
+            now_kst,
+            freshness_check=freshness_check,
+        )
     elif (
         _CLOSE_WINDOW[0] <= cur_t < _CLOSE_WINDOW[1]
         and order_store.get_runtime_state("daemon_last_close_date") != today_str
     ):
-        try:
-            rep_c = await runner.run_close_phase(today)
-            logger.info("Daemon close phase finished: %s", rep_c)
-            if rep_c.status in done_statuses:
-                order_store.set_runtime_state("daemon_last_close_date", today_str)
-        except Exception as exc:
-            logger.exception("Daemon close phase error")
-            notifier(f"[DAEMON ERROR] close {today_str}: {type(exc).__name__}")
+        await _maybe_run_phase("close", runner.run_close_phase, order_store, notifier, now_kst)
     elif is_krx_trading_day(today) and _OPEN_WINDOW[1] <= cur_t < _INTRADAY_SYNC_END:
         await _maybe_sync_intraday(runner, order_store, notifier, now_kst)
 
 
-async def _run_daemon(
+async def _run_daemon(  # noqa: PLR0913
     runner: LiveDailyRunner,
     order_store: OrderStore,
     notifier: Callable[[str], bool],
     *,
     refresh_fn: Callable[[date], Awaitable[bool]] | None = None,
+    refresh_delay_minutes: int = 0,
+    freshness_check: Callable[[date], bool] | None = None,
 ) -> None:
     mode = os.getenv("KIS_ACCOUNT_TYPE", "paper").strip().lower() or "paper"
-    logger.info("Live daemon started (mode=%s, KST 09:00 open / 16:35 close)", mode)
-    notifier(f"[DAEMON START] V2 {mode} 워커 시작 (KST 09:00 집행 / 16:35 평가)")
+    ref_state = "on" if refresh_fn is not None else "off"
+    logger.info(
+        "Live daemon started (mode=%s, KST 09:00 open / 16:35 close, auto_refresh=%s, delay=%dm)",
+        mode,
+        ref_state,
+        refresh_delay_minutes,
+    )
+    notifier(
+        f"[DAEMON START] V2 {mode} 워커 시작 "
+        f"(KST 09:00 집행 / 16:35 평가, auto_refresh={ref_state})"
+    )
     while True:
         await _daemon_tick(
-            runner, order_store, notifier, datetime.now(KST), refresh_fn=refresh_fn
+            runner,
+            order_store,
+            notifier,
+            datetime.now(KST),
+            refresh_fn=refresh_fn,
+            refresh_delay_minutes=refresh_delay_minutes,
+            freshness_check=freshness_check,
         )
         await asyncio.sleep(_DAEMON_POLL_SECONDS)
 
@@ -322,6 +429,8 @@ async def _async_main(args: argparse.Namespace) -> int:
     target_date = date.fromisoformat(args.as_of) if args.as_of else datetime.now(KST).date()
     runner, reconciler, order_store, notifier, broker = _build_runner(args)
     refresh_fn: Callable[[date], Awaitable[bool]] | None = None
+    freshness_check: Callable[[date], bool] | None = None
+    refresh_delay = max(0, int(args.refresh_delay_minutes))
     if args.auto_refresh_ohlcv:
         from scripts.refresh_ohlcv_cache import (  # noqa: PLC0415
             _parse_symbol_csv,
@@ -329,19 +438,24 @@ async def _async_main(args: argparse.Namespace) -> int:
         )
 
         halted_syms = _parse_symbol_csv(args.halted_symbols)
+        manifest_path = args.state_dir / "ohlcv_refresh_manifest.json"
 
         async def _auto_refresh(day: date) -> bool:
             return await refresh_ohlcv_cache(
                 args.cache_dir,
                 end_date=day,
                 file_format=args.ohlcv_format,
-                manifest_path=args.state_dir / "ohlcv_refresh_manifest.json",
+                manifest_path=manifest_path,
                 source=args.ohlcv_source,
                 fallback_to_ohlcv_db=args.fallback_ohlcv_db,
                 halted_symbols=halted_syms,
             )
 
+        def _check_fresh(day: date) -> bool:
+            return _is_cache_fresh_for_day(args.cache_dir, manifest_path, day)
+
         refresh_fn = _auto_refresh
+        freshness_check = _check_fresh
     try:
         if args.phase == "close":
             rep_c = await runner.run_close_phase(target_date)
@@ -357,7 +471,14 @@ async def _async_main(args: argparse.Namespace) -> int:
                 len(recon.issues),
             )
         elif args.phase == "daemon":
-            await _run_daemon(runner, order_store, notifier, refresh_fn=refresh_fn)
+            await _run_daemon(
+                runner,
+                order_store,
+                notifier,
+                refresh_fn=refresh_fn,
+                refresh_delay_minutes=refresh_delay,
+                freshness_check=freshness_check,
+            )
     finally:
         close_fn = getattr(broker, "close", None)
         if callable(close_fn):
