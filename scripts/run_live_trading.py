@@ -117,6 +117,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="pykrx 실패/차단 시 OHLCV_DB 확정 봉(KST 15:35+) 폴백 사용",
     )
     parser.add_argument(
+        "--ohlcv-format",
+        choices=("auto", "pkl", "parquet"),
+        default="auto",
+        help="자동 갱신 캐시 파일 포맷(기본 auto: 기존 .parquet 존재 시 유지, 아니면 .pkl)",
+    )
+    parser.add_argument(
         "--halted-symbols",
         type=str,
         default="",
@@ -328,6 +334,7 @@ async def _async_main(args: argparse.Namespace) -> int:
             return await refresh_ohlcv_cache(
                 args.cache_dir,
                 end_date=day,
+                file_format=args.ohlcv_format,
                 manifest_path=args.state_dir / "ohlcv_refresh_manifest.json",
                 source=args.ohlcv_source,
                 fallback_to_ohlcv_db=args.fallback_ohlcv_db,

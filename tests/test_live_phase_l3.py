@@ -2256,3 +2256,80 @@ async def test_daemon_tick_refresh_cooldown_measured_from_finish_time(
     assert calls == 1
     await cli_mod._daemon_tick(runner, store, _notify, t_after_cooldown, refresh_fn=_slow_fail)  # noqa: SLF001
     assert calls == 2  # noqa: PLR2004
+
+
+def test_market_data_feed_prefers_parquet_over_pkl(tmp_path: Path) -> None:
+    """동일 종목에 손상된 .pkl과 정상 .parquet이 공존하면 .parquet을 우선 로드한다."""
+    from src.executor.market_data_feed import LocalCacheMarketDataFeed  # noqa: PLC0415
+
+    dates = pd.bdate_range("2026-12-24", periods=3)
+    (tmp_path / "102110.pkl").write_bytes(b"corrupt-pickle")
+    _make_ohlcv("102110", dates, use_index=True).to_parquet(tmp_path / "102110.parquet")
+
+    feed = LocalCacheMarketDataFeed(cache_dir=tmp_path)
+    bench = feed.load_benchmark_bars(as_of=date(2026, 12, 28), symbol="102110")
+    assert not bench.empty
+    fresh, stale = feed.verify_freshness({}, bench, as_of=date(2026, 12, 28))
+    assert fresh is True
+    assert stale == []
+
+
+@pytest.mark.asyncio
+async def test_refresh_ohlcv_cache_auto_format_detects_parquet_and_defaults_pkl(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """auto 포맷은 빈 디렉터리에서 .pkl 기본값, .parquet 존재 시 .parquet을 유지한다."""
+    from scripts import refresh_ohlcv_cache as mod  # noqa: PLC0415
+
+    async def _noop_acquire() -> None:
+        return None
+
+    sample = _make_ohlcv("102110", pd.bdate_range("2026-12-24", periods=3), use_index=True)
+
+    def _fake_pykrx(_sym: str, _start: date, _end: date) -> pd.DataFrame:
+        return sample
+
+    monkeypatch.setattr(mod.KRX_GATE, "acquire", _noop_acquire)
+    monkeypatch.setattr(mod, "_fetch_pykrx_sync", _fake_pykrx)
+
+    # 1. 빈 디렉터리 -> .pkl 기본 생성
+    empty_dir = tmp_path / "empty_cache"
+    ok_empty = await mod.refresh_ohlcv_cache(
+        empty_dir,
+        benchmark="102110",
+        end_date=date(2026, 12, 28),
+        file_format="auto",
+        manifest_path=tmp_path / "manifest_empty.json",
+    )
+    assert ok_empty is True
+    assert (empty_dir / "102110.pkl").exists()
+    assert not (empty_dir / "102110.parquet").exists()
+
+    # 2. 기존 .parquet 존재 디렉터리 -> .parquet 유지 및 .pkl 미생성
+    pq_dir = tmp_path / "pq_cache"
+    pq_dir.mkdir(parents=True, exist_ok=True)
+    existing_df = _make_ohlcv("005930", pd.bdate_range("2026-12-21", periods=2), use_index=True)
+    existing_df.to_parquet(pq_dir / "005930.parquet")
+
+    ok_pq = await mod.refresh_ohlcv_cache(
+        pq_dir,
+        benchmark="102110",
+        end_date=date(2026, 12, 28),
+        file_format="auto",
+        manifest_path=tmp_path / "manifest_pq.json",
+    )
+    assert ok_pq is True
+    assert (pq_dir / "005930.parquet").exists()
+    assert (pq_dir / "102110.parquet").exists()
+    assert not any(pq_dir.glob("*.pkl"))
+
+
+def test_run_live_trading_parser_accepts_ohlcv_format() -> None:
+    """run_live_trading CLI 파서는 --ohlcv-format(기본 auto) 옵션을 허용한다."""
+    from scripts.run_live_trading import build_parser  # noqa: PLC0415
+
+    default_args = build_parser().parse_args(["--phase", "daemon"])
+    assert default_args.ohlcv_format == "auto"
+    pq_args = build_parser().parse_args(["--phase", "daemon", "--ohlcv-format", "parquet"])
+    assert pq_args.ohlcv_format == "parquet"

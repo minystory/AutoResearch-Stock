@@ -2,6 +2,26 @@
 
 ---
 
+## [2026-12-30] 작업자: AI Agent — `data/ohlcv_cache` Parquet 전환 및 페이퍼 데몬 컨테이너 호환성 확보
+
+### 원인 및 조치
+- 호스트 `.venv`(`pandas 3.1.1`)와 Docker 컨테이너(`pandas 2.3.3`, `pykrx 1.2.10`의 `pandas<3.0` 제약) 간 `.pkl` 역직렬화 불일치(`NotImplementedError: StringDtype`) 확인.
+- `docker-compose.live.yml` MINOR-3 권장안에 따라 `.parquet`(`pyarrow==27.0.0` 양측 동일)으로 전환.
+
+### 변경 파일
+- `src/executor/market_data_feed.py` — `LocalCacheMarketDataFeed._find_symbol_file()` 탐색 우선순위를 `.parquet` → `.pkl` → `.csv`로 변경
+- `scripts/refresh_ohlcv_cache.py` — `_resolve_file_ext()` 추가, `file_format`/`--format` 기본값을 `auto`(기존 `.parquet` 존재 시 유지, 아니면 `.pkl`)로 변경
+- `scripts/run_live_trading.py` — `--ohlcv-format`(`auto`/`pkl`/`parquet`, 기본 `auto`) CLI 옵션 추가 및 `refresh_ohlcv_cache(..., file_format=...)` 연동
+- `tests/test_live_phase_l3.py` — TDD RED→GREEN 회귀 테스트 3건 추가 (`test_market_data_feed_prefers_parquet_over_pkl`, `test_refresh_ohlcv_cache_auto_format_detects_parquet_and_defaults_pkl`, `test_run_live_trading_parser_accepts_ohlcv_format`)
+- 런타임 캐시(Git 제외): `data/ohlcv_cache/*.pkl` 201개 → `*.parquet` 무손실 변환(`rtol=0, atol=0, equal_nan=True` 검증 완료 후 `.pkl` 제거) 및 `data/state/ohlcv_refresh_manifest.json` `.parquet` SHA-256 200건 갱신 (`data/shared_cache/` 미접촉)
+
+### 검증 및 거버넌스
+- [x] `tests/test_live_phase_l3.py` 47 passed, `ruff` 0 errors, `mypy --explicit-package-bases --follow-imports=silent` 3 files clean (`MYPYPATH=trading_engine/src` 실행 시 `trading_engine/strategy/{models,context}.py` 기존 `dict` type-arg 4건 확인)
+- [x] 컨테이너 내부 점검: `pandas 2.3.3`, `pyarrow 27.0.0`, `bars=200`(`020560` 제외)/`bars_all=201`, `bench=1468`(`2026-12-29`), `fresh=True`, `stale=[]`, `state_writable=True`, `dec31_trading_day=False`, `OHLCV_DB` DNS `172.31.0.3`
+- [x] 보호 파일 9경로 **0줄 변경**, `OOS(2024+)` 미열람, 외부 API/OHLCV_DB 쿼리 0회, 로컬 커밋만 수행(미푸시)
+
+---
+
 ## [2026-12-30] 작업자: AI Agent — `7532103`/`3149e18` 리뷰 후속 수정 (`MAJOR` 3건 + `MINOR` 3건, `/goal`)
 
 ### 변경 파일

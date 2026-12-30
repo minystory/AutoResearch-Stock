@@ -337,12 +337,22 @@ def _write_manifest(manifest_path: Path, manifest: dict[str, object]) -> None:
     tmp_manifest.replace(manifest_path)
 
 
+def _resolve_file_ext(cache_dir: Path, file_format: str) -> str:
+    """캐시 파일 확장자를 결정한다(`auto`는 기존 `.parquet` 존재 시 `.parquet`, 아니면 `.pkl`)."""
+    normalized = file_format.strip().lower().lstrip(".")
+    if normalized == "auto":
+        if cache_dir.exists() and any(cache_dir.glob("*.parquet")):
+            return ".parquet"
+        return ".pkl"
+    return f".{normalized}"
+
+
 async def refresh_ohlcv_cache(  # noqa: PLR0913, PLR0915
     cache_dir: Path,
     *,
     benchmark: str = _DEFAULT_BENCHMARK,
     end_date: date | None = None,
-    file_format: str = "pkl",
+    file_format: str = "auto",
     manifest_path: Path = Path("data/state/ohlcv_refresh_manifest.json"),
     source: str = "pykrx",
     fallback_to_ohlcv_db: bool = False,
@@ -352,7 +362,7 @@ async def refresh_ohlcv_cache(  # noqa: PLR0913, PLR0915
 ) -> bool:
     """캐시 디렉터리 내 종목과 벤치마크를 증분 갱신하고 manifest를 저장한다."""
     cache_dir.mkdir(parents=True, exist_ok=True)
-    ext = f".{file_format.lower().lstrip('.')}"
+    ext = _resolve_file_ext(cache_dir, file_format)
     target_end = end_date if end_date is not None else _default_end_date()
     bench_sym = benchmark.strip()
 
@@ -475,7 +485,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--cache-dir", type=Path, default=Path("data/ohlcv_cache"))
     parser.add_argument("--benchmark", type=str, default=_DEFAULT_BENCHMARK)
     parser.add_argument("--end-date", type=str, default=None, help="YYYY-MM-DD 상한일")
-    parser.add_argument("--format", choices=("pkl", "parquet"), default="pkl")
+    parser.add_argument("--format", choices=("auto", "pkl", "parquet"), default="auto")
     parser.add_argument(
         "--source",
         choices=("pykrx", "ohlcv-db"),

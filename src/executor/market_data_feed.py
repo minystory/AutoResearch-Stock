@@ -96,7 +96,7 @@ class LocalCacheMarketDataFeed:
         self._stale_check_bars = max(1, stale_check_bars)
 
     def _find_symbol_file(self, base_dir: Path, symbol: str) -> Path | None:
-        for ext in (".pkl", ".parquet", ".csv"):
+        for ext in (".parquet", ".pkl", ".csv"):
             candidate = base_dir / f"{symbol}{ext}"
             if candidate.exists():
                 return candidate
