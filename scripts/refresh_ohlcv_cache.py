@@ -221,11 +221,18 @@ def _load_existing_and_start(path: Path) -> tuple[pd.DataFrame | None, date]:
     if not path.exists():
         return None, _DEFAULT_START
     try:
-        loaded = _read_cache_frame(path)
+        loaded = _normalize_datetime_index(_read_cache_frame(path))
         if not loaded.empty:
             last_dt = pd.Timestamp(loaded.index.max()).date()
             return loaded, max(_DEFAULT_START, last_dt - timedelta(days=5))
-    except (OSError, ValueError, TypeError, EOFError, pickle.UnpicklingError) as exc:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        EOFError,
+        pickle.UnpicklingError,
+        NotImplementedError,
+    ) as exc:
         logger.warning(
             "Failed to read existing cache %s (%s); refetching full range",
             path.name,

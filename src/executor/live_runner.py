@@ -365,6 +365,7 @@ class LiveDailyRunner:
         sec_exp: dict[str, Decimal] = {}
         sec_cnt: dict[str, int] = {}
         total_exp = Decimal("0")
+        counted_positions: set[str] = set()
         for sym, fdf in features.items():
             bdf = bars.get(sym)
             if bdf is None or bdf.empty or fdf.empty:
@@ -379,11 +380,17 @@ class LiveDailyRunner:
                 else self._sector_map.get(sym, "")
             )
             if pos is not None:
-                val = Decimal(pos.quantity) * Decimal(str(round(cur_px_f)))
+                eval_px = (
+                    cur_px_f
+                    if cur_px_f > 0.0
+                    else float(pos.current_price or pos.avg_price or 0)
+                )
+                val = Decimal(pos.quantity) * Decimal(str(round(eval_px)))
                 total_exp += val
                 sec_key = sector.strip() or "UNKNOWN"
                 sec_exp[sec_key] = sec_exp.get(sec_key, Decimal("0")) + val
                 sec_cnt[sec_key] = sec_cnt.get(sec_key, 0) + 1
+                counted_positions.add(sym)
             if sym in halted_held:
                 continue
             feat = self._adapter.build_symbol_feature_dict(
@@ -410,6 +417,21 @@ class LiveDailyRunner:
                 atr_pct=_opt_float_val(feat, "atr_pct"),
                 sector=sector,
             )
+        for sym, pos in pos_map.items():
+            if sym in counted_positions or pos.quantity <= 0:
+                continue
+            meta = self._store.get_position_meta(sym)
+            sector = (
+                meta.sector
+                if (meta is not None and meta.sector)
+                else self._sector_map.get(sym, "")
+            )
+            eval_px = float(pos.current_price or pos.avg_price or 0)
+            val = Decimal(pos.quantity) * Decimal(str(round(eval_px)))
+            total_exp += val
+            sec_key = sector.strip() or "UNKNOWN"
+            sec_exp[sec_key] = sec_exp.get(sec_key, Decimal("0")) + val
+            sec_cnt[sec_key] = sec_cnt.get(sec_key, 0) + 1
         return items, sec_exp, sec_cnt, total_exp
 
     def _build_close_decisions(  # noqa: PLR0913

@@ -1644,12 +1644,12 @@ async def test_finalize_stop_reprice_tracks_intermediate_partial_and_rejected(
         code="005930",
         side=OrderSide.SELL,
         quantity=10,
-        price=7_020,
+        price=7_080,
         state=StoredOrderState.SUBMITTED,
         meta={"reason": "atr_stop", "triggers_stop_lockout": True, "as_of": "2023-05-02"},
     )
     orders_map = {
-        "o0": Order("o0", "005930", OrderSide.SELL, 10, 7_020, 0, OrderStatusKind.PENDING),
+        "o0": Order("o0", "005930", OrderSide.SELL, 10, 7_080, 0, OrderStatusKind.PENDING),
     }
     seq = 0
 
@@ -1697,7 +1697,7 @@ async def test_finalize_stop_reprice_tracks_intermediate_partial_and_rejected(
         reason="atr_stop",
         market_state=MarketState.TREND_DOWN,
         intent=OrderIntent("o0", "005930", Side.SELL, Decimal("10")),
-        reference_price=Decimal("7020"),
+        reference_price=Decimal("7080"),
         triggers_stop_lockout=True,
         lower_limit=7_000,
     )
@@ -1707,7 +1707,7 @@ async def test_finalize_stop_reprice_tracks_intermediate_partial_and_rejected(
         cur_order_id="o0",
         submitted_qty=10,
         cur_filled=0,
-        cur_price=7_020,
+        cur_price=7_080,
         stop_reprice_step_pct=0.005,
         stop_reprice_max_attempts=3,
         wait_fn=None,
@@ -2022,13 +2022,16 @@ async def test_daemon_tick_refresh_failure_warns_and_throttles_retries(tmp_path:
     t2 = datetime(2023, 5, 9, 16, 21, tzinfo=KST)
     t3 = datetime(2023, 5, 9, 16, 26, tzinfo=KST)
 
-    notify = lambda m: notes.append(m) or True  # noqa: E731
-    await _daemon_tick(runner, store, notify, t1, refresh_fn=_fail_refresh)
-    await _daemon_tick(runner, store, notify, t2, refresh_fn=_fail_refresh)
+    def _notify(msg: str) -> bool:
+        notes.append(msg)
+        return True
+
+    await _daemon_tick(runner, store, _notify, t1, refresh_fn=_fail_refresh)
+    await _daemon_tick(runner, store, _notify, t2, refresh_fn=_fail_refresh)
     assert calls == 1
     assert any("DAEMON WARN" in n for n in notes)
 
-    await _daemon_tick(runner, store, notify, t3, refresh_fn=_fail_refresh)
+    await _daemon_tick(runner, store, _notify, t3, refresh_fn=_fail_refresh)
     assert calls == 2  # noqa: PLR2004
 
 
@@ -2040,3 +2043,216 @@ def test_paper_vts_v2_explicit_sizing_guards() -> None:
     defn = load_strategy_definition(cfg_path)
     assert defn.sizing.regime_scaling_mode == "portfolio_cap_only"
     assert defn.sizing.max_participation_pct == pytest.approx(0.005)
+
+
+@pytest.mark.asyncio
+async def test_finalize_stop_reprice_closes_externally_cancelled_order(tmp_path: Path) -> None:
+    """다단계 정정 후 O1이 브로커 측에서 외부 취소되면 OrderStore도 CANCELLED로 마감한다."""
+    defn = _make_defn(gap_stop=0.08, max_gap=0.05)
+    store = OrderStore(tmp_path / "ext_cancel.db")
+    store.set_position_meta(PositionMeta("005930", date(2023, 4, 20), "IT", 10_000, 10))
+    store.create_order(
+        order_id="o0",
+        code="005930",
+        side=OrderSide.SELL,
+        quantity=10,
+        price=7_080,
+        state=StoredOrderState.SUBMITTED,
+        meta={"reason": "atr_stop", "triggers_stop_lockout": True, "as_of": "2023-05-02"},
+    )
+    orders_map = {
+        "o0": Order("o0", "005930", OrderSide.SELL, 10, 7_080, 0, OrderStatusKind.PENDING),
+    }
+
+    async def _cancel(oid: str) -> bool:
+        old = orders_map[oid]
+        orders_map[oid] = Order(
+            old.order_id,
+            old.code,
+            old.side,
+            old.quantity,
+            old.price,
+            old.filled_quantity,
+            OrderStatusKind.CANCELLED,
+        )
+        return True
+
+    async def _sell(code: str, qty: int, price: int | None = None) -> OrderResult:
+        orders_map["o1"] = Order(
+            "o1", code, OrderSide.SELL, qty, price, 2, OrderStatusKind.PENDING
+        )
+        return OrderResult("o1", code, OrderSide.SELL, qty, price, OrderStatusKind.PENDING)
+
+    async def _get_orders() -> list[Order]:
+        if "o1" in orders_map and orders_map["o1"].status == OrderStatusKind.PENDING:
+            old = orders_map["o1"]
+            orders_map["o1"] = Order(
+                old.order_id,
+                old.code,
+                old.side,
+                old.quantity,
+                old.price,
+                old.filled_quantity,
+                OrderStatusKind.CANCELLED,
+            )
+        return list(orders_map.values())
+
+    broker = AsyncMock()
+    broker.is_paper = True
+    broker.get_today_orders = AsyncMock(side_effect=_get_orders)
+    broker.cancel_order = AsyncMock(side_effect=_cancel)
+    broker.place_sell_order = AsyncMock(side_effect=_sell)
+
+    adapter = V2StrategyAdapter(
+        defn,
+        order_store=store,
+        bridge=LiveExecutionBridge.from_definition(broker, defn),
+        broker=broker,
+        account_type_override="paper",
+    )
+    dec = AdapterDecision(
+        symbol="005930",
+        as_of=date(2023, 5, 2),
+        action=SignalAction.SELL,
+        reason="atr_stop",
+        market_state=MarketState.TREND_DOWN,
+        intent=OrderIntent("o0", "005930", Side.SELL, Decimal("10")),
+        reference_price=Decimal("7020"),
+        triggers_stop_lockout=True,
+        lower_limit=7_000,
+    )
+    fid, st, _px = await adapter._finalize_stop_reprice(  # noqa: SLF001
+        decision=dec,
+        side=Side.SELL,
+        cur_order_id="o0",
+        submitted_qty=10,
+        cur_filled=0,
+        cur_price=7_020,
+        stop_reprice_step_pct=0.005,
+        stop_reprice_max_attempts=3,
+        wait_fn=None,
+        fill_date=date(2023, 5, 2),
+    )
+    assert fid == "o1"
+    assert st == LiveOrderStatus.CANCELLED
+    o1 = store.get_order("o1")
+    assert o1 is not None and o1.state == StoredOrderState.CANCELLED
+    assert o1.filled_quantity == 2  # noqa: PLR2004
+
+
+def test_halted_held_zero_close_and_missing_features_counted_in_exposure(
+    tmp_path: Path,
+) -> None:
+    """close=0 정지봉 및 features 누락 보유종목도 pos 평가가로 노출 합산에 포함된다."""
+    from src.executor.live_runner import LiveDailyRunner  # noqa: PLC0415
+
+    close_day = date(2023, 5, 2)
+    runner_obj, store, _cb, _call_log, _notes = _build_runner_env(tmp_path, close_day)
+    assert isinstance(runner_obj, LiveDailyRunner)
+    store.set_position_meta(PositionMeta("020560", date(2023, 4, 20), "AIR", 8_550, 10))
+    store.set_position_meta(PositionMeta("099999", date(2023, 4, 20), "BIO", 12_000, 5))
+    df_zero = _make_ohlcv(
+        "020560", pd.bdate_range("2023-04-20", periods=5), base=8_550.0, drift=0.0
+    )
+    df_zero.iloc[-1, df_zero.columns.get_loc("close")] = 0.0
+    pos_map = {
+        "020560": Position("020560", "아시아나", 10, 8_550, 8_550),
+        "099999": Position("099999", "신규정지", 5, 11_000, 12_000),
+    }
+    items, sec_exp, sec_cnt, total_exp = runner_obj._build_symbol_eval_items(  # noqa: SLF001
+        bars={"020560": df_zero},
+        features={"020560": df_zero},
+        pos_map=pos_map,
+        halted_held={"020560"},
+    )
+    assert items == {}
+    assert total_exp == Decimal("145500")
+    assert sec_exp["AIR"] == Decimal("85500")
+    assert sec_exp["BIO"] == Decimal("60000")
+    assert sec_cnt == {"AIR": 1, "BIO": 1}
+
+
+def test_load_existing_and_start_normalizes_utc_range_index_and_catches_not_implemented(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_load_existing_and_start는 UTC·RangeIndex 정규화 및 NotImplementedError를 방어한다."""
+    from scripts import refresh_ohlcv_cache as mod  # noqa: PLC0415
+
+    # 1. tz-aware UTC 2026-12-27 15:00Z -> KST 2026-12-28 -> start = 2026-12-23
+    p_utc = tmp_path / "utc.pkl"
+    pd.DataFrame(
+        {"open": [100.0], "high": [102.0], "low": [99.0], "close": [101.0], "volume": [100.0]},
+        index=pd.DatetimeIndex(["2026-12-27 15:00:00+00:00"]),
+    ).to_pickle(p_utc)
+    loaded_utc, start_utc = mod._load_existing_and_start(p_utc)  # noqa: SLF001
+    assert loaded_utc is not None
+    assert start_utc == date(2026, 12, 23)
+
+    # 2. RangeIndex + timestamp 컬럼 -> 실제 날짜 기준 start 산출(1970-01-01 방지)
+    p_rng = tmp_path / "rng.pkl"
+    pd.DataFrame(
+        {
+            "timestamp": ["2026-12-28 15:00:00+00:00"],
+            "open": [100.0],
+            "high": [102.0],
+            "low": [99.0],
+            "close": [101.0],
+            "volume": [100.0],
+        }
+    ).to_pickle(p_rng)
+    loaded_rng, start_rng = mod._load_existing_and_start(p_rng)  # noqa: SLF001
+    assert loaded_rng is not None
+    assert start_rng == date(2026, 12, 24)
+
+    # 3. pandas 3.x <-> 2.x NotImplementedError 방어
+    p_bad = tmp_path / "incompatible.pkl"
+    p_bad.write_bytes(b"placeholder")
+
+    def _raise_ni(_path: Path) -> pd.DataFrame:
+        raise NotImplementedError("pandas version mismatch")
+
+    monkeypatch.setattr(mod, "_read_cache_frame", _raise_ni)
+    loaded_ni, start_ni = mod._load_existing_and_start(p_bad)  # noqa: SLF001
+    assert loaded_ni is None
+    assert start_ni == mod._DEFAULT_START  # noqa: SLF001
+
+
+@pytest.mark.asyncio
+async def test_daemon_tick_refresh_cooldown_measured_from_finish_time(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """pykrx 실패가 360초 소요된 뒤 종료돼도 종료 시각 기준으로 300초 쿨다운을 적용한다."""
+    import scripts.run_live_trading as cli_mod  # noqa: PLC0415
+
+    store = OrderStore(tmp_path / "ref_finish.db")
+    runner = AsyncMock()
+    notes: list[str] = []
+    clock = [1000.0]
+    calls = 0
+
+    def _fake_monotonic() -> float:
+        return clock[0]
+
+    async def _slow_fail(_d: date) -> bool:
+        nonlocal calls
+        calls += 1
+        clock[0] += 360.0
+        return False
+
+    def _notify(msg: str) -> bool:
+        notes.append(msg)
+        return True
+
+    monkeypatch.setattr(cli_mod.time_mod, "monotonic", _fake_monotonic)
+    t_start = datetime(2023, 5, 9, 16, 20, tzinfo=cli_mod.KST)
+    t_after_finish = datetime(2023, 5, 9, 16, 27, tzinfo=cli_mod.KST)
+    t_after_cooldown = datetime(2023, 5, 9, 16, 32, tzinfo=cli_mod.KST)
+
+    await cli_mod._daemon_tick(runner, store, _notify, t_start, refresh_fn=_slow_fail)  # noqa: SLF001
+    assert calls == 1
+    await cli_mod._daemon_tick(runner, store, _notify, t_after_finish, refresh_fn=_slow_fail)  # noqa: SLF001
+    assert calls == 1
+    await cli_mod._daemon_tick(runner, store, _notify, t_after_cooldown, refresh_fn=_slow_fail)  # noqa: SLF001
+    assert calls == 2  # noqa: PLR2004

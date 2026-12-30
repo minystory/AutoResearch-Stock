@@ -7,6 +7,7 @@ import asyncio
 import logging
 import os
 import sys
+import time as time_mod
 from collections.abc import Awaitable, Callable
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
@@ -228,7 +229,7 @@ async def _maybe_refresh_ohlcv(
                 return
         except ValueError:
             logger.warning("Invalid daemon_last_refresh_attempt_ts; retrying refresh")
-    order_store.set_runtime_state("daemon_last_refresh_attempt_ts", now_kst.isoformat())
+    started = time_mod.monotonic()
     try:
         ok = await refresh_fn(today)
         if ok:
@@ -239,6 +240,9 @@ async def _maybe_refresh_ohlcv(
     except Exception as exc:
         logger.exception("Daemon OHLCV refresh error")
         notifier(f"[DAEMON ERROR] refresh {today_str}: {type(exc).__name__}")
+    finally:
+        finished_at = now_kst + timedelta(seconds=max(0.0, time_mod.monotonic() - started))
+        order_store.set_runtime_state("daemon_last_refresh_attempt_ts", finished_at.isoformat())
 
 
 async def _daemon_tick(

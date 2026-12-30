@@ -115,14 +115,21 @@ async def cancel_and_reprice_sell(  # noqa: PLR0913
                 order_ids=tuple(seen_ids),
                 cancelled_order_ids=tuple(cancelled_ids),
             )
-        if attempt >= max_reprices:
+        if attempt >= max_reprices or (
+            lower_limit is not None and lower_limit > 0 and cur_price <= lower_limit
+        ):
+            stop_reason = (
+                "at_lower_limit"
+                if (lower_limit is not None and lower_limit > 0 and cur_price <= lower_limit)
+                else "max_reprices_exhausted"
+            )
             return StopRetryResult(
                 filled=False,
                 final_order_id=cur_order_id,
                 attempts=attempt,
                 remaining_qty=remaining_qty,
                 last_price=cur_price,
-                reason="max_reprices_exhausted",
+                reason=stop_reason,
                 order_ids=tuple(seen_ids),
                 cancelled_order_ids=tuple(cancelled_ids),
             )

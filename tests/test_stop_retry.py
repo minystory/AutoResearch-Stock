@@ -190,14 +190,14 @@ async def test_stop_retry_clamps_to_lower_limit_and_tracks_intermediate_ids() ->
             return OrderResult(oid, code, OrderSide.SELL, qty, price, OrderStatusKind.REJECTED)
 
     broker = _MultiStepBroker(
-        [Order("s-0", "005930", OrderSide.SELL, 10, 7_020, 0, OrderStatusKind.PENDING, now)]
+        [Order("s-0", "005930", OrderSide.SELL, 10, 7_080, 0, OrderStatusKind.PENDING, now)]
     )
     res = await cancel_and_reprice_sell(
         broker,
         order_id="s-0",
         code="005930",
         original_qty=10,
-        reference_price=7_020,
+        reference_price=7_080,
         step_discount_pct=0.005,
         max_reprices=3,
         lower_limit=7_000,
@@ -207,3 +207,27 @@ async def test_stop_retry_clamps_to_lower_limit_and_tracks_intermediate_ids() ->
     assert all(px is not None and px >= 7_000 for _, _, px in broker.placed)  # noqa: PLR2004
     assert res.cancelled_order_ids == ("s-0", "reprice-1")
     assert res.order_ids == ("s-0", "reprice-1")
+
+
+@pytest.mark.asyncio
+async def test_stop_retry_does_not_cancel_when_already_at_lower_limit() -> None:
+    """이미 하한가에 대기 중인 손절 매도는 취소·재배치하지 않고 호가 순번을 보존한다."""
+    now = datetime.now(UTC)
+    broker = _RetryBroker(
+        [Order("s-ld", "005930", OrderSide.SELL, 10, 7_000, 0, OrderStatusKind.PENDING, now)]
+    )
+    res = await cancel_and_reprice_sell(
+        broker,
+        order_id="s-ld",
+        code="005930",
+        original_qty=10,
+        reference_price=7_000,
+        step_discount_pct=0.005,
+        max_reprices=3,
+        lower_limit=7_000,
+    )
+    assert res.filled is False
+    assert res.reason == "at_lower_limit"
+    assert res.cancelled_order_ids == ()
+    assert broker.canceled == []
+    assert broker.placed == []

@@ -363,7 +363,7 @@ class TrendTrailingExitPolicy(ExitPolicy):
 
     def evaluate(self, context: StrategyContext) -> ExitDecision:
         """손실 청산과 수익 청산을 P0-11 원칙에 따라 엄격히 분리해 판정한다."""
-        if context.current_price <= 0.0:
+        if not math.isfinite(context.current_price) or context.current_price <= 0.0:
             return ExitDecision(should_exit=False, reason="invalid_nonpositive_price")
         f = context.features or {}
         st = self._get_or_init_state(context)

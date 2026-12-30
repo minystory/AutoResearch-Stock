@@ -1540,6 +1540,11 @@ class V2StrategyAdapter:
                 )
             return retry_res.final_order_id, LiveOrderStatus.CANCELLED, next_price
 
+        term_map = {
+            "terminal_cancelled": LiveOrderStatus.CANCELLED,
+            "terminal_rejected": LiveOrderStatus.REJECTED,
+        }
+        term_st = term_map.get(retry_res.reason)
         if retry_res.final_order_id != cur_order_id:
             new_order_id = retry_res.final_order_id
             reprice_qty = max(1, submitted_qty - cumulative_cancelled_filled)
@@ -1554,41 +1559,38 @@ class V2StrategyAdapter:
                     meta=self._decision_meta(decision),
                 )
             new_filled = real_fills.get(new_order_id, reprice_qty if retry_res.filled else 0)
-            if retry_res.filled or new_filled >= reprice_qty:
-                self._apply_order_progress(
-                    decision,
-                    order_id=new_order_id,
-                    side=side,
-                    status=LiveOrderStatus.FILLED,
-                    filled_qty=reprice_qty,
-                    fill_price=next_price,
-                    fill_date=fill_date,
-                )
-                return new_order_id, LiveOrderStatus.FILLED, next_price
-            if new_filled > 0:
-                self._apply_order_progress(
-                    decision,
-                    order_id=new_order_id,
-                    side=side,
-                    status=LiveOrderStatus.PARTIAL,
-                    filled_qty=new_filled,
-                    fill_price=next_price,
-                    fill_date=fill_date,
-                )
-                return new_order_id, LiveOrderStatus.PARTIAL, next_price
-            return new_order_id, LiveOrderStatus.PENDING, next_price
+            if term_st is not None:
+                final_st, final_qty = term_st, new_filled
+            elif retry_res.filled or new_filled >= reprice_qty:
+                final_st, final_qty = LiveOrderStatus.FILLED, reprice_qty
+            elif new_filled > 0:
+                final_st, final_qty = LiveOrderStatus.PARTIAL, new_filled
+            else:
+                return new_order_id, LiveOrderStatus.PENDING, next_price
+            self._apply_order_progress(
+                decision,
+                order_id=new_order_id,
+                side=side,
+                status=final_st,
+                filled_qty=final_qty,
+                fill_price=next_price,
+                fill_date=fill_date,
+            )
+            return new_order_id, final_st, next_price
 
-        if retry_res.filled:
+        if term_st is not None or retry_res.filled:
+            final_st = term_st if term_st is not None else LiveOrderStatus.FILLED
+            final_qty = old_filled if term_st is not None else submitted_qty
             self._apply_order_progress(
                 decision,
                 order_id=cur_order_id,
                 side=side,
-                status=LiveOrderStatus.FILLED,
-                filled_qty=submitted_qty,
+                status=final_st,
+                filled_qty=final_qty,
                 fill_price=next_price,
                 fill_date=fill_date,
             )
-            return cur_order_id, LiveOrderStatus.FILLED, next_price
+            return cur_order_id, final_st, next_price
         return cur_order_id, LiveOrderStatus.PENDING, next_price
 
     async def sync_and_finalize_order(  # noqa: PLR0913

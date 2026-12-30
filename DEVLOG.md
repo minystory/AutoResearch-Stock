@@ -2,6 +2,22 @@
 
 ---
 
+## [2026-12-30] 작업자: AI Agent — `7532103`/`3149e18` 리뷰 후속 수정 (`MAJOR` 3건 + `MINOR` 3건, `/goal`)
+
+### 변경 파일
+- `src/executor/stop_retry.py` — `cancel_order` 전 `cur_price <= lower_limit` 시 `reason="at_lower_limit"` 조기 반환(점하한가 호가 순번 보존) (`M-1`)
+- `src/executor/v2_strategy_adapter.py` — `_finalize_stop_reprice()`에서 `terminal_cancelled`/`terminal_rejected` 외부 종결 주문을 `OrderStore`에 반영 마감 (`M-1`)
+- `src/executor/live_runner.py` — `_build_symbol_eval_items()`에서 `close=0` 정지봉 및 `features` 누락 보유종목의 평가가(`current_price`→`avg_price`) 노출 합산 (`M-2`)
+- `scripts/refresh_ohlcv_cache.py` — `_load_existing_and_start()`에 `_normalize_datetime_index()` 적용 및 `NotImplementedError` 예외 포착 추가 (`M-3`)
+- `scripts/run_live_trading.py` — `_maybe_refresh_ohlcv()` 쿨다운 기준 시각을 실행 종료 시각(`now_kst + monotonic delta`)으로 변경 (`MINOR 1`)
+- `trading_engine/src/trading_engine/strategy/trend_exit.py` — `not math.isfinite(context.current_price)` 가드 추가 (`MINOR 2`)
+- `tests/test_stop_retry.py`, `tests/test_live_phase_l3.py`, `trading_engine/tests/test_trend_exit.py` — TDD RED→GREEN 회귀 테스트 6건 추가 및 `lambda # noqa: E731` 정리 (`MINOR 3`)
+
+### 검증 및 거버넌스
+- [x] `P0-10` 청산 CCI 0줄 확인, 보호 파일 9경로 **0줄 변경**, `OOS(2024+)` 미열람, 외부 API/DB 호출 0회, 로컬 커밋만 수행(미푸시)
+
+---
+
 ## [2026-12-29] 작업자: AI Agent — A-to-Z 파이프라인 리뷰 후속 수정 (Tier 1 `7532103` + Tier 2 완료, `/goal`)
 
 ### Tier 1 (`7532103`, 선행 커밋 완료)

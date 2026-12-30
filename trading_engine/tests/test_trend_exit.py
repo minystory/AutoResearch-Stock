@@ -407,3 +407,24 @@ def test_trend_exit_ignores_nonpositive_current_price() -> None:
     )
     assert dec_zero.should_exit is False
     assert dec_zero.reason == "invalid_nonpositive_price"
+
+
+def test_trend_exit_ignores_nan_and_inf_current_price() -> None:
+    """NaN/Inf 비정상 가격 유입 시에도 오발동 청산 없이 보류(fail-safe)한다."""
+    t0 = datetime(2023, 5, 2)
+    policy = TrendTrailingExitPolicy()
+    for bad_px in (float("nan"), float("inf"), float("-inf")):
+        dec = policy.evaluate(
+            StrategyContext(
+                timestamp=t0 + timedelta(days=1),
+                symbol="005930",
+                position_held=True,
+                bars_since_entry=1,
+                entry_price=10_000.0,
+                current_price=bad_px,
+                entry_timestamp=t0,
+                features={"entry_atr_pct": 0.03, "atr_pct": 0.03},
+            )
+        )
+        assert dec.should_exit is False
+        assert dec.reason == "invalid_nonpositive_price"
