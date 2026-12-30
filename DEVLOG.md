@@ -2,6 +2,22 @@
 
 ---
 
+## [2026-12-30] 작업자: AI Agent — `TRADING_ENGINE_V2_ARCHITECTURE.html` 최신화 (`HEAD d55b54a` 반영)
+
+### 변경 파일
+- `docs/consulting/TRADING_ENGINE_V2_ARCHITECTURE.html` — `2026-12-20`(`57b097b`) 시점 문서를 `V2 + Phase L3.5` 실가동 모의투자 아키텍처로 전면 업데이트
+  - Tab 1: 9단계 클릭 탐색 최신화 + 24시간 운영 타임라인 SVG(`09:00~09:10` / `09:10~15:45` / `16:20` 호스트 기본 / `16:25~16:35` 컨테이너 폴백 / `16:35~16:50` 장마감 평가)
+  - Tab 2: `IS-Train` 깔때기(`2,844 → 981.3 → 96.0 → 9.9 → ~1`) 보존 + 실운영 `.parquet` 캐시(`201`종목: `200` 활성 + `020560` 정지, `102110`) 및 V2 확장 모듈(`QualityUptrendSelector`/`RebalanceEngine`/`PositionSizer`/`KrxCalendar`) 요약 추가
+  - Tab 3: `TrendTrailingExitPolicy` (`P0-10` 청산 CCI 0줄, `P0-11` 손실/수익 2분리, `paper_vts_v2.json` 실설정) 신규 상단 카드 + 기존 `Diag0~Diag5` 역사적 진단 근거 보존
+  - Tab 4: Docker 하이브리드 실운영 SVG(호스트↔공유 마운트↔`autoresearchstock-live-worker`↔`KIS VTS 1.1s`/`OHLCV_DB:5432`) + 4중 안전장치 최신화(`at_lower_limit`, `stale` 선검사, `300s` 쿨다운, `KRX_GATE_STATE_PATH`, `CircuitBreaker` 3단계)
+  - Tab 5: 용어 사전 20건으로 확장(`CCI` 진입 전용 정정 + V2/L3.5 신규 8건)
+
+### 검증 및 거버넌스
+- [x] `node --check` 인라인 JS 구문 오류 0건, 필수 ID/탭(`tab1`~`tab5`)·`STEPS=9`·`GLOSSARY=20`·필수 키워드 17건 통과, 구버전 문구(`262개 통과`/`CciTunedExitPolicy`) 0건
+- [x] `P0-A` 시크릿/계좌번호 패턴 0건, `OOS(2024+)` 수익률 미포함, 보호 9개 경로 **0줄 변경**, 로컬 커밋만 수행(미푸시)
+
+---
+
 ## [2026-12-30] 작업자: AI Agent — `38d87ce`/`98a1390` 리뷰 경미 관찰 사항 2건 및 테스트 lint 정리
 
 ### 변경 파일
