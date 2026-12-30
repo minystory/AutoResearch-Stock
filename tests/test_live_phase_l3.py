@@ -2601,3 +2601,153 @@ def test_is_cache_fresh_for_day_uses_benchmark_dir(tmp_path: Path) -> None:
     assert (
         _is_cache_fresh_for_day(cache_dir, manifest_path, day, benchmark_dir=bench_dir) is True
     )
+
+
+@pytest.mark.asyncio
+async def test_refresh_ohlcv_cache_supports_di_gate_fetcher_and_start_params(
+    tmp_path: Path,
+) -> None:
+    """monkeypatch 없이 krx_gate/pykrx_fetcher/default_start/overlap_days DI가 동작한다."""
+    from scripts import refresh_ohlcv_cache as mod  # noqa: PLC0415
+    from src.collector.krx_gate import KrxCallGate  # noqa: PLC0415
+
+    # 1. _load_existing_and_start 기본값/오버라이드
+    missing_path = tmp_path / "missing.parquet"
+    custom_floor = date(2025, 1, 2)
+    _, s_default = mod._load_existing_and_start(missing_path)  # noqa: SLF001
+    _, s_custom = mod._load_existing_and_start(missing_path, default_start=custom_floor)  # noqa: SLF001
+    assert s_default == mod._DEFAULT_START  # noqa: SLF001
+    assert s_custom == custom_floor
+
+    existing_path = tmp_path / "005930.parquet"
+    _make_ohlcv("005930", pd.bdate_range("2026-12-21", periods=3), use_index=True).to_parquet(
+        existing_path
+    )
+    _, s_overlap = mod._load_existing_and_start(existing_path, overlap_days=2)  # noqa: SLF001
+    assert s_overlap == date(2026, 12, 21)
+
+    # 2. krx_gate & pykrx_fetcher DI
+    gate = KrxCallGate(state_path=tmp_path / "di_gate.json", min_interval=0.0, jitter=0.0)
+    calls: list[tuple[str, date, date]] = []
+    sample = _make_ohlcv("102110", pd.bdate_range("2026-12-24", periods=3), use_index=True)
+
+    def _di_pykrx(sym: str, start: date, end: date) -> pd.DataFrame:
+        calls.append((sym, start, end))
+        return sample
+
+    cache_dir = tmp_path / "di_cache"
+    ok = await mod.refresh_ohlcv_cache(
+        cache_dir,
+        benchmark="102110",
+        end_date=date(2026, 12, 28),
+        file_format="parquet",
+        manifest_path=tmp_path / "di_manifest.json",
+        krx_gate=gate,
+        pykrx_fetcher=_di_pykrx,
+        default_start=custom_floor,
+        overlap_days=2,
+    )
+    assert ok is True
+    assert calls == [("102110", custom_floor, date(2026, 12, 28))]
+    assert (tmp_path / "di_gate.json").exists()
+    assert (cache_dir / "102110.parquet").exists()
+
+
+@pytest.mark.asyncio
+async def test_run_live_trading_di_monotonic_benchmark_and_runtime_intervals(
+    tmp_path: Path,
+) -> None:
+    """--benchmark 옵션, _resolve_kis_runtime 간격, monotonic_fn DI가 정상 동작한다."""
+    import scripts.run_live_trading as cli_mod  # noqa: PLC0415
+    from src.executor.live_runner import OpenPhaseReport  # noqa: PLC0415
+
+    default_args = cli_mod.build_parser().parse_args(["--phase", "daemon"])
+    assert default_args.benchmark == "102110"
+    bench_args = cli_mod.build_parser().parse_args(["--phase", "daemon", "--benchmark", "069500"])
+    assert bench_args.benchmark == "069500"
+
+    paper_interval = 1.5
+    real_interval = 0.5
+    assert (
+        cli_mod._resolve_kis_runtime("paper", tmp_path, paper_min_interval=paper_interval)[2]  # noqa: SLF001
+        == paper_interval
+    )
+    assert (
+        cli_mod._resolve_kis_runtime("real", tmp_path, real_min_interval=real_interval)[2]  # noqa: SLF001
+        == real_interval
+    )
+
+    store = OrderStore(tmp_path / "di_mono.db")
+    runner = AsyncMock()
+    clock = [200.0]
+    calls = 0
+
+    def _mono() -> float:
+        return clock[0]
+
+    async def _slow_open(day: date) -> OpenPhaseReport:
+        nonlocal calls
+        calls += 1
+        clock[0] += 60.0
+        return OpenPhaseReport(as_of=day, status="HALTED_SYNC_ERROR")
+
+    runner.run_open_phase = AsyncMock(side_effect=_slow_open)
+    await cli_mod._daemon_tick(  # noqa: SLF001
+        runner,
+        store,
+        lambda _m: True,
+        datetime(2023, 5, 2, 9, 0, tzinfo=cli_mod.KST),
+        monotonic_fn=_mono,
+    )
+    await cli_mod._daemon_tick(  # noqa: SLF001
+        runner,
+        store,
+        lambda _m: True,
+        datetime(2023, 5, 2, 9, 4, tzinfo=cli_mod.KST),
+        monotonic_fn=_mono,
+    )
+    assert calls == 1
+    await cli_mod._daemon_tick(  # noqa: SLF001
+        runner,
+        store,
+        lambda _m: True,
+        datetime(2023, 5, 2, 9, 6, tzinfo=cli_mod.KST),
+        monotonic_fn=_mono,
+    )
+    assert calls == 2  # noqa: PLR2004
+
+    store_ref = OrderStore(tmp_path / "di_ref_mono.db")
+    ref_calls = 0
+
+    async def _slow_ref(_d: date) -> bool:
+        nonlocal ref_calls
+        ref_calls += 1
+        clock[0] += 60.0
+        return False
+
+    await cli_mod._daemon_tick(  # noqa: SLF001
+        runner,
+        store_ref,
+        lambda _m: True,
+        datetime(2023, 5, 2, 16, 20, tzinfo=cli_mod.KST),
+        refresh_fn=_slow_ref,
+        monotonic_fn=_mono,
+    )
+    await cli_mod._daemon_tick(  # noqa: SLF001
+        runner,
+        store_ref,
+        lambda _m: True,
+        datetime(2023, 5, 2, 16, 24, tzinfo=cli_mod.KST),
+        refresh_fn=_slow_ref,
+        monotonic_fn=_mono,
+    )
+    assert ref_calls == 1
+    await cli_mod._daemon_tick(  # noqa: SLF001
+        runner,
+        store_ref,
+        lambda _m: True,
+        datetime(2023, 5, 2, 16, 26, tzinfo=cli_mod.KST),
+        refresh_fn=_slow_ref,
+        monotonic_fn=_mono,
+    )
+    assert ref_calls == 2  # noqa: PLR2004

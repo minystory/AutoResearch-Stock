@@ -38,10 +38,11 @@ if str(_TE_SRC) not in sys.path:
 
 from scripts.export_shared_cache import normalize_frame as _normalize_db_frame  # noqa: E402
 from src.collector import KRX_GATE  # noqa: E402
-from src.collector.krx_gate import KrxBlockedError, is_block_error  # noqa: E402
+from src.collector.krx_gate import KrxBlockedError, KrxCallGate, is_block_error  # noqa: E402
 from src.executor.v2_strategy_adapter import is_krx_trading_day  # noqa: E402
 
 DbFetcher = Callable[[str, date, date], pd.DataFrame]
+PykrxFetcher = Callable[[str, date, date], pd.DataFrame]
 
 logger = logging.getLogger("autoresearchstock.refresh_ohlcv")
 KST = timezone(timedelta(hours=9))
@@ -59,12 +60,17 @@ _FINALIZED_CUTOFF = (15, 40)
 _MAX_HOLIDAY_LOOKBACK = 30
 
 
-def _default_end_date(now_kst: datetime | None = None) -> date:
+def _default_end_date(
+    now_kst: datetime | None = None,
+    *,
+    finalized_cutoff: tuple[int, int] = _FINALIZED_CUTOFF,
+    max_lookback_days: int = _MAX_HOLIDAY_LOOKBACK,
+) -> date:
     now = now_kst if now_kst is not None else datetime.now(KST)
     candidate = now.date()
-    if (now.hour, now.minute) < _FINALIZED_CUTOFF or not is_krx_trading_day(candidate):
+    if (now.hour, now.minute) < finalized_cutoff or not is_krx_trading_day(candidate):
         candidate = candidate - timedelta(days=1)
-    for _ in range(_MAX_HOLIDAY_LOOKBACK):
+    for _ in range(max_lookback_days):
         if is_krx_trading_day(candidate):
             return candidate
         candidate = candidate - timedelta(days=1)
@@ -217,14 +223,21 @@ def _write_frame_atomic(df: pd.DataFrame, path: Path) -> None:
         raise
 
 
-def _load_existing_and_start(path: Path) -> tuple[pd.DataFrame | None, date]:
+def _load_existing_and_start(
+    path: Path,
+    *,
+    default_start: date | None = None,
+    overlap_days: int = 5,
+) -> tuple[pd.DataFrame | None, date]:
+    start_floor = _DEFAULT_START if default_start is None else default_start
+    overlap = max(0, overlap_days)
     if not path.exists():
-        return None, _DEFAULT_START
+        return None, start_floor
     try:
         loaded = _normalize_datetime_index(_read_cache_frame(path))
         if not loaded.empty:
             last_dt = pd.Timestamp(loaded.index.max()).date()
-            return loaded, max(_DEFAULT_START, last_dt - timedelta(days=5))
+            return loaded, max(start_floor, last_dt - timedelta(days=overlap))
     except (
         OSError,
         ValueError,
@@ -238,7 +251,7 @@ def _load_existing_and_start(path: Path) -> tuple[pd.DataFrame | None, date]:
             path.name,
             type(exc).__name__,
         )
-    return None, _DEFAULT_START
+    return None, start_floor
 
 
 def _sha256_file(path: Path) -> str:
@@ -258,15 +271,19 @@ async def _resolve_symbol_bars(  # noqa: PLR0913
     fallback_to_ohlcv_db: bool,
     krx_blocked: bool,
     fetch_db: DbFetcher,
+    krx_gate: KrxCallGate | None = None,
+    pykrx_fetcher: PykrxFetcher | None = None,
 ) -> tuple[pd.DataFrame, str, bool]:
     """단일 종목을 1차 소스 및 선택적 OHLCV_DB 폴백으로 수집한다."""
     if source == "ohlcv-db" or krx_blocked:
         incoming = await asyncio.to_thread(fetch_db, sym, start_date, target_end)
         return incoming, "ohlcv-db", krx_blocked
 
+    gate = KRX_GATE if krx_gate is None else krx_gate
+    fetch_pykrx = _fetch_pykrx_sync if pykrx_fetcher is None else pykrx_fetcher
     try:
-        await KRX_GATE.acquire()
-        raw = await asyncio.to_thread(_fetch_pykrx_sync, sym, start_date, target_end)
+        await gate.acquire()
+        raw = await asyncio.to_thread(fetch_pykrx, sym, start_date, target_end)
         norm = _normalize_pykrx_frame(raw)
         if norm.empty and fallback_to_ohlcv_db:
             logger.warning("pykrx returned empty for %s; trying OHLCV_DB fallback", sym)
@@ -281,7 +298,7 @@ async def _resolve_symbol_bars(  # noqa: PLR0913
         return incoming, "ohlcv-db", True
     except Exception as exc:
         if is_block_error(exc):
-            KRX_GATE.record_block()
+            gate.record_block()
             if not fallback_to_ohlcv_db:
                 raise KrxBlockedError(f"KRX blocked on {sym}") from exc
             logger.warning("KRX blocked on %s; switching remaining to OHLCV_DB", sym)
@@ -387,6 +404,10 @@ async def refresh_ohlcv_cache(  # noqa: PLR0913, PLR0915
     finalized_only: bool = True,
     halted_symbols: AbstractSet[str] = frozenset(),
     db_fetcher: DbFetcher | None = None,
+    krx_gate: KrxCallGate | None = None,
+    pykrx_fetcher: PykrxFetcher | None = None,
+    default_start: date | None = None,
+    overlap_days: int = 5,
 ) -> bool:
     """캐시 디렉터리 내 종목과 벤치마크를 증분 갱신하고 manifest를 저장한다."""
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -426,7 +447,11 @@ async def refresh_ohlcv_cache(  # noqa: PLR0913, PLR0915
                 continue
             path = cache_dir / f"{sym}{ext}"
             load_path = _resolve_load_path(path, sym, alt_ext)
-            existing, start_date = _load_existing_and_start(load_path)
+            existing, start_date = _load_existing_and_start(
+                load_path,
+                default_start=default_start,
+                overlap_days=overlap_days,
+            )
             if start_date > target_end and path.exists():
                 if existing is not None:
                     manifest_entries[sym] = {
@@ -448,6 +473,8 @@ async def refresh_ohlcv_cache(  # noqa: PLR0913, PLR0915
                     fallback_to_ohlcv_db=fallback_to_ohlcv_db,
                     krx_blocked=krx_blocked,
                     fetch_db=fetch_db,
+                    krx_gate=krx_gate,
+                    pykrx_fetcher=pykrx_fetcher,
                 )
             except KrxBlockedError:
                 raise

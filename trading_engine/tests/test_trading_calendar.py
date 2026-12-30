@@ -125,3 +125,30 @@ def test_2026_year_end_closing_day_is_not_trading_day() -> None:
     assert date(2026, 12, 31) in EXTRA_HOLIDAYS
     assert is_trading_day(date(2026, 12, 31)) is False
     assert next_trading_day_str("2026-12-30") == "2027-01-04"
+
+
+def test_krx_calendar_supports_late_bound_holiday_overrides() -> None:
+    """전역 set 변이 없이 extra/temp 휴장일 및 lookahead 인자를 지연 주입할 수 있다."""
+    from trading_engine.krx_calendar import (  # noqa: PLC0415
+        add_krx_trading_days,
+        is_krx_trading_day,
+        next_trading_day,
+        next_trading_day_str,
+    )
+
+    sep28 = date(2026, 9, 28)
+    oct09 = date(2026, 10, 9)
+    assert sep28 not in EXTRA_HOLIDAYS
+    assert is_krx_trading_day(sep28, extra_holidays={sep28}) is False
+    assert is_krx_trading_day(oct09, temp_holidays={oct09}) is True
+    assert is_krx_trading_day(oct09, extra_holidays={oct09}, temp_holidays={oct09}) is False
+    assert next_trading_day(date(2026, 9, 25), extra_holidays={sep28}) == date(2026, 9, 29)
+    assert next_trading_day_str("2026-09-25", extra_holidays={sep28}) == "2026-09-29"
+    assert add_krx_trading_days(date(2026, 9, 25), 1, extra_holidays={sep28}) == date(2026, 9, 29)
+    assert is_krx_trading_day(sep28) is True
+    assert sep28 not in EXTRA_HOLIDAYS
+
+    import pytest  # noqa: PLC0415
+
+    with pytest.raises(RuntimeError, match="no next trading day"):
+        next_trading_day(date(2026, 9, 25), max_lookahead_days=2)

@@ -72,18 +72,24 @@ def _configure_logging() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
-def _resolve_kis_runtime(account_type: str, state_dir: Path) -> tuple[Path, Path, float]:
+def _resolve_kis_runtime(
+    account_type: str,
+    state_dir: Path,
+    *,
+    paper_min_interval: float = _PAPER_MIN_INTERVAL,
+    real_min_interval: float = _REAL_MIN_INTERVAL,
+) -> tuple[Path, Path, float]:
     """계좌 유형별 KIS 게이트·토큰 캐시 경로와 기본 호출 간격을 반환한다."""
     if account_type.strip().lower() == "paper":
         return (
             state_dir / "kis_vts_exec_gate.json",
             state_dir / "kis_vts_token.json",
-            _PAPER_MIN_INTERVAL,
+            paper_min_interval,
         )
     return (
         state_dir / "kis_exec_gate.json",
         state_dir / "kis_token.json",
-        _REAL_MIN_INTERVAL,
+        real_min_interval,
     )
 
 
@@ -102,6 +108,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--cache-dir", type=Path, default=Path("data/ohlcv_cache"))
     parser.add_argument("--benchmark-dir", type=Path, default=None)
+    parser.add_argument(
+        "--benchmark",
+        type=str,
+        default=_DEFAULT_BENCHMARK_SYMBOL,
+        help="시장 레짐·신선도 기준 벤치마크 종목코드 (기본 102110)",
+    )
     parser.add_argument("--state-dir", type=Path, default=Path("data/state"))
     parser.add_argument("--as-of", type=str, default=None, help="YYYY-MM-DD 기준일")
     parser.add_argument(
@@ -194,6 +206,10 @@ def _build_runner(
         if poll_wait > 0.0:
             await asyncio.sleep(poll_wait)
 
+    benchmark_sym = (
+        str(getattr(args, "benchmark", _DEFAULT_BENCHMARK_SYMBOL)).strip()
+        or _DEFAULT_BENCHMARK_SYMBOL
+    )
     runner = LiveDailyRunner(
         definition=defn,
         adapter=adapter,
@@ -204,7 +220,7 @@ def _build_runner(
         kill_switch=kill_switch,
         breaker=breaker,
         notifier=notifier,
-        config=LiveRunnerConfig(),
+        config=LiveRunnerConfig(benchmark_symbol=benchmark_sym),
         wait_fn=_wait_fn,
     )
     return runner, reconciler, order_store, notifier, broker
@@ -288,12 +304,14 @@ def _is_cache_fresh_for_day(
         return False
 
 
-async def _maybe_run_phase(
+async def _maybe_run_phase(  # noqa: PLR0913
     phase: str,
     phase_fn: Callable[[date], Awaitable[ClosePhaseReport | OpenPhaseReport]],
     order_store: OrderStore,
     notifier: Callable[[str], bool],
     now_kst: datetime,
+    *,
+    monotonic_fn: Callable[[], float] | None = None,
 ) -> None:
     """open/close 페이즈를 쿨다운 가드와 함께 실행하고 완료/종료시각을 기록한다."""
     today = now_kst.date()
@@ -301,7 +319,8 @@ async def _maybe_run_phase(
     attempt_key = f"daemon_last_{phase}_attempt_ts"
     if _is_cooldown_active(order_store, attempt_key, now_kst, _PHASE_RETRY_COOLDOWN_SECONDS):
         return
-    started = time_mod.monotonic()
+    mono = time_mod.monotonic if monotonic_fn is None else monotonic_fn
+    started = mono()
     try:
         rep = await phase_fn(today)
         logger.info("Daemon %s phase finished: %s", phase, rep)
@@ -311,17 +330,18 @@ async def _maybe_run_phase(
         logger.exception("Daemon %s phase error", phase)
         notifier(f"[DAEMON ERROR] {phase} {today_str}: {type(exc).__name__}")
     finally:
-        finished_at = now_kst + timedelta(seconds=max(0.0, time_mod.monotonic() - started))
+        finished_at = now_kst + timedelta(seconds=max(0.0, mono() - started))
         order_store.set_runtime_state(attempt_key, finished_at.isoformat())
 
 
-async def _maybe_refresh_ohlcv(
+async def _maybe_refresh_ohlcv(  # noqa: PLR0913
     refresh_fn: Callable[[date], Awaitable[bool]],
     order_store: OrderStore,
     notifier: Callable[[str], bool],
     now_kst: datetime,
     *,
     freshness_check: Callable[[date], bool] | None = None,
+    monotonic_fn: Callable[[], float] | None = None,
 ) -> None:
     today = now_kst.date()
     today_str = today.isoformat()
@@ -332,7 +352,8 @@ async def _maybe_refresh_ohlcv(
         logger.info("OHLCV cache already fresh for %s; skipping fallback refresh", today_str)
         order_store.set_runtime_state("daemon_last_refresh_date", today_str)
         return
-    started = time_mod.monotonic()
+    mono = time_mod.monotonic if monotonic_fn is None else monotonic_fn
+    started = mono()
     try:
         ok = await refresh_fn(today)
         if ok:
@@ -344,7 +365,7 @@ async def _maybe_refresh_ohlcv(
         logger.exception("Daemon OHLCV refresh error")
         notifier(f"[DAEMON ERROR] refresh {today_str}: {type(exc).__name__}")
     finally:
-        finished_at = now_kst + timedelta(seconds=max(0.0, time_mod.monotonic() - started))
+        finished_at = now_kst + timedelta(seconds=max(0.0, mono() - started))
         order_store.set_runtime_state(attempt_key, finished_at.isoformat())
 
 
@@ -357,6 +378,7 @@ async def _daemon_tick(  # noqa: PLR0913
     refresh_fn: Callable[[date], Awaitable[bool]] | None = None,
     refresh_delay_minutes: int = 0,
     freshness_check: Callable[[date], bool] | None = None,
+    monotonic_fn: Callable[[], float] | None = None,
 ) -> None:
     """데몬 단일 틱: 예외 격리·쿨다운 재시도, 성공/휴장 시에만 일자 마커 영속 저장."""
     today = now_kst.date()
@@ -368,7 +390,14 @@ async def _daemon_tick(  # noqa: PLR0913
         _OPEN_WINDOW[0] <= cur_t < _OPEN_WINDOW[1]
         and order_store.get_runtime_state("daemon_last_open_date") != today_str
     ):
-        await _maybe_run_phase("open", runner.run_open_phase, order_store, notifier, now_kst)
+        await _maybe_run_phase(
+            "open",
+            runner.run_open_phase,
+            order_store,
+            notifier,
+            now_kst,
+            monotonic_fn=monotonic_fn,
+        )
     elif (
         refresh_fn is not None
         and is_krx_trading_day(today)
@@ -381,12 +410,20 @@ async def _daemon_tick(  # noqa: PLR0913
             notifier,
             now_kst,
             freshness_check=freshness_check,
+            monotonic_fn=monotonic_fn,
         )
     elif (
         _CLOSE_WINDOW[0] <= cur_t < _CLOSE_WINDOW[1]
         and order_store.get_runtime_state("daemon_last_close_date") != today_str
     ):
-        await _maybe_run_phase("close", runner.run_close_phase, order_store, notifier, now_kst)
+        await _maybe_run_phase(
+            "close",
+            runner.run_close_phase,
+            order_store,
+            notifier,
+            now_kst,
+            monotonic_fn=monotonic_fn,
+        )
     elif is_krx_trading_day(today) and _OPEN_WINDOW[1] <= cur_t < _INTRADAY_SYNC_END:
         await _maybe_sync_intraday(runner, order_store, notifier, now_kst)
 
@@ -440,10 +477,12 @@ async def _async_main(args: argparse.Namespace) -> int:
 
         halted_syms = _parse_symbol_csv(args.halted_symbols)
         manifest_path = args.state_dir / "ohlcv_refresh_manifest.json"
+        benchmark_sym = args.benchmark.strip() or _DEFAULT_BENCHMARK_SYMBOL
 
         async def _auto_refresh(day: date) -> bool:
             return await refresh_ohlcv_cache(
                 args.cache_dir,
+                benchmark=benchmark_sym,
                 end_date=day,
                 file_format=args.ohlcv_format,
                 manifest_path=manifest_path,
@@ -457,6 +496,7 @@ async def _async_main(args: argparse.Namespace) -> int:
                 args.cache_dir,
                 manifest_path,
                 day,
+                benchmark=benchmark_sym,
                 benchmark_dir=args.benchmark_dir,
             )
 

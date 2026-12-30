@@ -2,6 +2,26 @@
 
 ---
 
+## [2026-12-30] 작업자: AI Agent — 잔여 버그 2건(`38d87ce`) 및 고실익 3파일 지연 바인딩 DI 리팩토링
+
+### Commit 1 (`fix:`, `38d87ce`)
+- `src/executor/circuit_breaker.py` — `tier_threshold(capital, *, default_limit=None)` 커스텀 `TIERS` 초과 시 하드코딩 `-0.005` 대신 `self.TIERS[-1][1]` 반환(빈 `TIERS` 시 `-0.005`)
+- `scripts/run_live_trading.py` — `_is_cache_fresh_for_day()`에 `benchmark_dir: Path | None = None` 전달 보완(`--benchmark-dir` 연결)
+- `tests/test_circuit_breaker.py`, `tests/test_live_phase_l3.py` — TDD RED→GREEN 회귀 테스트 2건 추가
+
+### Commit 2 (`refactor:`, 본 커밋 — `= None` 지연 바인딩 엄수)
+- `scripts/refresh_ohlcv_cache.py` — `_default_end_date` (`finalized_cutoff`, `max_lookback_days`), `_load_existing_and_start` (`default_start=None`, `overlap_days=5`), `_resolve_symbol_bars`/`refresh_ohlcv_cache` (`krx_gate=None`, `pykrx_fetcher=None`, `default_start=None`, `overlap_days=5`)
+- `scripts/run_live_trading.py` — `_resolve_kis_runtime` 호출 간격 키워드 인자, `--benchmark` 옵션 → `LiveRunnerConfig`/`refresh_ohlcv_cache`/`_is_cache_fresh_for_day` 연결, `_maybe_run_phase`/`_maybe_refresh_ohlcv`/`_daemon_tick` `monotonic_fn=None` 지연 주입
+- `trading_engine/src/trading_engine/krx_calendar.py` — `is_krx_trading_day`/`next_trading_day`/`next_trading_day_str`/`add_krx_trading_days`에 `extra_holidays=None`, `temp_holidays=None`, `max_lookahead_days=30` 지연 주입
+- `tests/test_live_phase_l3.py`, `trading_engine/tests/test_trading_calendar.py` — TDD RED→GREEN 회귀 테스트 3건 추가
+
+### 검증 및 거버넌스
+- [x] Commit 1: `78 passed in 4.15s`, `ruff` 3파일 clean(`test_circuit_breaker.py` 기존 14건 미접촉), `mypy` 2파일 clean
+- [x] Commit 2: `ruff` 5파일 clean, `mypy --explicit-package-bases --follow-imports=silent` 3파일 clean, 루트 6파일 스위트 `113 passed in 6.17s`, `trading_engine/tests` `343 passed, 1 warning in 10.57s`
+- [x] `P0-10` 청산 CCI 0줄(`P0_10_ZERO_CCI_OK`), 보호 9개 경로 **0줄 변경**, `OOS(2024+)` 미열람, 외부 API/OHLCV_DB 쿼리 0회, 로컬 커밋만 수행(미푸시)
+
+---
+
 ## [2026-12-30] 작업자: AI Agent — stale 선검사·페이즈 재시도 쿨다운·하이브리드 일봉 자동갱신 폴백
 
 ### 변경 파일

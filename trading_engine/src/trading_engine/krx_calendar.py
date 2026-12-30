@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Set as AbstractSet
 from datetime import date, timedelta
 
 import holidays as py_holidays
@@ -37,41 +38,84 @@ def _korean_holidays_for_year(year: int) -> py_holidays.HolidayBase:
     return table
 
 
-def is_krx_trading_day(day: date, years: tuple[int, int] | None = None) -> bool:
+def is_krx_trading_day(
+    day: date,
+    years: tuple[int, int] | None = None,
+    *,
+    extra_holidays: AbstractSet[date] | None = None,
+    temp_holidays: AbstractSet[date] | None = None,
+) -> bool:
     """거래일 여부를 반환한다. EXTRA_HOLIDAYS가 TEMP_HOLIDAYS보다 우선한다.
 
     `years` 인자는 기존 호출부 시그니처 호환용이며, 실제 공휴일 조회는 `day.year`를
     기준으로 동적 캐싱한다(연도 범위 하드코딩 제거).
     """
     _ = years
-    if day in EXTRA_HOLIDAYS:
+    extra = EXTRA_HOLIDAYS if extra_holidays is None else extra_holidays
+    temp = TEMP_HOLIDAYS if temp_holidays is None else temp_holidays
+    if day in extra:
         return False
-    if day in TEMP_HOLIDAYS:
+    if day in temp:
         return True
     return day.weekday() < WEEKDAY_COUNT and day not in _korean_holidays_for_year(day.year)
 
 
-def next_trading_day(day: date, years: tuple[int, int] | None = None) -> date:
+def next_trading_day(
+    day: date,
+    years: tuple[int, int] | None = None,
+    *,
+    max_lookahead_days: int = 30,
+    extra_holidays: AbstractSet[date] | None = None,
+    temp_holidays: AbstractSet[date] | None = None,
+) -> date:
     """주어진 날짜 다음 KRX 거래일을 반환한다."""
     cur = day
-    for _ in range(30):
+    for _ in range(max_lookahead_days):
         cur += timedelta(days=1)
-        if is_krx_trading_day(cur, years):
+        if is_krx_trading_day(
+            cur,
+            years,
+            extra_holidays=extra_holidays,
+            temp_holidays=temp_holidays,
+        ):
             return cur
     raise RuntimeError(f"no next trading day from {day.isoformat()}")
 
 
-def next_trading_day_str(date_str: str, years: tuple[int, int] | None = None) -> str:
+def next_trading_day_str(
+    date_str: str,
+    years: tuple[int, int] | None = None,
+    *,
+    max_lookahead_days: int = 30,
+    extra_holidays: AbstractSet[date] | None = None,
+    temp_holidays: AbstractSet[date] | None = None,
+) -> str:
     """주어진 날짜(YYYY-MM-DD) 다음 KRX 거래일 문자열을 반환한다."""
-    return next_trading_day(date.fromisoformat(date_str), years).isoformat()
+    return next_trading_day(
+        date.fromisoformat(date_str),
+        years,
+        max_lookahead_days=max_lookahead_days,
+        extra_holidays=extra_holidays,
+        temp_holidays=temp_holidays,
+    ).isoformat()
 
 
-def add_krx_trading_days(start: date, trading_days: int) -> date:
+def add_krx_trading_days(
+    start: date,
+    trading_days: int,
+    *,
+    extra_holidays: AbstractSet[date] | None = None,
+    temp_holidays: AbstractSet[date] | None = None,
+) -> date:
     """주말 및 KRX 공휴일(보정 포함)을 제외한 `trading_days` 거래일 뒤 날짜."""
     cur = start
     remaining = max(0, trading_days)
     while remaining > 0:
         cur += timedelta(days=1)
-        if is_krx_trading_day(cur):
+        if is_krx_trading_day(
+            cur,
+            extra_holidays=extra_holidays,
+            temp_holidays=temp_holidays,
+        ):
             remaining -= 1
     return cur
