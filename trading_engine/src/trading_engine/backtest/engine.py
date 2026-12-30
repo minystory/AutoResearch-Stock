@@ -192,6 +192,7 @@ class BacktestEngine:
         daily_buy_signal_counts: list[int] = []
         gap_skipped_count = 0
         limit_down_skipped_count = 0
+        cash_skipped_count = 0
         delisted_forced_exits = 0
         missing_streaks: dict[str, int] = {}
         prev_sod_equity = self._risk.start_of_day_equity
@@ -207,7 +208,7 @@ class BacktestEngine:
                     self._risk.set_start_of_day_equity(sod_equity)
 
                 # 1. 이전 주문 체결 (§10 step 1-2)
-                g_skip, ld_skip = self._fill_pending_orders(
+                g_skip, ld_skip, cash_skip = self._fill_pending_orders(
                     pending_orders,
                     get_bar,
                     ts,
@@ -219,6 +220,7 @@ class BacktestEngine:
                 )
                 gap_skipped_count += g_skip
                 limit_down_skipped_count += ld_skip
+                cash_skipped_count += cash_skip
                 pending_orders.clear()
                 pending_buy_symbols.clear()
 
@@ -229,6 +231,7 @@ class BacktestEngine:
                         get_bar=get_bar,
                         stop_pct=gap_emergency_stop_pct,
                         on_trade_closed=on_trade_closed,
+                        on_sell_filled=on_sell_filled,
                         get_prev_close=get_prev_close,
                         block_limit_down_sell=block_limit_down_sell,
                         block_zero_volume=block_zero_volume,
@@ -244,6 +247,7 @@ class BacktestEngine:
                         max_missing_bars=max_missing_bars_for_delist,
                         recovery_ratio=delist_recovery_ratio,
                         on_trade_closed=on_trade_closed,
+                        on_sell_filled=on_sell_filled,
                     )
 
                 # 2. 일일 MTM (§10 step 4) — 거래정지/결측 시 직전 평가가 유지
@@ -322,7 +326,13 @@ class BacktestEngine:
                     or self._risk.config.max_sector_pct is not None
                     or self._risk.config.max_sector_positions is not None
                 )
-                unit_buf = Decimal("1") + cost_buffer_pct
+                exec_cm = getattr(self._execution, "cost_model", None)
+                min_exec_buf = (
+                    exec_cm.slippage_rate + exec_cm.fee_rate
+                    if exec_cm is not None
+                    else Decimal("0")
+                )
+                unit_buf = Decimal("1") + max(cost_buffer_pct, min_exec_buf)
 
                 for symbol in candidate_symbols:
                     if symbol in pending_sell_symbols or symbol in pending_buy_symbols:
@@ -488,6 +498,7 @@ class BacktestEngine:
                 daily_buy_signal_counts,
                 gap_skipped_count=gap_skipped_count,
                 limit_down_skipped_count=limit_down_skipped_count,
+                cash_skipped_count=cash_skipped_count,
                 delisted_forced_exits=delisted_forced_exits,
             ),
         )
@@ -578,9 +589,10 @@ class BacktestEngine:
         on_sell_filled: Callable[[Trade], None] | None = None,
         block_limit_down_sell: bool = False,
         block_zero_volume: bool = False,
-    ) -> tuple[int, int]:
+    ) -> tuple[int, int, int]:
         gap_skipped = 0
         limit_down_skipped = 0
+        cash_skipped = 0
         gap_limit = self._run_max_open_gap_pct
         for order in pending_orders:
             bar = get_bar(order.symbol, ts)
@@ -619,8 +631,10 @@ class BacktestEngine:
                         on_trade_closed=on_trade_closed,
                     )
             except (InsufficientCashError, PositionNotFoundError, ExcessiveSellError) as e:
+                if isinstance(e, InsufficientCashError):
+                    cash_skipped += 1
                 logger.warning("order skipped: %s %s (%s)", order.order_id, order.symbol, e)
-        return gap_skipped, limit_down_skipped
+        return gap_skipped, limit_down_skipped, cash_skipped
 
     def _apply_filled_sell(
         self,
@@ -677,6 +691,7 @@ class BacktestEngine:
         get_bar: Callable[[str, datetime], ExecutionBar],
         stop_pct: Decimal,
         on_trade_closed: Callable[[Trade], None] | None,
+        on_sell_filled: Callable[[Trade], None] | None = None,
         get_prev_close: Callable[[str, datetime], Decimal | None] | None = None,
         block_limit_down_sell: bool = False,
         block_zero_volume: bool = False,
@@ -737,6 +752,8 @@ class BacktestEngine:
                 roundtrip_net_pnl=roundtrip_pnl,
             )
             self._trades.append(trade)
+            if on_sell_filled is not None:
+                on_sell_filled(trade)
             if on_trade_closed is not None:
                 on_trade_closed(trade)
             triggered += 1
@@ -751,6 +768,7 @@ class BacktestEngine:
         max_missing_bars: int,
         recovery_ratio: Decimal,
         on_trade_closed: Callable[[Trade], None] | None,
+        on_sell_filled: Callable[[Trade], None] | None = None,
     ) -> int:
         forced_exits = 0
         held = self._portfolio.get_positions()
@@ -790,6 +808,12 @@ class BacktestEngine:
             buy_fee = meta["buy_fee"] if meta is not None else Decimal("0")
             entry_ts = meta["entry_timestamp"] if meta is not None else ts
             entry_px = meta["entry_price"] if meta is not None else pos.average_entry_price
+            leg_pnl = res.realized_pnl - buy_fee
+            roundtrip_pnl = (
+                meta.get("leg_pnl_sum", Decimal("0")) + leg_pnl
+                if meta is not None
+                else None
+            )
             trade = Trade(
                 trade_id=forced_fill.order_id,
                 symbol=pos.symbol,
@@ -799,9 +823,12 @@ class BacktestEngine:
                 exit_timestamp=ts,
                 exit_price=liq_price,
                 exit_reason=f"delisted_forced_exit(missing={streak})",
-                net_pnl=res.realized_pnl - buy_fee,
+                net_pnl=leg_pnl,
+                roundtrip_net_pnl=roundtrip_pnl,
             )
             self._trades.append(trade)
+            if on_sell_filled is not None:
+                on_sell_filled(trade)
             if on_trade_closed is not None:
                 on_trade_closed(trade)
             forced_exits += 1
@@ -892,15 +919,18 @@ def _to_risk_snapshot(ps: PortfolioSnapshot) -> RiskPortfolioSnapshot:
         position_count=ps.position_count,
         peak_equity=ps.peak_equity,
         drawdown=ps.drawdown,
+        sector_exposures=dict(ps.sector_exposures),
+        sector_counts=dict(ps.sector_counts),
     )
 
 
-def _build_universe_stats(
+def _build_universe_stats(  # noqa: PLR0913
     daily_universe_counts: list[int],
     daily_buy_signal_counts: list[int],
     *,
     gap_skipped_count: int = 0,
     limit_down_skipped_count: int = 0,
+    cash_skipped_count: int = 0,
     delisted_forced_exits: int = 0,
 ) -> dict[str, float | int]:
     """일별 유니버스 및 매수 신호 발생 기업수 요약 통계를 산출한다."""
@@ -915,6 +945,7 @@ def _build_universe_stats(
             "avg_daily_buy_signals": 0.0,
             "gap_skipped_count": gap_skipped_count,
             "limit_down_skipped_count": limit_down_skipped_count,
+            "cash_skipped_count": cash_skipped_count,
             "delisted_forced_exits": delisted_forced_exits,
         }
     n_days = len(daily_universe_counts)
@@ -933,5 +964,6 @@ def _build_universe_stats(
         "avg_daily_buy_signals": avg_buy,
         "gap_skipped_count": gap_skipped_count,
         "limit_down_skipped_count": limit_down_skipped_count,
+        "cash_skipped_count": cash_skipped_count,
         "delisted_forced_exits": delisted_forced_exits,
     }

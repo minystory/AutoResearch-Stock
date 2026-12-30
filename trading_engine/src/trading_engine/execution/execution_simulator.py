@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import uuid
 from decimal import Decimal
 
 from trading_engine.common import ExecutionStatus, Fill, Side
@@ -51,6 +50,11 @@ class ExecutionSimulator:
         self._block_limit_down_sell = block_limit_down_sell
         self._block_zero_volume = block_zero_volume
         self._require_locked_high_eq_open = require_locked_high_eq_open
+
+    @property
+    def cost_model(self) -> CostModel:
+        """설정된 CostModel을 반환한다."""
+        return self._cost_model
 
     def execute(  # noqa: PLR0911, PLR0913
         self,
@@ -165,7 +169,7 @@ class ExecutionSimulator:
         slippage_amount = abs(execution_price - market_price) * order.quantity
 
         fill = Fill(
-            fill_id=f"fill-{uuid.uuid4().hex[:12]}",
+            fill_id=f"fill-{order.order_id}",
             order_id=order.order_id,
             symbol=order.symbol,
             side=order.side,

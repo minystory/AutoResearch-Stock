@@ -370,3 +370,16 @@ def test_cost_model_krx_tick_rounding_and_etf_tax_exemption() -> None:
     )[1]
     assert sell_etf is not None
     assert sell_etf.tax == Decimal("0")
+
+
+def test_execution_fill_id_is_deterministic() -> None:
+    """동일 OrderIntent·Bar로 실행 시 서로 다른 ExecutionSimulator도 동일 fill_id를 반환한다."""
+    order = OrderIntent(
+        order_id="det-001", symbol="005930", side=Side.BUY, quantity=Decimal("5")
+    )
+    bar = _bar(70000)
+    st1, fill1, _ = ExecutionSimulator().execute(order, bar)
+    st2, fill2, _ = ExecutionSimulator().execute(order, bar)
+    assert st1 == ExecutionStatus.FILLED and st2 == ExecutionStatus.FILLED
+    assert fill1 is not None and fill2 is not None
+    assert fill1.fill_id == fill2.fill_id == "fill-det-001"
