@@ -2575,3 +2575,29 @@ def test_krx_call_gate_respects_env_state_path(
     monkeypatch.setenv("KRX_GATE_STATE_PATH", str(custom))
     gate = KrxCallGate()
     assert gate.state_path == custom
+
+
+def test_is_cache_fresh_for_day_uses_benchmark_dir(tmp_path: Path) -> None:
+    """benchmark_dir 지정 시 cache_dir 외부에 있는 벤치마크 파일로 신선도를 확인한다."""
+    import json  # noqa: PLC0415
+
+    from scripts.run_live_trading import _is_cache_fresh_for_day  # noqa: PLC0415
+
+    cache_dir = tmp_path / "cache"
+    bench_dir = tmp_path / "bench"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    bench_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = tmp_path / "manifest.json"
+    day = date(2026, 12, 29)
+    _make_ohlcv("102110", pd.bdate_range("2026-12-24", periods=4), use_index=True).to_parquet(
+        bench_dir / "102110.parquet"
+    )
+    manifest_path.write_text(
+        json.dumps({"end_date": "2026-12-29", "fail_count": 0, "ok_count": 200}),
+        encoding="utf-8",
+    )
+
+    assert _is_cache_fresh_for_day(cache_dir, manifest_path, day, benchmark_dir=None) is False
+    assert (
+        _is_cache_fresh_for_day(cache_dir, manifest_path, day, benchmark_dir=bench_dir) is True
+    )

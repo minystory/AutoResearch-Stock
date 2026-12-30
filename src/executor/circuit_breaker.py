@@ -145,12 +145,16 @@ class CircuitBreaker:
         except OSError:
             logger.exception("CircuitBreaker state save failed")
 
-    def tier_threshold(self, capital: int) -> float:
+    def tier_threshold(
+        self, capital: int, *, default_limit: float | None = None
+    ) -> float:
         """Return the daily loss limit (negative %) for the given capital tier."""
         for cap, limit in self.TIERS:
             if capital <= cap:
                 return limit
-        return -0.005  # default: largest tier
+        if default_limit is not None:
+            return default_limit
+        return self.TIERS[-1][1] if self.TIERS else -0.005
 
     def check(
         self, account: AccountState, health: BrokerHealth

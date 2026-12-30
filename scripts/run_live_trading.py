@@ -267,6 +267,7 @@ def _is_cache_fresh_for_day(
     day: date,
     *,
     benchmark: str = _DEFAULT_BENCHMARK_SYMBOL,
+    benchmark_dir: Path | None = None,
 ) -> bool:
     """manifest(날짜/fail_count=0/ok_count>0)와 벤치마크 최신일이 모두 당일인지 확인한다."""
     try:
@@ -277,7 +278,7 @@ def _is_cache_fresh_for_day(
             or int(manifest.get("ok_count", 0)) <= 0
         ):
             return False
-        feed = LocalCacheMarketDataFeed(cache_dir=cache_dir)
+        feed = LocalCacheMarketDataFeed(cache_dir=cache_dir, benchmark_dir=benchmark_dir)
         bench = feed.load_benchmark_bars(as_of=day, symbol=benchmark)
         if bench.empty:
             return False
@@ -452,7 +453,12 @@ async def _async_main(args: argparse.Namespace) -> int:
             )
 
         def _check_fresh(day: date) -> bool:
-            return _is_cache_fresh_for_day(args.cache_dir, manifest_path, day)
+            return _is_cache_fresh_for_day(
+                args.cache_dir,
+                manifest_path,
+                day,
+                benchmark_dir=args.benchmark_dir,
+            )
 
         refresh_fn = _auto_refresh
         freshness_check = _check_fresh

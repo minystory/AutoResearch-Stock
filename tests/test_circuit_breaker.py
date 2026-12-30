@@ -31,6 +31,18 @@ class TestTierThreshold:
         cb = CircuitBreaker()
         assert cb.tier_threshold(3_000_000) == -0.05
 
+    def test_custom_tiers_exceeding_top_uses_largest_tier_and_default_limit(self) -> None:
+        expected_top = -0.01
+        expected_custom_default = -0.008
+        expected_empty_fallback = -0.005
+        cb = CircuitBreaker(TIERS=[(5_000_000, -0.03), (20_000_000, expected_top)])
+        assert cb.tier_threshold(50_000_000) == expected_top
+        assert (
+            cb.tier_threshold(50_000_000, default_limit=expected_custom_default)
+            == expected_custom_default
+        )
+        assert CircuitBreaker(TIERS=[]).tier_threshold(1_000_000) == expected_empty_fallback
+
 
 class TestDailyLossCheck:
 
