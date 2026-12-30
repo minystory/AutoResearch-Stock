@@ -2666,6 +2666,11 @@ async def test_run_live_trading_di_monotonic_benchmark_and_runtime_intervals(
     bench_args = cli_mod.build_parser().parse_args(["--phase", "daemon", "--benchmark", "069500"])
     assert bench_args.benchmark == "069500"
 
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    assert cli_mod._resolve_benchmark(SimpleNamespace()) == "102110"  # noqa: SLF001
+    assert cli_mod._resolve_benchmark(SimpleNamespace(benchmark=" 069500 ")) == "069500"  # noqa: SLF001
+
     paper_interval = 1.5
     real_interval = 0.5
     assert (

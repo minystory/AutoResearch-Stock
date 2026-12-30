@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -12,24 +13,29 @@ from src.executor.circuit_breaker import (
     HaltingReason,
 )
 
+_SMALL_LIMIT = -0.05
+_MID_LIMIT = -0.02
+_LARGE_LIMIT = -0.005
+_TEST_DAY = date(2026, 12, 20)
+
 
 class TestTierThreshold:
 
     def test_small_capital(self) -> None:
         cb = CircuitBreaker()
-        assert cb.tier_threshold(1_000_000) == -0.05
+        assert cb.tier_threshold(1_000_000) == _SMALL_LIMIT
 
     def test_mid_capital(self) -> None:
         cb = CircuitBreaker()
-        assert cb.tier_threshold(10_000_000) == -0.02
+        assert cb.tier_threshold(10_000_000) == _MID_LIMIT
 
     def test_large_capital(self) -> None:
         cb = CircuitBreaker()
-        assert cb.tier_threshold(100_000_000) == -0.005
+        assert cb.tier_threshold(100_000_000) == _LARGE_LIMIT
 
     def test_exact_boundary_small(self) -> None:
         cb = CircuitBreaker()
-        assert cb.tier_threshold(3_000_000) == -0.05
+        assert cb.tier_threshold(3_000_000) == _SMALL_LIMIT
 
     def test_custom_tiers_exceeding_top_uses_largest_tier_and_default_limit(self) -> None:
         expected_top = -0.01
@@ -49,7 +55,7 @@ class TestDailyLossCheck:
     def test_triggers_on_loss_exceeding_limit(self) -> None:
         cb = CircuitBreaker()
         acct = AccountState(
-            date=date.today(), capital=500_000, daily_pnl=-30_000, total_realized_loss=0
+            date=_TEST_DAY, capital=500_000, daily_pnl=-30_000, total_realized_loss=0
         )
         health = BrokerHealth()
         result = cb.check(acct, health)
@@ -59,7 +65,7 @@ class TestDailyLossCheck:
     def test_no_trigger_on_small_loss(self) -> None:
         cb = CircuitBreaker()
         acct = AccountState(
-            date=date.today(), capital=500_000, daily_pnl=-10_000, total_realized_loss=0
+            date=_TEST_DAY, capital=500_000, daily_pnl=-10_000, total_realized_loss=0
         )
         health = BrokerHealth()
         result = cb.check(acct, health)
@@ -69,7 +75,7 @@ class TestDailyLossCheck:
     def test_mid_tier_trigger(self) -> None:
         cb = CircuitBreaker()
         acct = AccountState(
-            date=date.today(), capital=10_000_000, daily_pnl=-300_000, total_realized_loss=0
+            date=_TEST_DAY, capital=10_000_000, daily_pnl=-300_000, total_realized_loss=0
         )
         health = BrokerHealth()
         # -300_000 / 10M = -3% < -2% → DAILY_LOSS_LIMIT
@@ -78,7 +84,7 @@ class TestDailyLossCheck:
     def test_unrealized_loss_triggers_daily_limit(self) -> None:
         cb = CircuitBreaker()
         acct = AccountState(
-            date=date.today(),
+            date=_TEST_DAY,
             capital=10_000_000,
             daily_pnl=0,
             unrealized_pnl=-250_000,
@@ -91,13 +97,13 @@ class TestSyncFailureCheck:
 
     def test_triggers_on_3_failures(self) -> None:
         cb = CircuitBreaker()
-        acct = AccountState(date.today(), 1_000_000, 0, 0)
+        acct = AccountState(_TEST_DAY, 1_000_000, 0, 0)
         health = BrokerHealth(balance_sync_failures=3)
         assert cb.check(acct, health) == HaltingReason.BALANCE_SYNC_FAILURE
 
     def test_no_trigger_on_2_failures(self) -> None:
         cb = CircuitBreaker()
-        acct = AccountState(date.today(), 1_000_000, 0, 0)
+        acct = AccountState(_TEST_DAY, 1_000_000, 0, 0)
         health = BrokerHealth(balance_sync_failures=2)
         assert cb.check(acct, health) == HaltingReason.NONE
 
@@ -107,7 +113,7 @@ class TestTotalLossCheck:
     def test_triggers_loss_exceeds_5pct(self) -> None:
         cb = CircuitBreaker()
         acct = AccountState(
-            date=date.today(), capital=1_000_000, daily_pnl=0,
+            date=_TEST_DAY, capital=1_000_000, daily_pnl=0,
             total_realized_loss=-60_000,
         )
         health = BrokerHealth()
@@ -117,7 +123,7 @@ class TestTotalLossCheck:
     def test_no_trigger_within_limit(self) -> None:
         cb = CircuitBreaker()
         acct = AccountState(
-            date=date.today(), capital=1_000_000, daily_pnl=0,
+            date=_TEST_DAY, capital=1_000_000, daily_pnl=0,
             total_realized_loss=-30_000,
         )
         health = BrokerHealth()
@@ -144,7 +150,7 @@ class TestTripAndReset:
         cb.reset()
         assert cb.triggered is True  # Should not reset
 
-    def test_persist_rollover_and_operator_reset(self, tmp_path) -> None:
+    def test_persist_rollover_and_operator_reset(self, tmp_path: Path) -> None:
         state_file = tmp_path / "cb.json"
         cb = CircuitBreaker(state_path=state_file)
         cb.trip(HaltingReason.DAILY_LOSS_LIMIT, on_date=date(2026, 12, 20))
@@ -180,7 +186,7 @@ class TestTripAndReset:
         assert cb.triggered is True
 
     @pytest.mark.parametrize("payload", ["{not-json", "null", "[]", '{"state_date": 123}'])
-    def test_corrupt_state_file_fails_closed(self, tmp_path, payload: str) -> None:
+    def test_corrupt_state_file_fails_closed(self, tmp_path: Path, payload: str) -> None:
         state_file = tmp_path / "corrupt_cb.json"
         state_file.write_text(payload, encoding="utf-8")
         cb = CircuitBreaker(state_path=state_file)

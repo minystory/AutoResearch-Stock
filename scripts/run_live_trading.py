@@ -72,6 +72,12 @@ def _configure_logging() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
+def _resolve_benchmark(args: object) -> str:
+    """CLI 인자 객체에서 기준 벤치마크 종목코드를 안전하게 추출한다."""
+    raw = getattr(args, "benchmark", _DEFAULT_BENCHMARK_SYMBOL)
+    return str(raw).strip() or _DEFAULT_BENCHMARK_SYMBOL
+
+
 def _resolve_kis_runtime(
     account_type: str,
     state_dir: Path,
@@ -206,10 +212,7 @@ def _build_runner(
         if poll_wait > 0.0:
             await asyncio.sleep(poll_wait)
 
-    benchmark_sym = (
-        str(getattr(args, "benchmark", _DEFAULT_BENCHMARK_SYMBOL)).strip()
-        or _DEFAULT_BENCHMARK_SYMBOL
-    )
+    benchmark_sym = _resolve_benchmark(args)
     runner = LiveDailyRunner(
         definition=defn,
         adapter=adapter,
@@ -477,7 +480,7 @@ async def _async_main(args: argparse.Namespace) -> int:
 
         halted_syms = _parse_symbol_csv(args.halted_symbols)
         manifest_path = args.state_dir / "ohlcv_refresh_manifest.json"
-        benchmark_sym = args.benchmark.strip() or _DEFAULT_BENCHMARK_SYMBOL
+        benchmark_sym = _resolve_benchmark(args)
 
         async def _auto_refresh(day: date) -> bool:
             return await refresh_ohlcv_cache(

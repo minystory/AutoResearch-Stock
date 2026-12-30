@@ -2,6 +2,20 @@
 
 ---
 
+## [2026-12-30] 작업자: AI Agent — `38d87ce`/`98a1390` 리뷰 경미 관찰 사항 2건 및 테스트 lint 정리
+
+### 변경 파일
+- `scripts/run_live_trading.py` — `_resolve_benchmark(args)` 헬퍼 추출 및 `_build_runner`/`_async_main` 공용 적용
+- `trading_engine/src/trading_engine/krx_calendar.py` — `next_trading_day()` `max_lookahead_days < 1` `ValueError` 명시 검증 추가
+- `tests/test_circuit_breaker.py` — 기존 ruff 14건(`PLR2004`/`DTZ011`/`ANN001`) 정리
+- `tests/test_live_phase_l3.py`, `trading_engine/tests/test_trading_calendar.py` — TDD RED→GREEN 경계 검증 추가
+
+### 검증 및 거버넌스
+- [x] `ruff` 5파일 clean (`test_circuit_breaker.py` 포함 0 errors), `mypy` 2파일 clean, 루트 2파일 `80 passed in 5.14s`, `trading_engine/tests` `343 passed, 1 warning in 11.10s`
+- [x] 보호 9개 경로 **0줄 변경**, `gitnexus detect_changes` `Risk level: low`, 로컬 커밋만 수행(미푸시)
+
+---
+
 ## [2026-12-30] 작업자: AI Agent — 잔여 버그 2건(`38d87ce`) 및 고실익 3파일 지연 바인딩 DI 리팩토링
 
 ### Commit 1 (`fix:`, `38d87ce`)

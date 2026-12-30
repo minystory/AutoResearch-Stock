@@ -69,6 +69,8 @@ def next_trading_day(
     temp_holidays: AbstractSet[date] | None = None,
 ) -> date:
     """주어진 날짜 다음 KRX 거래일을 반환한다."""
+    if max_lookahead_days < 1:
+        raise ValueError("max_lookahead_days must be >= 1")
     cur = day
     for _ in range(max_lookahead_days):
         cur += timedelta(days=1)

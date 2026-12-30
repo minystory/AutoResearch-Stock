@@ -152,3 +152,7 @@ def test_krx_calendar_supports_late_bound_holiday_overrides() -> None:
 
     with pytest.raises(RuntimeError, match="no next trading day"):
         next_trading_day(date(2026, 9, 25), max_lookahead_days=2)
+    with pytest.raises(ValueError, match="max_lookahead_days must be >= 1"):
+        next_trading_day(date(2026, 9, 25), max_lookahead_days=0)
+    with pytest.raises(ValueError, match="max_lookahead_days must be >= 1"):
+        next_trading_day(date(2026, 9, 25), max_lookahead_days=-1)
