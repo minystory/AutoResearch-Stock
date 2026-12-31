@@ -378,7 +378,7 @@
     </div>
     <div class="badges">
       <span class="badge blue">원칙: 오늘 결정 → 내일 아침 체결</span>
-      <span class="badge green">테스트: 엔진 343 + 루트 1,200+ 통과</span>
+      <span class="badge green">테스트: 엔진 360 + 루트 1,200+ 통과</span>
       <span class="badge violet">모의투자 데몬 실가동 (PAPER_ONLY · healthy)</span>
       <span class="badge amber">OOS 2024+ 봉인 중</span>
     </div>
@@ -397,8 +397,8 @@
     </div>
     <div class="kpi">
       <div class="k-label">하이브리드 일봉 갱신</div>
-      <div class="k-val" style="color:var(--amber);">16:20 → 16:25</div>
-      <div class="k-desc">호스트 기본 + 컨테이너 폴백(freshness_check 스킵 · pykrx→OHLCV_DB)</div>
+      <div class="k-val" style="color:var(--amber);">16:20 → 16:28</div>
+      <div class="k-desc">호스트 기본 + 컨테이너 폴백(delay 8분 · Lease Lock · pykrx→OHLCV_DB)</div>
     </div>
     <div class="kpi">
       <div class="k-label">인과성 &amp; 안전장치</div>
@@ -412,7 +412,8 @@
     <button class="tab-btn" data-tab="tab2">2. 종목 고르기 깔때기 &amp; V2 확장</button>
     <button class="tab-btn" data-tab="tab3">3. 2분리 청산(P0-10/11) &amp; 진단 근거</button>
     <button class="tab-btn" data-tab="tab4">4. 안전장치 &amp; Docker 하이브리드 지도</button>
-    <button class="tab-btn" data-tab="tab5">5. 쉬운 용어 사전 (검색)</button>
+    <button class="tab-btn" data-tab="tabbt">5. 백테스트 엔진 상세 로직</button>
+    <button class="tab-btn" data-tab="tab5">6. 쉬운 용어 사전 (검색)</button>
   </nav>
 
   <!-- TAB 1: Daily Journey -->
@@ -465,9 +466,9 @@
         <line x1="526" y1="92" x2="542" y2="92" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr)"/>
 
         <rect x="546" y="34" width="150" height="114" rx="10" fill="#1b2534" stroke="#f59e0b"/>
-        <text x="621" y="57" text-anchor="middle" fill="#f59e0b" font-size="12.5" font-weight="700">16:25 ~ 16:35</text>
+        <text x="621" y="57" text-anchor="middle" fill="#f59e0b" font-size="12.5" font-weight="700">16:28 ~ 16:35</text>
         <text x="621" y="77" text-anchor="middle" fill="#e8eef7" font-size="11.5" font-weight="650">컨테이너 자동 폴백</text>
-        <text x="621" y="96" text-anchor="middle" fill="#96a7bf" font-size="10.5">5분 지연 시작(--delay 5)</text>
+        <text x="621" y="96" text-anchor="middle" fill="#96a7bf" font-size="10.5">8분 지연(--delay 8 · Lock)</text>
         <text x="621" y="113" text-anchor="middle" fill="#96a7bf" font-size="10.5">선갱신 완료 시 0호출 스킵</text>
         <text x="621" y="130" text-anchor="middle" fill="#f59e0b" font-size="10.5">실패 시 300s 쿨다운</text>
 
@@ -594,7 +595,7 @@
             <li><b>초기 변동성 손절</b>: <code>ATR × 2.5</code> (최소 <code>2.0%</code> ~ 최대 손실 상한 <code>15.0%</code>).</li>
             <li><b>단계형 스텝 손절</b>: 수익이 <code>+1.2 × ATR</code>에 도달하면 손절선을 <code>1.0 × ATR</code> 상향 조정해 손실 폭 축소.</li>
             <li><b>분배일 투매 방어</b>: 장대음봉(<code>body ≤ -2.5%</code>) + 거래량 폭증(<code>RVOL ≥ 2.0</code>) + 저가 마감(<code>CLV ≤ 0.25</code>) 동시 발생 시 방어 청산.</li>
-            <li><b>손실 정체 청산</b>: 보유 <code>15거래일</code> 경과 시점에도 수익률이 <code>+0.8%</code> 미만이면 자금 회수.</li>
+            <li><b>손실 정체 청산</b>: 보유 <code>15거래일</code> 경과 시점에도 수익률(<code>gross_pnl</code>)이 <code>≤ +0.8%</code>이면 자금 회수.</li>
             <li><b>손절 쿨다운 락아웃</b>: 손절 종목은 <code>5거래일</code> 동안 재진입 금지.</li>
           </ul>
           <div class="chip-row">
@@ -608,7 +609,7 @@
         <div class="vs-box good">
           <div class="vs-head">Zone 2 — 수익 청산 (최대 이익 회수 · CCI 0줄)</div>
           <ul class="detail-list">
-            <li><b>초기 수익 유예</b>: 수익 정체 기준 <code>25거래일</code>(<code>+0.3% ~ +0.8%</code> 구간)까지 조기 익절 없이 추세 전개 대기.</li>
+            <li><b>초기 수익 유예</b>: <code>+0.8% &lt; gross_pnl &lt; +5.0%</code> 구간 전용(Zone 1과 완전 비중첩, <code>25거래일</code>까지 조기 익절 없이 추세 전개 대기; <code>stale_profit_floor</code>는 스키마 호환 필드).</li>
             <li><b>이익 잠금 래치</b>: 수익률 <code>+5.0%</code> 도달 시 최소 보존선 <code>+2.0%</code> 자동 잠금.</li>
             <li><b>이중 추세 이탈 청산</b>: <b><code>SuperTrend(2.5 × ATR)</code></b> 단조 상향 하단 밴드와 <b><code>Donchian(10일)</code></b> 저가 채널을 <b>동시 이탈</b>(<code>require_both_trend_breaks=true</code>)할 때만 이익 회수.</li>
             <li><b>TP1 실체결 래치</b>: 부분 익절(설정 시)은 실제 매도 체결 확정 시에만 <code>confirm_tp1_fill()</code>로 영속 기록.</li>
@@ -620,6 +621,28 @@
             <span class="chip">Donchian: 10d</span>
             <span class="chip">CCI: 0줄</span>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>현행 기준선 <code>W0_Base</code> vs 레거시 <code>Diag0~Diag5</code> 구분</h2>
+      <p class="lead">아래 <code>Diag0~Diag5</code> 표는 <b>과거 레거시 CCI 익절(<code>CCI9 &gt; +100</code>)</b> 진단용이며 현행 <code>paper_vts_v2</code> 성과와 다릅니다. 혼동을 방지하기 위해 현행 기준선(<code>IS</code>, 5천만 원, <code>CoreRegime FR+B60</code>)을 나란히 표시합니다.</p>
+      <div class="grid-2-eq" style="margin-bottom:14px;">
+        <div class="vs-box blue">
+          <div class="vs-head">현행 <code>W0_Base</code> (<code>TrendTrailingExitPolicy</code> · CCI 0줄)</div>
+          <ul class="detail-list">
+            <li><b><code>IS-Train (2016-04~2020-12)</code></b>: <code>1x -9.09%</code> (MDD 33.24%, SR -0.03, <b>N=241</b>, 승률 27.0%, PF 0.96) / <code>2x -30.87%</code></li>
+            <li><b><code>IS-Val (2021-01~2023-12)</code></b>: <code>1x +9.61%</code> (MDD 13.27%, SR +0.30, <b>N=104</b>, 승률 29.8%, PF 1.10) / <code>2x +1.45%</code></li>
+            <li><code>P0-A</code>: 실전 <code>breadth_60</code>은 <code>OHLCV_DB</code> 전 보통주 확정봉(~2,500종목)으로 집계하고 실패 시 200종목 폴백.</li>
+          </ul>
+        </div>
+        <div class="vs-box amber">
+          <div class="vs-head">아래 <code>Diag0~Diag5</code> 표 해석 주의</div>
+          <ul class="detail-list">
+            <li><b>2026-12-20 레거시 CCI 익절(<code>CCI9 &gt; +100</code>)</b> 상태에서 0~1일 초단타 붕괴 원인을 규명한 역사적 진단입니다.</li>
+            <li>현행 <code>paper_vts_v2.json</code>은 이미 <b>P0-10/P0-11 2분리 추세 청산</b>으로 전면 교체돼 있습니다.</li>
+          </ul>
         </div>
       </div>
     </div>
@@ -805,7 +828,7 @@
         <text x="667" y="81" text-anchor="middle" fill="#e8eef7" font-size="11.5">Python 3.13 · pandas 2.3.3</text>
         <text x="667" y="99" text-anchor="middle" fill="#38bdf8" font-size="11.5" font-weight="700">pyarrow 27.0.0 · PAPER_ONLY</text>
         <rect x="568" y="116" width="198" height="94" rx="8" fill="#101722" stroke="#2c3b52"/>
-        <text x="667" y="137" text-anchor="middle" fill="#f59e0b" font-size="11.5" font-weight="650">16:25~16:35 자동 폴백 (B)</text>
+        <text x="667" y="137" text-anchor="middle" fill="#f59e0b" font-size="11.5" font-weight="650">16:28~16:35 자동 폴백 (B)</text>
         <text x="667" y="155" text-anchor="middle" fill="#96a7bf" font-size="10.5">선갱신 시 0호출 스킵</text>
         <text x="667" y="172" text-anchor="middle" fill="#96a7bf" font-size="10.5">KRX_GATE_STATE_PATH 분리</text>
         <text x="667" y="189" text-anchor="middle" fill="#10b981" font-size="10.5">scripts/ · trading_engine/ (:ro)</text>
@@ -837,7 +860,7 @@
 
     <div class="card">
       <h2>돈과 계좌를 지키는 4중 안전장치 지도</h2>
-      <p class="lead">Phase L1~L3.5 하드닝과 A-to-Z 리뷰·리팩토링(<code>HEAD d55b54a</code>)을 거쳐 반영된 방어 계층입니다.</p>
+      <p class="lead">Phase L1~L3.5 하드닝과 A-to-Z 리뷰·P0/P1 핀포인트 패치(<code>base HEAD 0196363</code>, <code>2026-12-30</code>)를 거쳐 반영된 방어 계층입니다.</p>
       <div class="grid-2-eq">
         <div class="vs-box blue">
           <div class="vs-head">1. 주문 전: 9단계 위험 검사 &amp; SSOT 사이징</div>
@@ -866,7 +889,8 @@
         <div class="vs-box violet">
           <div class="vs-head">4. 데이터 무결성 · 달력 SSOT · 거버넌스</div>
           <ul class="detail-list">
-            <li><b>Parquet 호환 &amp; 포맷 검증</b>: <code>pyarrow 27.0.0</code> 양측 일치, <code>_SUPPORTED_FORMATS</code> 화이트리스트 검증, 혼합 확장자(<code>.pkl</code>/<code>.parquet</code>) 누락 방지.</li>
+            <li><b>Parquet 호환 &amp; 원자적 동시성 제어 (<code>P0-C</code>)</b>: <code>pyarrow 27.0.0</code>, <code>&lt;name&gt;.tmp.&lt;pid&gt;.&lt;uuid&gt;</code> + <code>flush+fsync+replace</code>, <code>ohlcv_refresh.lock</code>(<code>O_CREAT|O_EXCL</code>, TTL 900s, <code>SKIPPED_LOCKED</code>/좀비 락 회수), 폴백 지연 <code>8분</code>(<code>LIVE_REFRESH_DELAY_MINUTES</code>).</li>
+            <li><b>전 보통주 <code>breadth_60</code> 패리티 (<code>P0-A</code>)</b>: <code>OHLCV_DB:5432</code> 전 KRX 보통주 확정봉(<code>15:35+ KST</code>)으로 <code>breadth_60</code>을 집계해 200종목 기준 <code>8.1%</code> 레짐 괴리를 제거(실패·당일 누락 시 200종목 자동 폴백).</li>
             <li><b><code>KRX_GATE_STATE_PATH</code></b>: 컨테이너 내 쓰기 가능한 <code>/app/data/state/krx_call_state.json</code>으로 게이트 상태 영속화.</li>
             <li><b>3중 실계좌 잠금 &amp; 거버넌스</b>: <code>PAPER_ONLY</code> 기본값, <code>STAGE2_PASSED_WHITELIST</code>, <code>OOS 2024+</code> 봉인, 보호 9개 경로 0줄 변경, <code>KrxCalendar</code> <code>2026-12-31</code> 휴장 + 지연 DI.</li>
           </ul>
@@ -875,10 +899,282 @@
     </div>
   </section>
 
+  <!-- TAB BT: Backtest Engine Deep Dive -->
+  <section id="tabbt" class="tab-panel">
+    <div class="card">
+      <h2>백테스트 엔진 Event-Driven 9단계 하루 루프 (<code>trading_engine/backtest/engine.py</code>)</h2>
+      <p class="lead">미래 정보 누수(Same-bar execution)를 원천 차단하는 <b>D+1 시가 체결 → D 종가 평가 → 익일 주문 예약</b> 구조입니다. 각 거래일 <code>ts</code>마다 정확히 아래 순서로 실행됩니다.</p>
+
+      <svg viewBox="0 0 1040 245" width="100%" style="background:#101722;border-radius:10px;border:1px solid var(--border);margin-bottom:14px;">
+        <defs>
+          <marker id="btArr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 Z" fill="#38bdf8"/>
+          </marker>
+          <marker id="btArrG" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 Z" fill="#10b981"/>
+          </marker>
+          <marker id="btArrA" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 Z" fill="#f59e0b"/>
+          </marker>
+        </defs>
+
+        <!-- Phase bands -->
+        <rect x="16" y="14" width="380" height="26" rx="6" fill="rgba(245,158,11,0.14)" stroke="rgba(245,158,11,0.4)"/>
+        <text x="206" y="31" text-anchor="middle" fill="#f59e0b" font-size="11.5" font-weight="700">OPEN PHASE — 당일(D) 시가 확정 시점</text>
+
+        <rect x="412" y="14" width="612" height="26" rx="6" fill="rgba(56,189,248,0.14)" stroke="rgba(56,189,248,0.4)"/>
+        <text x="718" y="31" text-anchor="middle" fill="#38bdf8" font-size="11.5" font-weight="700">CLOSE PHASE — 당일(D) 종가 확정 시점 (D+1 시가 주문 예약 전용)</text>
+
+        <!-- Open Boxes -->
+        <rect x="16" y="54" width="118" height="106" rx="9" fill="#1b2534" stroke="#f59e0b"/>
+        <text x="75" y="75" text-anchor="middle" fill="#f59e0b" font-size="11.5" font-weight="750">Step 1</text>
+        <text x="75" y="94" text-anchor="middle" fill="#e8eef7" font-size="11" font-weight="650">전일 주문 체결</text>
+        <text x="75" y="112" text-anchor="middle" fill="#96a7bf" font-size="9.5">D-1 예약분 D시가</text>
+        <text x="75" y="126" text-anchor="middle" fill="#96a7bf" font-size="9.5">슬리피지·호가·세금</text>
+        <text x="75" y="142" text-anchor="middle" fill="#10b981" font-size="9.5">cash_skip 계측</text>
+
+        <line x1="136" y1="107" x2="146" y2="107" stroke="#f59e0b" stroke-width="2" marker-end="url(#btArrA)"/>
+
+        <rect x="148" y="54" width="118" height="106" rx="9" fill="#1b2534" stroke="#f43f5e"/>
+        <text x="207" y="75" text-anchor="middle" fill="#f43f5e" font-size="11.5" font-weight="750">Step 1a</text>
+        <text x="207" y="94" text-anchor="middle" fill="#e8eef7" font-size="11" font-weight="650">갭 비상 손절</text>
+        <text x="207" y="112" text-anchor="middle" fill="#96a7bf" font-size="9.5">entry_ts &lt; ts만</text>
+        <text x="207" y="126" text-anchor="middle" fill="#96a7bf" font-size="9.5">시가 ≤ 평단×(1-8%)</text>
+        <text x="207" y="142" text-anchor="middle" fill="#f43f5e" font-size="9.5">on_sell_filled 연동</text>
+
+        <line x1="268" y1="107" x2="278" y2="107" stroke="#f59e0b" stroke-width="2" marker-end="url(#btArrA)"/>
+
+        <rect x="280" y="54" width="116" height="106" rx="9" fill="#1b2534" stroke="#a78bfa"/>
+        <text x="338" y="75" text-anchor="middle" fill="#a78bfa" font-size="11.5" font-weight="750">Step 1b</text>
+        <text x="338" y="94" text-anchor="middle" fill="#e8eef7" font-size="11" font-weight="650">정지/상폐 정리</text>
+        <text x="338" y="112" text-anchor="middle" fill="#96a7bf" font-size="9.5">결측 streak 추적</text>
+        <text x="338" y="126" text-anchor="middle" fill="#96a7bf" font-size="9.5">recovery_ratio 청산</text>
+        <text x="338" y="142" text-anchor="middle" fill="#a78bfa" font-size="9.5">roundtrip_pnl 보존</text>
+
+        <line x1="398" y1="107" x2="410" y2="107" stroke="#38bdf8" stroke-width="2" marker-end="url(#btArr)"/>
+
+        <!-- Close Boxes -->
+        <rect x="412" y="54" width="108" height="106" rx="9" fill="#1b2534" stroke="#38bdf8"/>
+        <text x="466" y="75" text-anchor="middle" fill="#38bdf8" font-size="11.5" font-weight="750">Step 2</text>
+        <text x="466" y="94" text-anchor="middle" fill="#e8eef7" font-size="11" font-weight="650">일일 MTM 기록</text>
+        <text x="466" y="112" text-anchor="middle" fill="#96a7bf" font-size="9.5">보유분 D종가 평가</text>
+        <text x="466" y="126" text-anchor="middle" fill="#96a7bf" font-size="9.5">결측 시 직전가 유지</text>
+        <text x="466" y="142" text-anchor="middle" fill="#38bdf8" font-size="9.5">EquityPoint 기록</text>
+
+        <line x1="522" y1="107" x2="532" y2="107" stroke="#38bdf8" stroke-width="2" marker-end="url(#btArr)"/>
+
+        <rect x="534" y="54" width="112" height="106" rx="9" fill="#1b2534" stroke="#a78bfa"/>
+        <text x="590" y="75" text-anchor="middle" fill="#a78bfa" font-size="11.5" font-weight="750">Step 3 / 3b</text>
+        <text x="590" y="94" text-anchor="middle" fill="#e8eef7" font-size="11" font-weight="650">레짐 / 리밸런싱</text>
+        <text x="590" y="112" text-anchor="middle" fill="#96a7bf" font-size="9.5">CRISIS(1.0) 전량매도</text>
+        <text x="590" y="126" text-anchor="middle" fill="#96a7bf" font-size="9.5">정기 리밸런싱 분기</text>
+        <text x="590" y="142" text-anchor="middle" fill="#96a7bf" font-size="9.5">(비-리밸 청산 허용)</text>
+
+        <line x1="648" y1="107" x2="658" y2="107" stroke="#38bdf8" stroke-width="2" marker-end="url(#btArr)"/>
+
+        <rect x="660" y="54" width="114" height="106" rx="9" fill="#1b2534" stroke="#f43f5e"/>
+        <text x="717" y="75" text-anchor="middle" fill="#f43f5e" font-size="11.5" font-weight="750">Step 4</text>
+        <text x="717" y="94" text-anchor="middle" fill="#e8eef7" font-size="11" font-weight="650">청산 우선 평가</text>
+        <text x="717" y="112" text-anchor="middle" fill="#96a7bf" font-size="9.5">유니버스 이탈 무관</text>
+        <text x="717" y="126" text-anchor="middle" fill="#96a7bf" font-size="9.5">P0-10/11 2분리</text>
+        <text x="717" y="142" text-anchor="middle" fill="#f43f5e" font-size="9.5">TP1 비율 정수 내림</text>
+
+        <line x1="776" y1="107" x2="786" y2="107" stroke="#38bdf8" stroke-width="2" marker-end="url(#btArr)"/>
+
+        <rect x="788" y="54" width="118" height="106" rx="9" fill="#1b2534" stroke="#10b981"/>
+        <text x="847" y="75" text-anchor="middle" fill="#10b981" font-size="11.5" font-weight="750">Step 5</text>
+        <text x="847" y="94" text-anchor="middle" fill="#e8eef7" font-size="11" font-weight="650">진입·위험 심사</text>
+        <text x="847" y="112" text-anchor="middle" fill="#96a7bf" font-size="9.5">동적유니버스→BUY</text>
+        <text x="847" y="126" text-anchor="middle" fill="#96a7bf" font-size="9.5">가상현금·섹터 예약</text>
+        <text x="847" y="142" text-anchor="middle" fill="#10b981" font-size="9.5">RiskManager 9단계</text>
+
+        <line x1="908" y1="107" x2="918" y2="107" stroke="#10b981" stroke-width="2" marker-end="url(#btArrG)"/>
+
+        <rect x="920" y="54" width="104" height="106" rx="9" fill="#222e40" stroke="#10b981" stroke-width="1.5"/>
+        <text x="972" y="78" text-anchor="middle" fill="#10b981" font-size="11.5" font-weight="750">주문 큐</text>
+        <text x="972" y="101" text-anchor="middle" fill="#e8eef7" font-size="10.5" font-weight="650">pending_orders</text>
+        <text x="972" y="122" text-anchor="middle" fill="#96a7bf" font-size="9.5">익일(D+1) 09:00</text>
+        <text x="972" y="138" text-anchor="middle" fill="#96a7bf" font-size="9.5">Step 1로 전달</text>
+
+        <!-- Loop back arrow -->
+        <path d="M972,162 L972,208 L75,208 L75,164" fill="none" stroke="#10b981" stroke-width="2" stroke-dasharray="6,4" marker-end="url(#btArrG)"/>
+        <rect x="355" y="194" width="330" height="24" rx="12" fill="#151d28" stroke="#10b981"/>
+        <text x="520" y="210" text-anchor="middle" fill="#10b981" font-size="11" font-weight="700">다음 거래일(D+1) 시가로 이월 — Same-bar 체결 0건 (prefix_invariance=True)</text>
+      </svg>
+
+      <div class="grid-3">
+        <div class="vs-box amber">
+          <div class="vs-head">현금·섹터 가상 예약 규칙</div>
+          <ul class="detail-list">
+            <li>당일 복수 매수 예약 시 <code>reserved_cash += qty × close × (1 + max(cost_buffer_pct, slippage + fee))</code>로 현금 이중 사용을 방지합니다.</li>
+            <li><code>eff_snap</code>에 누적한 <code>sector_exposures</code>·<code>sector_counts</code>를 <code>_to_risk_snapshot()</code>이 그대로 전달해 섹터 상한을 강제합니다.</li>
+            <li><code>cost_2x</code>에서도 예약 버퍼가 <code>0.0043</code>으로 자동 확대되며, <code>cash_skipped_count</code>가 <code>universe_stats</code>에 기록됩니다.</li>
+          </ul>
+        </div>
+        <div class="vs-box blue">
+          <div class="vs-head">콜백·회계 불변식</div>
+          <ul class="detail-list">
+            <li>부분 익절(<code>TP1</code>)은 매수 수수료를 수량 비례 배분(<code>buy_fee × qty / pre_qty</code>)하고 최종 청산 시 <code>roundtrip_net_pnl</code>을 산출합니다.</li>
+            <li>일반 매도·<code>gap_emergency_stop</code>·<code>delisted_forced_exit</code> 모두 <code>on_sell_filled</code> → <code>on_trade_closed</code> 순서로 통지됩니다.</li>
+            <li>종료 시 <code>PortfolioManager.verify_invariants()</code>가 현금·실현손익·수수료·세금 회계 항등식을 검증합니다.</li>
+          </ul>
+        </div>
+        <div class="vs-box good">
+          <div class="vs-head">실전-백테스트 정합 보장 요소</div>
+          <ul class="detail-list">
+            <li><code>day D</code> 당일 체결 신규 포지션은 <code>entry_timestamp &gt;= ts</code> 조건으로 당일 <code>gap_emergency_stop</code>에서 제외됩니다.</li>
+            <li><code>enable_daily_loss_guard=True</code> 시 직전 종가 자산(<code>sod_equity</code>) 기준으로 당일 신규 매수만 차단합니다(매도는 항상 허용).</li>
+            <li>단일 <code>PositionSizer</code>·<code>RiskManager</code>·<code>StrategyDefinition</code> JSON을 실전 데몬과 공유합니다.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>체결·비용 시뮬레이터 (<code>ExecutionSimulator</code> &amp; <code>CostModel</code>)</h2>
+      <p class="lead"><code>OrderIntent → (status, Fill, reason)</code> 순수 변환 계층입니다. <code>PortfolioManager</code>를 직접 변경하지 않으며, 동일 입력 시 항상 동일한 결정론적 <code>fill_id</code>(<code>fill-{order_id}</code>)를 반환합니다.</p>
+      <div class="grid-2">
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>단계</th>
+                <th>검사 / 계산 규칙</th>
+                <th>결과 (차단 시 접두사/처리)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>1. 주문 유효성</td>
+                <td>중복 <code>order_id</code> · 수량 ≤ 0 · 시가 ≤ 0</td>
+                <td>즉시 <code>REJECTED</code></td>
+              </tr>
+              <tr>
+                <td>2. 거래량 가드</td>
+                <td><code>block_zero_volume=True</code> &amp; <code>volume ≤ 0</code></td>
+                <td><code>거래량 0 체결 불가</code></td>
+              </tr>
+              <tr>
+                <td>3. 매수 갭/상한가</td>
+                <td><code>open_gap ≥ +29.9%</code> 또는 <code>&gt; max_open_gap_pct(5%)</code></td>
+                <td><code>gap_skipped_count += 1</code></td>
+              </tr>
+              <tr>
+                <td>4. 매도 점하한가</td>
+                <td><code>block_limit_down_sell</code> &amp; <code>gap ≤ -29.9%</code> &amp; <code>high ≤ open</code></td>
+                <td><code>limit_down_skipped_count += 1</code></td>
+              </tr>
+              <tr>
+                <td>5. 슬리피지·호가</td>
+                <td>매수 <code>open×(1+s)</code> 올림 · 매도 <code>open×(1-s)</code> 내림</td>
+                <td><code>2023+</code> 호가 개편 반영</td>
+              </tr>
+              <tr>
+                <td>6. 수수료·거래세</td>
+                <td>매수/매도 수수료 + 매도 측 연도별 거래세(ETF <code>0%</code>)</td>
+                <td><code>Fill(fee, tax, slippage)</code> 반환</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="vs-box violet">
+          <div class="vs-head">연구 표준 비용 파라미터 &amp; 연도별 거래세</div>
+          <ul class="detail-list">
+            <li><b>연구 표준 (<code>1x</code>)</b>: 수수료 <code>0.015%</code>(편도) · 슬리피지 <code>0.20%</code>(편도) · 예약 버퍼 <code>0.30%</code>(<code>0.215% ≤ 0.30%</code>).</li>
+            <li><b>스트레스 (<code>2x</code>)</b>: 수수료 <code>0.030%</code> · 슬리피지 <code>0.40%</code> · 예약 버퍼 <b>자동 <code>0.43%</code></b>(<code>cost_model</code> 연동).</li>
+            <li><b>KRX 매도 증권거래세율 (<code>KRX_SELL_TAX_BY_YEAR</code>)</b>:
+              <div class="chip-row">
+                <span class="chip">2016~19: 0.30%</span>
+                <span class="chip">2020: 0.25%</span>
+                <span class="chip">2021~22: 0.23%</span>
+                <span class="chip">2023: 0.20%</span>
+                <span class="chip">2024: 0.18%</span>
+                <span class="chip">2025: 0.15%</span>
+                <span class="chip">2026: 0.20%</span>
+                <span class="chip">ETF: 0.00%</span>
+              </div>
+            </li>
+            <li><b>결정론 보장</b>: <code>fill_id = f"fill-{order.order_id}"</code> (<code>uuid4()</code> 제거 완료).</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>저장소 내 이원 백테스트 구조 &amp; 2026-12-30 리뷰·수정·Step0 결과</h2>
+      <p class="lead">과거 가설 원장(<code>H-001~H-028</code>)과 현행 V2 실전 정합 엔진은 서로 다른 패키지로 분리돼 있어, 이번 V2 엔진 버그 수정의 과거 원장 영향은 <b>0건</b>입니다.</p>
+      <div class="grid-2-eq" style="margin-bottom:14px;">
+        <div class="vs-box blue">
+          <div class="vs-head">이원 엔진 경계 (혼동 주의)</div>
+          <ul class="detail-list">
+            <li><b><code>src/backtest/</code></b>: <code>H-001~H-028</code>(<code>n_trials=53</code>, DSR·Stage1/2 판정) 전용 연구 백테스트. <code>trading_engine.backtest.engine</code> 미사용 → <b>기존 원장 영향 0건</b>.</li>
+            <li><b><code>trading_engine/backtest/</code></b>: <code>paper_vts_v2</code> · V2 연구(<code>run_cci_tuned_study.py</code>, <code>diagnose_h029_and_zone2_step0.py</code>) 전용 실전 1:1 정합 엔진.</li>
+            <li><b><code>src/executor/live_runner.py</code></b>: <code>BacktestEngine</code> 미호출, <code>sector_exposures</code>·<code>sector_counts</code> 직접 전달 → <b>모의투자 데몬 영향 0건</b>.</li>
+          </ul>
+        </div>
+        <div class="vs-box good">
+          <div class="vs-head">P1-B 관찰 항목 3건 마감 완료 (2026-12-30)</div>
+          <ul class="detail-list">
+            <li><b>실제 KRX 하한가 (<code>krx_lower_limit_price</code>)</b>: 고정 <code>-0.299</code> 제거 → 전일 종가 호가 절사 하한가(저가주 <code>-29.6~-29.8%</code> 정밀 차단).</li>
+            <li><b><code>PerformanceAnalyzer</code> <code>ddof=1</code> &amp; <code>Trade</code> 비용 필드</b>: 표본 표준편차 교정 + <code>fee/tax/slippage/buy_fee/buy_slippage</code>(하위 호환 <code>Decimal("0")</code>) 보존.</li>
+            <li><b>건전성 지표 SSOT (<code>summarize_trades_health</code>)</b>: <code>roundtrip_net_pnl</code> 기준 <code>krw_profit_factor</code>·승률 및 플러스 종목 합 대비 <code>top_symbol_pnl_share_pct &gt; 25%</code> 경고 내장.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div style="overflow-x:auto;margin-bottom:14px;">
+        <table>
+          <thead>
+            <tr>
+              <th>리뷰 ID</th>
+              <th>결함 요약 및 TDD 수정 내용</th>
+              <th>프로젝트 과거 영향</th>
+              <th>상태</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><b><code>CRITICAL-1</code></b></td>
+              <td><code>cost_2x(0.0043) &gt; cost_buffer(0.003)</code> 예약 부족 및 <code>InsufficientCashError</code> 무음 스킵 → <code>cost_model</code> 연동 + <code>cash_skipped_count</code> 계측</td>
+              <td>실측 <code>cash_skip=0</code>, <code>1x 0.00%p</code> · <code>2x 0~-0.03%p</code></td>
+              <td class="pos">수정 완료</td>
+            </tr>
+            <tr>
+              <td><b><code>CRITICAL-2</code></b></td>
+              <td><code>_to_risk_snapshot()</code>가 <code>sector_exposures</code>·<code>sector_counts</code> 폐기 → 복사 추가</td>
+              <td>전 전략 <code>max_sector_*</code> 미설정 → <b>0건</b></td>
+              <td class="pos">수정 완료</td>
+            </tr>
+            <tr>
+              <td><b><code>MAJOR-1</code></b></td>
+              <td><code>gap_emergency_stop</code>·<code>delisted_forced_exit</code>에서 <code>on_sell_filled</code> 및 <code>roundtrip_net_pnl</code> 누락 → 복구</td>
+              <td><code>paper_vts_v2</code> <code>tp1=None</code> → <b>0건</b></td>
+              <td class="pos">수정 완료</td>
+            </tr>
+            <tr>
+              <td><b><code>MINOR-1</code></b></td>
+              <td><code>ExecutionSimulator.fill_id</code> <code>uuid4()</code> → 결정론 <code>fill-{order_id}</code></td>
+              <td>손익·거래수 영향 <b>0건</b></td>
+              <td class="pos">수정 완료</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="rule-strip" style="margin-bottom:0;">
+        <b>참고 — 2026-12-30 Phase 0 <code>0-trial</code> 진단 결과 (<code>n_trials=53</code> 불변 · <code>prefix_invariance=True</code>):</b>
+        현행 <code>W0_Base</code>(<code>IS-Train -9.09%, N=241</code> / <code>IS-Val +9.61%, N=104</code>) 대비 Track 1(<code>H-029</code>)은 양 구간 동시 우위 <b>0건으로 <code>NOGO</code></b>(DSR 허들 <code>1.4384</code> 미달),
+        Track 2 <code>E-2 Chandelier</code>는 <code>profit_trailing_stop</code> 선행 실행으로 <code>dual_trend_exit_10</code> 비중이 <code>12~18% → 0.0~0.4%</code>로 붕괴해 기각했습니다.
+        <code>E-3</code> <code>High vs Close</code> 분석에서 <code>profit_trailing_stop</code>·<code>step_atr_stop</code>의 <code>wick_only(≥5%)</code>는 <b>0건</b>(종가 기준 이미 <code>+8.6~+11.0%</code> 도달 후 하락 반납)으로 확인됐으며,
+        <code>cost_2x &gt; cost_1x</code> 일부 역전의 원인은 현금 스킵(<code>0건</code>)이 아니라 비용 증가에 따른 자산·취득원가 변화의 <b>경로 분기(Path Divergence)</b>였습니다.
+      </div>
+    </div>
+  </section>
+
   <!-- TAB 5: Glossary -->
   <section id="tab5" class="tab-panel">
     <div class="card">
-      <h2>쉬운 투자·엔진 용어 사전 (20개 항목)</h2>
+      <h2>쉬운 투자·엔진 용어 사전 (24개 항목)</h2>
       <p class="lead">코드나 운영 로그에 나오는 핵심 용어를 쉬운 비유로 정리했습니다. 키워드를 입력해 바로 검색해 보세요.</p>
       <input type="text" id="glossarySearch" class="search-input" placeholder="예: P0-10, SuperTrend, 점하한가, Parquet, 쿨다운, CircuitBreaker, CCI, OOS 검색..." />
       <div class="glossary-grid" id="glossaryGrid"></div>
@@ -886,8 +1182,8 @@
   </section>
 
   <footer>
-    <span>출처: <code>trading_engine</code> · <code>src/executor</code> · <code>scripts/run_live_trading.py</code> · <code>paper_vts_v2.json</code> · <code>docker-compose.live.yml</code> · <code>entry_timing_diag_is_train_20261220.json</code> · <code>DEVLOG.md</code></span>
-    <span>업데이트: 2026-12-30 KST (HEAD d55b54a 반영) | 오프라인 단일 파일 HTML</span>
+    <span>출처: <code>trading_engine</code> · <code>src/executor</code> · <code>scripts/run_live_trading.py</code> · <code>paper_vts_v2.json</code> · <code>docker-compose.live.yml</code> · <code>h029-and-zone2-step0-20261230.md</code> · <code>DEVLOG.md</code></span>
+    <span>업데이트: 2026-12-30 KST (base HEAD 0196363 + P0/P1 핀포인트 패치 반영) | 오프라인 단일 파일 HTML</span>
   </footer>
 </div>
 
@@ -909,14 +1205,14 @@ const STEPS = [
   },
   {
     id: 1,
-    tag: "16:20 / 16:25",
+    tag: "16:20 / 16:28",
     tagClass: "tag-prep",
     title: "1. 하이브리드 Parquet 캐시 & 지표 계산",
-    short: "호스트 기본 → 컨테이너 폴백(0호출 스킵)",
-    analogy: "매일 저녁 4시 20분에 본 PC가 먼저 장부(일봉)를 최신화하고, 혹시 깜빡하면 5분 뒤 컨테이너가 대신 채워 넣은 뒤 건강 지표를 계산합니다.",
+    short: "호스트 기본 → 컨테이너 폴백(Lease Lock)",
+    analogy: "매일 저녁 4시 20분에 본 PC가 먼저 장부(일봉)를 최신화하고, 혹시 깜빡하면 8분 뒤 컨테이너가 락 파일로 중복을 막은 채 안전하게 채워 넣습니다.",
     bullets: [
-      "호스트(pandas 3.1.1)와 컨테이너(pandas 2.3.3) 모두 pyarrow 27.0.0 기반 .parquet 포맷을 공유해 역직렬화 오류를 제거했습니다.",
-      "16:20 KST 호스트가 갱신을 끝내면 16:25 컨테이너 폴백은 _is_cache_fresh_for_day()(manifest + 벤치마크 날짜) 확인 후 0호출로 즉시 스킵합니다.",
+      "호스트(pandas 3.1.1)와 컨테이너(pandas 2.3.3) 모두 pyarrow 27.0.0 기반 .parquet 포맷을 공유하며 flush+fsync+replace로 원자 교체합니다.",
+      "16:20 KST 호스트가 갱신을 끝내면 16:28 컨테이너 폴백은 ohlcv_refresh.lock(TTL 900s)과 freshness_check 확인 후 0호출로 즉시 스킵합니다.",
       "pykrx 실패/차단 시 OHLCV_DB:5432 확정 봉(KST 15:35+)으로 자동 폴백하며, 거래정지 종목(020560)과 혼합 확장자를 안전하게 처리합니다."
     ],
     code: "refresh_ohlcv_cache.py · market_data_feed.py · features/engine.py"
@@ -1026,7 +1322,7 @@ const GLOSSARY = [
   { term: "SuperTrend + Donchian 이중 이탈", alias: "Zone 2 추세 수익 회수 장치", body: "단조 상향하는 SuperTrend(2.5×ATR) 하단 밴드와 최근 10일 Donchian 저가 채널을 동시에 이탈할 때만 이익을 회수해, 작은 눌림에 너무 일찍 파는 일을 줄입니다." },
   { term: "점하한가 순번 보존 (at_lower_limit)", alias: "StopRetry 대기 순번 보호", body: "하한가에 잠긴 상태에서 매도 주문을 취소·정정하면 대기 순번이 맨 뒤로 밀립니다. StopRetry는 취소 전 하한가 여부를 확인해 조기 반환함으로써 먼저 줄 선 순번을 보존합니다." },
   { term: "Parquet 캐시 (pyarrow 27.0.0)", alias: "호스트↔컨테이너 공용 포맷", body: "호스트(pandas 3.1.1)와 Docker 컨테이너(pandas 2.3.3)의 .pkl 역직렬화 불일치(NotImplementedError)를 해결하기 위해 양측 동일한 pyarrow 27.0.0 기반 .parquet 포맷을 사용합니다." },
-  { term: "하이브리드 일봉 갱신 (16:20 → 16:25)", alias: "중복 없는 자동 폴백", body: "평일 16:20에 호스트가 기본 갱신하고, 컨테이너는 5분 지연된 16:25~16:35에 manifest+벤치마크 최신 여부를 먼저 검사합니다. 이미 갱신됐으면 0호출 스킵, 미갱신 시에만 폴백 수행합니다." },
+  { term: "하이브리드 일봉 갱신 (16:20 → 16:28)", alias: "중복 없는 자동 폴백 · Lease Lock", body: "평일 16:20에 호스트가 기본 갱신하고, 컨테이너는 8분 지연된 16:28~16:35에 ohlcv_refresh.lock(O_CREAT|O_EXCL, TTL 900s)과 manifest+벤치마크 최신 여부를 먼저 검사합니다. 락 경합 시 SKIPPED_LOCKED, 갱신 완료 시 0호출 스킵합니다." },
   { term: "Stale 선검사 & 300초 쿨다운", alias: "API 폭주 방지 안전장치", body: "장마감 평가에서 브로커를 부르기 전에 벤치마크(102110) 일봉 최신 여부를 먼저 확인해 stale 시 KIS 호출 0회로 중단하며, open/close/refresh 실패 시 종료 시각 기준 300초간 재시도를 쉽니다." },
   { term: "CircuitBreaker 3단계", alias: "자본 구간별 일일 손실 브레이크", body: "소액(≤300만 -5%), 중액(≤3천만 -2%), 고액(-0.5%) 일일 손실 한도를 적용하고, 커스텀 TIERS 최고 구간 초과 시에도 가장 큰 구간의 한도(TIERS[-1][1])를 안전하게 적용합니다." },
   { term: "KrxCalendar SSOT", alias: "단일 거래일·휴장일 기준표", body: "백테스트·실전·캐시 갱신이 모두 같은 거래일 규칙(EXTRA_HOLIDAYS 2026-12-31 연말 휴장 > TEMP_HOLIDAYS > 공휴일)을 공유하며, 전역 set을 건드리지 않고 지연 인자(DI)로 테스트할 수 있습니다." },
@@ -1041,7 +1337,11 @@ const GLOSSARY = [
   { term: "시가 갭 상한 (max_open_gap_pct)", alias: "아침 바가지 추격 방지", body: "전일 종가보다 아침 시가가 과도하게 높게 출발할 때(paper_vts_v2 기준 5%, 비상 정지 8%) 추격 매수를 차단하는 가드입니다." },
   { term: "좀비 포지션 & 거래정지 가드", alias: "020560 정지 종목 처리", body: "장기 거래정지·상폐 종목이 수익률을 왜곡하지 않도록 신규 후보·신선도 판정에서 제외하되, 이미 보유한 경우 총노출 계산에는 유지하고 장기 정지 시 강제 정리합니다." },
   { term: "IdempotencyGuard & OrderStore", alias: "중복 주문 차단 장부", body: "네트워크 재시도나 데몬 재시작 시 똑같은 주문이 두 번 나가지 않도록 고유 키(idempotency.db)와 주문 상태(orders.db)를 영속 관리합니다." },
-  { term: "IS-Train / IS-Val / OOS", alias: "연습문제 · 모의고사 · 실전시험", body: "2016~2020년(연습)에서 개선하고 2021~2023년(모의고사)에서 점검하며, 2024년 이후(OOS 실전시험)는 봉인해 과적합을 방지합니다." }
+  { term: "IS-Train / IS-Val / OOS", alias: "연습문제 · 모의고사 · 실전시험", body: "2016~2020년(연습)에서 개선하고 2021~2023년(모의고사)에서 점검하며, 2024년 이후(OOS 실전시험)는 봉인해 과적합을 방지합니다." },
+  { term: "BacktestEngine 9단계 루프", alias: "D+1 시가 체결 이벤트 엔진", body: "당일 시가(전일 예약 체결 → 갭 비상손절 → 상폐 정리) 후 당일 종가(MTM → 레짐/리밸런싱 → 청산 우선 → 진입·9단계 위험심사 → 주문 큐 적재)로 도는 인과적 백테스트 루프입니다." },
+  { term: "경로 분기 (Path Divergence)", alias: "cost_2x > cost_1x 역전의 진짜 원인", body: "수수료·슬리피지 2배 적용 시 자산 규모·취득원가(average_entry_price)·주문 수량이 미세하게 달라져 손절·트레일링 발동 시점과 진입 종목이 갈라지며, 소표본(90~100건)에서 2x 수익이 1x를 소폭 상회하기도 하는 현상입니다." },
+  { term: "결정론 fill_id & cash_skipped_count", alias: "재현성 및 무음 스킵 방지", body: "ExecutionSimulator가 난수 UUID 대신 fill-{order_id}를 생성해 회귀 테스트 재현성을 보장하고, BacktestEngine이 InsufficientCashError 스킵 건수를 universe_stats에 명시 노출합니다." },
+  { term: "이원 엔진 구조", alias: "src/backtest vs trading_engine/backtest", body: "H-001~H-028 가설 원장은 src/backtest/ 연구 엔진을, paper_vts_v2와 V2 실전 정합 연구는 trading_engine/backtest/ 이벤트 엔진을 사용하므로 두 영역의 버그 영향 범위가 분리됩니다." }
 ];
 
 // Tab switching

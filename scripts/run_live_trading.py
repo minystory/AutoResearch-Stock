@@ -154,7 +154,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--refresh-delay-minutes",
         type=int,
         default=0,
-        help="자동 갱신 시작 지연(분, 기본 0 — 호스트 우선 후 폴백 시 5 권장)",
+        help="자동 갱신 시작 지연(분, 기본 0 — 호스트 우선 후 폴백 시 8 권장)",
     )
     parser.add_argument(
         "--halted-symbols",
@@ -213,6 +213,20 @@ def _build_runner(
             await asyncio.sleep(poll_wait)
 
     benchmark_sym = _resolve_benchmark(args)
+    breadth_provider = None
+    if os.getenv("OHLCV_DB_PASSWORD"):
+        from src.executor.ohlcv_breadth import fetch_full_market_breadth60  # noqa: PLC0415
+
+        def _fetch_breadth(day: date, idx: pd.DatetimeIndex) -> pd.Series | None:
+            return fetch_full_market_breadth60(
+                day,
+                idx,
+                exclude_symbols=frozenset({benchmark_sym}),
+            )
+
+        breadth_provider = _fetch_breadth
+        logger.info("Enabled OHLCV_DB full-market breadth_60 provider (fallback=local cache)")
+
     runner = LiveDailyRunner(
         definition=defn,
         adapter=adapter,
@@ -225,6 +239,7 @@ def _build_runner(
         notifier=notifier,
         config=LiveRunnerConfig(benchmark_symbol=benchmark_sym),
         wait_fn=_wait_fn,
+        breadth_60_provider=breadth_provider,
     )
     return runner, reconciler, order_store, notifier, broker
 

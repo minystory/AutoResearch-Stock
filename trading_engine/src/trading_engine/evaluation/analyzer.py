@@ -6,10 +6,12 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
-from decimal import Decimal
+from typing import Any
 
-from trading_engine.common import Money
+_MIN_EQUITY_FOR_SHARPE = 3
+_MIN_RETURNS_FOR_SHARPE = 2
 
 
 @dataclass
@@ -50,7 +52,9 @@ class PerformanceAnalyzer:
         report.avg_win = sum(wins) / len(wins) if wins else 0.0
         report.avg_loss = abs(sum(losses) / len(losses)) if losses else 0.0
         report.profit_factor = self._profit_factor(trade_returns)
-        report.expectancy = self._expectancy(report.win_rate_pct / 100, report.avg_win, report.avg_loss)
+        report.expectancy = self._expectancy(
+            report.win_rate_pct / 100, report.avg_win, report.avg_loss
+        )
         return report
 
     @staticmethod
@@ -71,13 +75,13 @@ class PerformanceAnalyzer:
 
     @staticmethod
     def _sharpe(equity: list[float]) -> float:
-        if len(equity) < 2:
+        if len(equity) < _MIN_EQUITY_FOR_SHARPE:
             return 0.0
         returns = [equity[i] / equity[i - 1] - 1 for i in range(1, len(equity))]
-        if not returns:
+        if len(returns) < _MIN_RETURNS_FOR_SHARPE:
             return 0.0
         mean = sum(returns) / len(returns)
-        var = sum((r - mean) ** 2 for r in returns) / len(returns)
+        var = sum((r - mean) ** 2 for r in returns) / (len(returns) - 1)
         std = math.sqrt(var) if var > 0 else 0.0
         if std == 0:
             return 0.0
@@ -93,3 +97,58 @@ class PerformanceAnalyzer:
     def _expectancy(win_rate: float, avg_win: float, avg_loss: float) -> float:
         loss_rate = 1.0 - win_rate
         return win_rate * avg_win - loss_rate * avg_loss
+
+
+def summarize_trades_health(
+    trades: Sequence[Any],
+    *,
+    top_share_warn_pct: float = 25.0,
+) -> dict[str, Any]:
+    """라운드트립 기준 원화 PF·승률 및 플러스 종목 집중도 경고를 산출한다."""
+    if not trades:
+        return {
+            "roundtrip_count": 0,
+            "roundtrip_win_rate_pct": 0.0,
+            "krw_profit_factor": 0.0,
+            "top_symbol": "",
+            "top_symbol_pnl_share_pct": 0.0,
+            "top_symbol_concentration_warn": False,
+        }
+    has_rt = any(getattr(t, "roundtrip_net_pnl", None) is not None for t in trades)
+    rt_pnls = (
+        [
+            float(t.roundtrip_net_pnl)
+            for t in trades
+            if getattr(t, "roundtrip_net_pnl", None) is not None
+        ]
+        if has_rt
+        else [float(t.net_pnl) for t in trades]
+    )
+    gross_win = sum(p for p in rt_pnls if p > 0.0)
+    gross_loss = abs(sum(p for p in rt_pnls if p < 0.0))
+    if gross_loss > 0.0:
+        krw_pf = gross_win / gross_loss
+    else:
+        krw_pf = float("inf") if gross_win > 0.0 else 0.0
+
+    rt_cnt = len(rt_pnls)
+    rt_wins = sum(1 for p in rt_pnls if p > 0.0)
+    rt_win_rate = (rt_wins / rt_cnt * 100.0) if rt_cnt > 0 else 0.0
+
+    pnl_by_sym: dict[str, float] = {}
+    for t in trades:
+        sym = str(t.symbol)
+        pnl_by_sym[sym] = pnl_by_sym.get(sym, 0.0) + float(t.net_pnl)
+    pos_sum = sum(v for v in pnl_by_sym.values() if v > 0.0)
+    top_sym, top_pnl = (
+        max(pnl_by_sym.items(), key=lambda kv: kv[1]) if pnl_by_sym else ("", 0.0)
+    )
+    top_share = (top_pnl / pos_sum * 100.0) if (pos_sum > 0.0 and top_pnl > 0.0) else 0.0
+    return {
+        "roundtrip_count": rt_cnt,
+        "roundtrip_win_rate_pct": round(rt_win_rate, 1),
+        "krw_profit_factor": krw_pf,
+        "top_symbol": top_sym,
+        "top_symbol_pnl_share_pct": round(top_share, 1),
+        "top_symbol_concentration_warn": bool(top_share > top_share_warn_pct),
+    }

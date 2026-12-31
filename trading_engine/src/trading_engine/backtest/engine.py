@@ -85,6 +85,11 @@ class Trade:
     exit_reason: str | None = None
     net_pnl: Money = Decimal("0")
     roundtrip_net_pnl: Money | None = None
+    fee: Money = Decimal("0")
+    tax: Money = Decimal("0")
+    slippage: Money = Decimal("0")
+    buy_fee: Money = Decimal("0")
+    buy_slippage: Money = Decimal("0")
 
 
 @dataclass
@@ -620,10 +625,14 @@ class BacktestEngine:
                             "entry_timestamp": fill.timestamp,
                             "entry_price": pos.average_entry_price if pos else fill.price,
                             "buy_fee": fill.fee,
+                            "buy_slippage": fill.slippage,
                         }
                     else:
                         meta["entry_price"] = pos.average_entry_price if pos else fill.price
                         meta["buy_fee"] = meta["buy_fee"] + fill.fee
+                        meta["buy_slippage"] = (
+                            meta.get("buy_slippage", Decimal("0")) + fill.slippage
+                        )
                 else:
                     self._apply_filled_sell(
                         fill,
@@ -650,19 +659,24 @@ class BacktestEngine:
         meta = self._open_trade_meta.get(fill.symbol)
         is_partial = fill.quantity < pre_qty and meta is not None
         if is_partial and meta is not None:
-            share = meta["buy_fee"] * fill.quantity / pre_qty
-            leg_pnl = res.realized_pnl - share
-            meta["buy_fee"] = meta["buy_fee"] - share
+            buy_fee_share = meta["buy_fee"] * fill.quantity / pre_qty
+            buy_slip_share = meta.get("buy_slippage", Decimal("0")) * fill.quantity / pre_qty
+            leg_pnl = res.realized_pnl - buy_fee_share
+            meta["buy_fee"] = meta["buy_fee"] - buy_fee_share
+            meta["buy_slippage"] = meta.get("buy_slippage", Decimal("0")) - buy_slip_share
             meta["leg_pnl_sum"] = meta.get("leg_pnl_sum", Decimal("0")) + leg_pnl
             entry_ts = meta["entry_timestamp"]
             entry_px = meta["entry_price"]
             roundtrip_pnl: Decimal | None = None
         else:
             meta = self._open_trade_meta.pop(fill.symbol, None)
-            buy_fee = meta["buy_fee"] if meta is not None else Decimal("0")
+            buy_fee_share = meta["buy_fee"] if meta is not None else Decimal("0")
+            buy_slip_share = (
+                meta.get("buy_slippage", Decimal("0")) if meta is not None else Decimal("0")
+            )
             entry_ts = meta["entry_timestamp"] if meta is not None else fill.timestamp
             entry_px = meta["entry_price"] if meta is not None else fill.price
-            leg_pnl = res.realized_pnl - buy_fee
+            leg_pnl = res.realized_pnl - buy_fee_share
             roundtrip_pnl = (
                 meta.get("leg_pnl_sum", Decimal("0")) + leg_pnl if meta is not None else None
             )
@@ -677,6 +691,11 @@ class BacktestEngine:
             exit_reason=exit_reason,
             net_pnl=leg_pnl,
             roundtrip_net_pnl=roundtrip_pnl,
+            fee=buy_fee_share + fill.fee,
+            tax=fill.tax,
+            slippage=buy_slip_share + fill.slippage,
+            buy_fee=buy_fee_share,
+            buy_slippage=buy_slip_share,
         )
         self._trades.append(trade)
         if on_sell_filled is not None:
@@ -731,6 +750,7 @@ class BacktestEngine:
             meta = self._open_trade_meta.pop(pos.symbol, None)
             self._pending_exit_reasons.pop(pos.symbol, None)
             buy_fee = meta["buy_fee"] if meta is not None else Decimal("0")
+            buy_slip = meta.get("buy_slippage", Decimal("0")) if meta is not None else Decimal("0")
             entry_ts = meta["entry_timestamp"] if meta is not None else fill.timestamp
             entry_px = meta["entry_price"] if meta is not None else pos.average_entry_price
             leg_pnl = res.realized_pnl - buy_fee
@@ -750,6 +770,11 @@ class BacktestEngine:
                 exit_reason=f"gap_emergency_stop: open={bar.open}<=stop={stop_px:.2f}",
                 net_pnl=leg_pnl,
                 roundtrip_net_pnl=roundtrip_pnl,
+                fee=buy_fee + fill.fee,
+                tax=fill.tax,
+                slippage=buy_slip + fill.slippage,
+                buy_fee=buy_fee,
+                buy_slippage=buy_slip,
             )
             self._trades.append(trade)
             if on_sell_filled is not None:
@@ -806,6 +831,7 @@ class BacktestEngine:
             self._pending_exit_reasons.pop(pos.symbol, None)
             missing_streaks.pop(pos.symbol, None)
             buy_fee = meta["buy_fee"] if meta is not None else Decimal("0")
+            buy_slip = meta.get("buy_slippage", Decimal("0")) if meta is not None else Decimal("0")
             entry_ts = meta["entry_timestamp"] if meta is not None else ts
             entry_px = meta["entry_price"] if meta is not None else pos.average_entry_price
             leg_pnl = res.realized_pnl - buy_fee
@@ -825,6 +851,11 @@ class BacktestEngine:
                 exit_reason=f"delisted_forced_exit(missing={streak})",
                 net_pnl=leg_pnl,
                 roundtrip_net_pnl=roundtrip_pnl,
+                fee=buy_fee,
+                tax=Decimal("0"),
+                slippage=buy_slip,
+                buy_fee=buy_fee,
+                buy_slippage=buy_slip,
             )
             self._trades.append(trade)
             if on_sell_filled is not None:

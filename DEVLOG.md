@@ -2,6 +2,24 @@
 
 ---
 
+## [2026-12-30] 작업자: AI Agent — V2 & Phase L3.5 핀포인트 패치 (`P0-A`/`P0-C`/`P1-A`/`P1-B`/`P1-C`) 및 백테스트 리뷰 수정
+
+### 변경 파일
+- **`P0-A` 전 보통주 `breadth_60` 패리티**: `src/executor/ohlcv_breadth.py` 신규 (`OHLCV_DB:5432` KRX 전 보통주 비-ETF 확정봉 `15:35+ KST` SQL 집계), `src/executor/live_runner.py` (`breadth_60_provider` DI + 실패/당일 누락 시 로컬 200종목 폴백), `scripts/run_live_trading.py` 자동 연결
+- **`P0-C` 공유 RW 볼륨 동시성 하드닝**: `scripts/refresh_ohlcv_cache.py` (`<name>.tmp.<pid>.<uuid>` + `flush+fsync+Path.replace` 원자 교체, `data/state/ohlcv_refresh.lock` `O_CREAT|O_EXCL` TTL `900s` Lease Lock, `SKIPPED_LOCKED` / 좀비 락 회수 / 자기 토큰 해제), `docker-compose.live.yml` (`${LIVE_REFRESH_DELAY_MINUTES:-8}` `16:28` 폴백)
+- **`P1-A` Zone 1/2 경계 비중첩 정리**: `trading_engine/src/trading_engine/strategy/trend_exit.py` 도달 불가 `stale_profit_floor` 분기 제거(스키마 호환 필드 유지, `<= +0.8%` / `> +0.8%` 비중첩 고정) + 9케이스 경계 테스트
+- **`P1-B` & 백테스트 리뷰 TDD 수정**: `trading_engine/src/trading_engine/backtest/engine.py` (`reserved_cash` `cost_model` 연동 + `cash_skipped_count` + `_to_risk_snapshot` 섹터 복사 + `gap_stop`/`delist` `on_sell_filled`·`roundtrip_net_pnl` + `Trade` 비용 필드 5종 배분), `trading_engine/src/trading_engine/execution/{cost_model,execution_simulator}.py` (결정론 `fill-{order_id}` + `krx_lower_limit_price()`), `trading_engine/src/trading_engine/evaluation/analyzer.py` (`ddof=1` Sharpe + `summarize_trades_health()`), `trading_engine/scripts/run_cci_tuned_study.py`
+- **`P1-C` 문서**: `docs/consulting/TRADING_ENGINE_V2_ARCHITECTURE.html` (Tab `5. 백테스트 엔진 상세 로직`, `W0_Base` vs 레거시 `Diag0~Diag5` 구분, `P0/P1` 반영, `16:28`·`360` 테스트·기준 커밋 통일)
+- **테스트**: `tests/test_live_phase_l3.py`, `trading_engine/tests/{test_analyzer,test_backtest,test_execution,test_trend_exit}.py`
+
+### 감사 결과 및 검증
+- [x] `P0-A` 실측(`IS-Val` `2,844` vs `live200` `184` 교집합): `b60` 최근 60일 평균 `+17.17%p` / 레짐 불일치 `60/739 (8.1%)` → `OHLCV_DB` 전 보통주 집계(`~2,469` 확정봉, `2.6s`)로 해소
+- [x] `P0-B` `09:00` `gap_emergency_stop (-8%)` 이미 구현·검증 확인(`v2_strategy_adapter.py:781-829`, `live_runner.py:948-968`)
+- [x] `trading_engine/tests` `360 passed`, `tests/test_live_phase_l3.py`+`test_v2_ssot_parity.py` 통과, `ruff`/`mypy` clean, `OOS(2024+)` 전략 수익률 미열람, `experiment_ledger.jsonl`(`n_trials=53`) 및 보호 9개 경로 **0줄 변경**
+- [x] Phase 0 `0-trial` 진단(`docs/research/h029-and-zone2-step0-20261230.{md,json}`) Track 1 `NOGO` / `E-2 Chandelier` 기각
+
+---
+
 ## [2026-12-30] 작업자: AI Agent — `TRADING_ENGINE_V2_ARCHITECTURE.html` 최신화 (`HEAD d55b54a` 반영)
 
 ### 변경 파일

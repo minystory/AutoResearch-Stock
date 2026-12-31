@@ -32,6 +32,7 @@ _KRX_2023_TICK_REFORM_YEAR = 2023
 _KRX_ETF_LOW_PRICE = 2000
 _KRX_ETF_TICK_HIGH = 5
 _KRX_MAX_STOCK_TICK = 1000
+_KRX_LIMIT_RATIO = Decimal("0.30")
 
 # KRX 개별주 연도별 매도 측 증권거래세율 (src/backtest/kr_guard.py 정합)
 KRX_SELL_TAX_BY_YEAR: dict[int, Decimal] = {
@@ -104,6 +105,25 @@ def round_price_to_krx_tick(
     units = (price / tick_dec).to_integral_value(rounding=rounding)
     rounded = units * tick_dec
     return rounded if rounded > Decimal("0") else tick_dec
+
+
+def krx_lower_limit_price(
+    prev_close: Decimal,
+    *,
+    year: int = 2023,
+    is_etf: bool = False,
+) -> Decimal:
+    """KRX 기준가(전일 종가) 대비 실제 일일 하한가(-30% 호가단위 절사)를 산출한다."""
+    if prev_close <= Decimal("0"):
+        return Decimal("0")
+    base_tick = Decimal(krx_tick_size(max(1, int(prev_close)), year=year, is_etf=is_etf))
+    width_units = (prev_close * _KRX_LIMIT_RATIO / base_tick).to_integral_value(
+        rounding=ROUND_FLOOR
+    )
+    raw_lower = prev_close - width_units * base_tick
+    if raw_lower <= Decimal("0"):
+        return Decimal(krx_tick_size(1, year=year, is_etf=is_etf))
+    return round_price_to_krx_tick(raw_lower, side_is_buy=True, year=year, is_etf=is_etf)
 
 
 def calculate_slippage_price(

@@ -18,12 +18,12 @@ from trading_engine.execution.cost_model import (
     calculate_fee,
     calculate_slippage_price,
     calculate_tax,
+    krx_lower_limit_price,
     round_price_to_krx_tick,
 )
 from trading_engine.execution.execution_models import ExecutionBar, OrderIntent
 
 _LIMIT_UP_THRESHOLD = Decimal("0.299")
-_LIMIT_DOWN_THRESHOLD = Decimal("0.299")
 OPEN_GAP_REJECTION_PREFIX = "시가 갭 과열 진입 차단"
 LIMIT_UP_REJECTION_PREFIX = "시가 상한가 진입 차단"
 LIMIT_DOWN_REJECTION_PREFIX = "시가 하한가 매도 불가"
@@ -131,7 +131,12 @@ class ExecutionSimulator:
                         f"limit={max_open_gap_pct}",
                     )
             elif blk_ld:
-                is_locked = open_gap <= -_LIMIT_DOWN_THRESHOLD and (
+                exact_lower = krx_lower_limit_price(
+                    prev_close,
+                    year=bar.timestamp.year,
+                    is_etf=order.symbol in self._cost_model.etf_symbols,
+                )
+                is_locked = market_price <= exact_lower and (
                     not self._require_locked_high_eq_open or bar.high <= market_price
                 )
                 if is_locked:
@@ -139,7 +144,7 @@ class ExecutionSimulator:
                         ExecutionStatus.REJECTED,
                         None,
                         f"{LIMIT_DOWN_REJECTION_PREFIX}: open={market_price}, "
-                        f"high={bar.high}, prev_close={prev_close}",
+                        f"lower_limit={exact_lower}, high={bar.high}, prev_close={prev_close}",
                     )
 
         # 체결 가격 = 다음날 시가 + 슬리피지 (+ 선택적 KRX 호가단위 라운딩)

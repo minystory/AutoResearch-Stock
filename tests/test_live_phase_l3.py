@@ -2756,3 +2756,282 @@ async def test_run_live_trading_di_monotonic_benchmark_and_runtime_intervals(
         monotonic_fn=_mono,
     )
     assert ref_calls == 2  # noqa: PLR2004
+
+
+@pytest.mark.asyncio
+async def test_refresh_ohlcv_cache_skips_when_active_lock_held(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """유효한 Lease Lock이 존재하면 갱신을 건너뛰고 SKIPPED_LOCKED로 정상 종료한다."""
+    import json  # noqa: PLC0415
+    import logging  # noqa: PLC0415
+
+    from scripts import refresh_ohlcv_cache as mod  # noqa: PLC0415
+
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    manifest_path = tmp_path / "state" / "ohlcv_refresh_manifest.json"
+    lock_path = tmp_path / "state" / "ohlcv_refresh.lock"
+    lock_path.parent.mkdir(parents=True)
+    lock_payload = {"owner": "other-host-1", "acquired_at_epoch": 1000.0}
+    lock_path.write_text(json.dumps(lock_payload), encoding="utf-8")
+
+    called = 0
+
+    def _boom(_s: str, _a: date, _b: date) -> pd.DataFrame:
+        nonlocal called
+        called += 1
+        raise AssertionError("pykrx should not be called when locked")
+
+    with caplog.at_level(logging.INFO, logger="autoresearchstock.refresh_ohlcv"):
+        ok = await mod.refresh_ohlcv_cache(
+            cache_dir,
+            benchmark="102110",
+            end_date=date(2026, 12, 29),
+            file_format="parquet",
+            manifest_path=manifest_path,
+            lock_path=lock_path,
+            lease_ttl_sec=900.0,
+            now_epoch_fn=lambda: 1500.0,
+            pykrx_fetcher=_boom,
+        )
+
+    assert ok is True
+    assert called == 0
+    assert any("SKIPPED_LOCKED" in rec.message for rec in caplog.records)
+    assert json.loads(lock_path.read_text(encoding="utf-8"))["owner"] == "other-host-1"
+
+
+@pytest.mark.asyncio
+async def test_refresh_ohlcv_cache_reclaims_expired_zombie_lock(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """만료된 좀비 락(age >= lease_ttl_sec)은 경고 후 회수하고 종료 시 자기 락을 해제한다."""
+    import json  # noqa: PLC0415
+    import logging  # noqa: PLC0415
+
+    from scripts import refresh_ohlcv_cache as mod  # noqa: PLC0415
+    from src.collector.krx_gate import KrxCallGate  # noqa: PLC0415
+
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    manifest_path = tmp_path / "state" / "ohlcv_refresh_manifest.json"
+    lock_path = tmp_path / "state" / "ohlcv_refresh.lock"
+    lock_path.parent.mkdir(parents=True)
+    lock_path.write_text(
+        json.dumps({"owner": "zombie-1", "acquired_at_epoch": 100.0}),
+        encoding="utf-8",
+    )
+
+    sample = _make_ohlcv("102110", pd.bdate_range("2026-12-24", periods=3), use_index=True)
+
+    with caplog.at_level(logging.WARNING, logger="autoresearchstock.refresh_ohlcv"):
+        ok = await mod.refresh_ohlcv_cache(
+            cache_dir,
+            benchmark="102110",
+            end_date=date(2026, 12, 28),
+            file_format="parquet",
+            manifest_path=manifest_path,
+            lock_path=lock_path,
+            lease_ttl_sec=900.0,
+            now_epoch_fn=lambda: 1000.0,
+            pykrx_fetcher=lambda _s, _a, _b: sample,
+            krx_gate=KrxCallGate(min_interval=0.0, state_path=tmp_path / "g.json"),
+        )
+
+    assert ok is True
+    assert any("zombie" in rec.message.lower() or "expired" in rec.message.lower() for rec in caplog.records)
+    assert not lock_path.exists()
+    assert manifest_path.exists()
+
+
+def test_refresh_ohlcv_cache_atomic_write_preserves_existing_on_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """임시 파일 쓰기·fsync 예외 시 기존 .parquet·manifest 무훼손 및 tmp 잔여 파일 0개."""
+    from scripts import refresh_ohlcv_cache as mod  # noqa: PLC0415
+
+    df_orig = _make_ohlcv("102110", pd.bdate_range("2026-12-24", periods=2), use_index=True)
+    pq_path = tmp_path / "102110.parquet"
+    mod._write_frame_atomic(df_orig, pq_path)  # noqa: SLF001
+    orig_pq_bytes = pq_path.read_bytes()
+
+    mf_path = tmp_path / "ohlcv_refresh_manifest.json"
+    mod._write_manifest(mf_path, {"ok_count": 1})  # noqa: SLF001
+    orig_mf_bytes = mf_path.read_bytes()
+
+    fsync_called: list[int] = []
+    real_fsync = mod.os.fsync
+
+    def _tracking_fsync(fd: int) -> None:
+        fsync_called.append(fd)
+        real_fsync(fd)
+
+    monkeypatch.setattr(mod.os, "fsync", _tracking_fsync)
+    df_new = _make_ohlcv("102110", pd.bdate_range("2026-12-24", periods=3), use_index=True)
+    mod._write_frame_atomic(df_new, pq_path)  # noqa: SLF001
+    assert len(fsync_called) >= 1
+    orig_pq_bytes = pq_path.read_bytes()
+
+    def _boom_fsync(_fd: int) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(mod.os, "fsync", _boom_fsync)
+    with pytest.raises(OSError, match="disk full"):
+        mod._write_frame_atomic(df_orig, pq_path)  # noqa: SLF001
+    with pytest.raises(OSError, match="disk full"):
+        mod._write_manifest(mf_path, {"ok_count": 999})  # noqa: SLF001
+
+    assert pq_path.read_bytes() == orig_pq_bytes
+    assert mf_path.read_bytes() == orig_mf_bytes
+    assert list(tmp_path.glob("*.tmp.*")) == []
+
+
+def test_docker_compose_live_uses_delay_8_env_override() -> None:
+    """docker-compose.live.yml은 폴백 지연을 LIVE_REFRESH_DELAY_MINUTES(기본 8)로 지정한다."""
+    compose_text = Path("docker-compose.live.yml").read_text(encoding="utf-8")
+    assert "${LIVE_REFRESH_DELAY_MINUTES:-8}" in compose_text
+    assert '"--refresh-delay-minutes"' in compose_text
+
+
+def test_build_full_market_breadth60_sql_filters_common_finalized_krx() -> None:
+    """전종목 breadth_60 SQL은 보통주(끝자리 0)·비-ETF·확정봉(15:35+ KST)만 집계한다."""
+    from src.executor.ohlcv_breadth import build_full_market_breadth60_sql  # noqa: PLC0415
+
+    sql, params = build_full_market_breadth60_sql(
+        start_date=date(2026, 1, 2),
+        end_date=date(2026, 12, 30),
+        exclude_symbols=frozenset({"102110", "069500"}),
+    )
+    assert "COALESCE(instrument_type, 'stock') <> 'etf'" in sql
+    assert "native_symbol ~ '^[0-9]{5}0$'" in sql
+    assert "15 hours 35 minutes" in sql
+    assert "n60 = 60" in sql
+    assert "stock:krx:102110@Asia/Seoul" in params[0]
+    assert "stock:krx:069500@Asia/Seoul" in params[0]
+
+
+def test_fetch_full_market_breadth60_aligns_series_and_falls_back_on_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """DB 결과를 bench 인덱스에 정렬하고 예외 시 None으로 폴백한다."""
+    from src.executor.ohlcv_breadth import fetch_full_market_breadth60  # noqa: PLC0415
+
+    idx = pd.DatetimeIndex(["2026-12-28", "2026-12-29", "2026-12-30"])
+
+    class _FakeCursor:
+        def __enter__(self) -> _FakeCursor:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            return None
+
+        def execute(self, _q: str, _p: tuple[object, ...]) -> None:
+            return None
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return [
+                (date(2026, 12, 28), 0.47, 2500),
+                (date(2026, 12, 29), 0.52, 2500),
+                (date(2026, 12, 30), 0.57, 2500),
+            ]
+
+    class _FakeConn:
+        def cursor(self) -> _FakeCursor:
+            return _FakeCursor()
+
+        def close(self) -> None:
+            return None
+
+    res = fetch_full_market_breadth60(
+        date(2026, 12, 30),
+        idx,
+        conn_factory=_FakeConn,
+    )
+    assert res is not None
+    assert list(res.index) == list(idx)
+    assert res.loc[pd.Timestamp("2026-12-30")] == pytest.approx(0.57)
+
+    def _boom() -> None:
+        raise OSError("db down")
+
+    res_err = fetch_full_market_breadth60(
+        date(2026, 12, 30),
+        idx,
+        conn_factory=_boom,
+    )
+    assert res_err is None
+
+
+def test_live_runner_uses_breadth60_provider_and_falls_back_when_missing(
+    tmp_path: Path,
+) -> None:
+    """breadth_60_provider 성공 시 전종목 값을 쓰고, None/예외/당일 누락 시 200종목으로 폴백한다."""
+    from types import SimpleNamespace  # noqa: PLC0415
+    from unittest.mock import MagicMock  # noqa: PLC0415
+
+    from src.executor.live_runner import Breadth60Provider, LiveDailyRunner  # noqa: PLC0415
+    from src.executor.market_data_feed import LocalCacheMarketDataFeed  # noqa: PLC0415
+
+    defn = _make_defn()
+    store = OrderStore(tmp_path / "b60_prov.db")
+    dates = pd.bdate_range("2026-10-01", periods=65)
+    as_of = dates[-1].date()
+    bench = _make_ohlcv("102110", dates)
+    bars = {"005930": _make_ohlcv("005930", dates)}
+    full_series = pd.Series(0.66, index=pd.DatetimeIndex(bench["timestamp"]))
+
+    captured: list[pd.Series | None] = []
+    adapter = MagicMock()
+
+    def _fake_eval(
+        _bench_idx: pd.DataFrame,
+        _as_of: date,
+        *,
+        enable_fast_reclaim: bool = True,  # noqa: ARG001
+        breadth_60: pd.Series | None = None,
+    ) -> object:
+        captured.append(breadth_60)
+        return SimpleNamespace(
+            state=SimpleNamespace(name="NORMAL_RANGE"),
+            max_gross_exposure=0.8,
+            forced_reduce_pct=0.0,
+            allow_new_entry=True,
+        )
+
+    adapter.evaluate_regime_snapshot.side_effect = _fake_eval
+
+    def _mk_runner(provider: Breadth60Provider) -> LiveDailyRunner:
+        return LiveDailyRunner(
+            definition=defn,
+            adapter=adapter,
+            broker=MagicMock(),
+            order_store=store,
+            data_feed=LocalCacheMarketDataFeed(cache_dir=tmp_path),
+            reconciler=MagicMock(),
+            kill_switch=MagicMock(),
+            breaker=MagicMock(),
+            breadth_60_provider=provider,
+        )
+
+    # 1. 정상 provider -> 전종목 breadth_60(0.66) 사용
+    _mk_runner(lambda _d, _idx: full_series)._resolve_close_regime(bars, bench, as_of)  # noqa: SLF001
+    assert captured[-1] is not None
+    assert float(captured[-1].iloc[-1]) == pytest.approx(0.66)
+
+    # 2. provider 예외 -> 로컬 캐시 폴백(005930 close > MA60 => 1.0 또는 계산값)
+    def _fail_prov(_d: date, _idx: pd.DatetimeIndex) -> pd.Series | None:
+        raise RuntimeError("boom")
+
+    _mk_runner(_fail_prov)._resolve_close_regime(bars, bench, as_of)  # noqa: SLF001
+    assert captured[-1] is not None
+    assert float(captured[-1].iloc[-1]) != pytest.approx(0.66)
+
+    # 3. 당일(as_of) 값이 빠진 불완전 시리즈 -> 로컬 캐시 폴백
+    incomplete = full_series.iloc[:-1]
+    _mk_runner(lambda _d, _idx: incomplete)._resolve_close_regime(bars, bench, as_of)  # noqa: SLF001
+    assert captured[-1] is not None
+    assert float(captured[-1].iloc[-1]) != pytest.approx(0.66)

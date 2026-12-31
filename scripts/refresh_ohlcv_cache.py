@@ -19,7 +19,10 @@ import json
 import logging
 import os
 import pickle
+import socket
 import sys
+import time
+import uuid
 from collections.abc import Callable
 from collections.abc import Set as AbstractSet
 from datetime import date, datetime, timedelta, timezone
@@ -58,6 +61,8 @@ _DEFAULT_START = date(2021, 1, 4)
 _DEFAULT_BENCHMARK = "102110"
 _FINALIZED_CUTOFF = (15, 40)
 _MAX_HOLIDAY_LOOKBACK = 30
+_DEFAULT_LOCK_FILENAME = "ohlcv_refresh.lock"
+_DEFAULT_LOCK_TTL_SEC = 900.0
 
 
 def _default_end_date(
@@ -208,14 +213,17 @@ def _read_cache_frame(path: Path) -> pd.DataFrame:
 
 
 def _write_frame_atomic(df: pd.DataFrame, path: Path) -> None:
-    """임시 파일에 기록 후 replace()로 원자 교체해 중단 시 캐시 손상을 방지한다."""
+    """임시 파일에 기록(flush+fsync) 후 os.replace()로 원자 교체한다."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}")
     try:
-        if path.suffix.lower() == ".parquet":
-            df.to_parquet(tmp)
-        else:
-            df.to_pickle(tmp)
+        with tmp.open("wb") as fh:
+            if path.suffix.lower() == ".parquet":
+                df.to_parquet(fh)
+            else:
+                df.to_pickle(fh)
+            fh.flush()
+            os.fsync(fh.fileno())
         tmp.replace(path)
     except Exception:
         with contextlib.suppress(OSError):
@@ -348,10 +356,102 @@ def _record_empty_db_result(
 
 
 def _write_manifest(manifest_path: Path, manifest: dict[str, object]) -> None:
+    """manifest JSON을 임시 파일에 flush+fsync 후 os.replace()로 원자 교체한다."""
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_manifest = manifest_path.with_name(f".{manifest_path.name}.{os.getpid()}.tmp")
-    tmp_manifest.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp_manifest.replace(manifest_path)
+    tmp_manifest = manifest_path.with_name(
+        f"{manifest_path.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    )
+    payload = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
+    try:
+        with tmp_manifest.open("wb") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        tmp_manifest.replace(manifest_path)
+    except Exception:
+        with contextlib.suppress(OSError):
+            tmp_manifest.unlink(missing_ok=True)
+        raise
+
+
+def _read_lock_age_sec(lock_path: Path, now_epoch: float) -> float:
+    """기존 락 파일의 경과 시간(초)을 반환한다(파싱 실패 시 mtime 기준)."""
+    try:
+        data = json.loads(lock_path.read_text(encoding="utf-8"))
+        acquired = float(data["acquired_at_epoch"])
+        return max(0.0, now_epoch - acquired)
+    except (OSError, ValueError, TypeError, KeyError):
+        try:
+            return max(0.0, now_epoch - lock_path.stat().st_mtime)
+        except OSError:
+            return float("inf")
+
+
+def _try_acquire_refresh_lock(
+    lock_path: Path,
+    *,
+    lease_ttl_sec: float = _DEFAULT_LOCK_TTL_SEC,
+    now_epoch: float | None = None,
+) -> str | None:
+    """O_CREAT|O_EXCL 원자적 Lease Lock을 획득한다(유효 락 경합 시 None 반환)."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    now = time.time() if now_epoch is None else float(now_epoch)
+    owner = f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+    payload = json.dumps(
+        {
+            "owner": owner,
+            "host": socket.gethostname(),
+            "pid": os.getpid(),
+            "acquired_at_epoch": now,
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+
+    for attempt in range(2):
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            age = _read_lock_age_sec(lock_path, now)
+            if age < lease_ttl_sec:
+                logger.info(
+                    "SKIPPED_LOCKED: active refresh lock held (%s, age=%.1fs < ttl=%.1fs)",
+                    lock_path,
+                    age,
+                    lease_ttl_sec,
+                )
+                return None
+            if attempt == 0:
+                logger.warning(
+                    "Reclaiming expired zombie refresh lock (%s, age=%.1fs >= ttl=%.1fs)",
+                    lock_path,
+                    age,
+                    lease_ttl_sec,
+                )
+                with contextlib.suppress(OSError):
+                    lock_path.unlink(missing_ok=True)
+                continue
+            logger.info("SKIPPED_LOCKED: lock re-acquired by another worker (%s)", lock_path)
+            return None
+        try:
+            os.write(fd, payload)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return owner
+    return None
+
+
+def _release_refresh_lock(lock_path: Path, owner: str) -> None:
+    """자신이 획득한 owner 토큰과 일치할 때만 Lease Lock 파일을 해제한다."""
+    try:
+        data = json.loads(lock_path.read_text(encoding="utf-8"))
+        if data.get("owner") != owner:
+            logger.warning("Skipping lock release: owner mismatch on %s", lock_path)
+            return
+    except (OSError, ValueError, TypeError):
+        return
+    with contextlib.suppress(OSError):
+        lock_path.unlink(missing_ok=True)
 
 
 _SUPPORTED_FORMATS = frozenset({"pkl", "parquet"})
@@ -392,7 +492,7 @@ def _resolve_load_path(path: Path, sym: str, alt_ext: str) -> Path:
     return alt_path if alt_path.exists() else path
 
 
-async def refresh_ohlcv_cache(  # noqa: PLR0913, PLR0915
+async def refresh_ohlcv_cache(  # noqa: PLR0912, PLR0913, PLR0915
     cache_dir: Path,
     *,
     benchmark: str = _DEFAULT_BENCHMARK,
@@ -408,133 +508,151 @@ async def refresh_ohlcv_cache(  # noqa: PLR0913, PLR0915
     pykrx_fetcher: PykrxFetcher | None = None,
     default_start: date | None = None,
     overlap_days: int = 5,
+    lock_path: Path | None = None,
+    lease_ttl_sec: float = _DEFAULT_LOCK_TTL_SEC,
+    now_epoch_fn: Callable[[], float] | None = None,
 ) -> bool:
     """캐시 디렉터리 내 종목과 벤치마크를 증분 갱신하고 manifest를 저장한다."""
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    ext = _resolve_file_ext(cache_dir, file_format)
-    alt_ext = ".pkl" if ext == ".parquet" else ".parquet"
-    target_end = end_date if end_date is not None else _default_end_date()
-    bench_sym = benchmark.strip()
-
-    existing_syms = _discover_cache_symbols(cache_dir, ext)
-    symbols = sorted({*existing_syms, bench_sym})
-    logger.info(
-        "ADR-038 예상 호출: %d종목 (벤치=%s, 상한=%s, 포맷=%s, src=%s, fb=%s)",
-        len(symbols),
-        bench_sym,
-        target_end.isoformat(),
-        ext,
-        source,
-        fallback_to_ohlcv_db,
+    resolved_lock = (
+        lock_path if lock_path is not None else manifest_path.parent / _DEFAULT_LOCK_FILENAME
     )
-
-    conn_holder: list[Any] = []
-    fetch_db = db_fetcher or _make_lazy_db_fetcher(conn_holder, finalized_only=finalized_only)
-    actual_calls = 0
-    ok_count = 0
-    fallback_used_count = 0
-    source_counts: dict[str, int] = {"pykrx": 0, "ohlcv-db": 0}
-    fail_syms: list[str] = []
-    skipped_halted: list[str] = []
-    manifest_entries: dict[str, dict[str, object]] = {}
-    krx_blocked = False
+    now_epoch = now_epoch_fn() if now_epoch_fn is not None else None
+    lock_owner = _try_acquire_refresh_lock(
+        resolved_lock,
+        lease_ttl_sec=lease_ttl_sec,
+        now_epoch=now_epoch,
+    )
+    if lock_owner is None:
+        return True
 
     try:
-        for sym in symbols:
-            if sym in halted_symbols:
-                logger.info("Skipping explicit halted symbol %s", sym)
-                skipped_halted.append(sym)
-                continue
-            path = cache_dir / f"{sym}{ext}"
-            load_path = _resolve_load_path(path, sym, alt_ext)
-            existing, start_date = _load_existing_and_start(
-                load_path,
-                default_start=default_start,
-                overlap_days=overlap_days,
-            )
-            if start_date > target_end and path.exists():
-                if existing is not None:
-                    manifest_entries[sym] = {
-                        "rows": len(existing),
-                        "last_date": str(pd.Timestamp(existing.index.max()).date()),
-                        "sha256": _sha256_file(path),
-                        "source": "cached",
-                    }
-                    ok_count += 1
-                continue
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        ext = _resolve_file_ext(cache_dir, file_format)
+        alt_ext = ".pkl" if ext == ".parquet" else ".parquet"
+        target_end = end_date if end_date is not None else _default_end_date()
+        bench_sym = benchmark.strip()
 
-            actual_calls += 1
-            try:
-                incoming, used_source, krx_blocked = await _resolve_symbol_bars(
-                    sym,
-                    start_date,
-                    target_end,
-                    source=source,
-                    fallback_to_ohlcv_db=fallback_to_ohlcv_db,
-                    krx_blocked=krx_blocked,
-                    fetch_db=fetch_db,
-                    krx_gate=krx_gate,
-                    pykrx_fetcher=pykrx_fetcher,
+        existing_syms = _discover_cache_symbols(cache_dir, ext)
+        symbols = sorted({*existing_syms, bench_sym})
+        logger.info(
+            "ADR-038 예상 호출: %d종목 (벤치=%s, 상한=%s, 포맷=%s, src=%s, fb=%s)",
+            len(symbols),
+            bench_sym,
+            target_end.isoformat(),
+            ext,
+            source,
+            fallback_to_ohlcv_db,
+        )
+
+        conn_holder: list[Any] = []
+        fetch_db = db_fetcher or _make_lazy_db_fetcher(conn_holder, finalized_only=finalized_only)
+        actual_calls = 0
+        ok_count = 0
+        fallback_used_count = 0
+        source_counts: dict[str, int] = {"pykrx": 0, "ohlcv-db": 0}
+        fail_syms: list[str] = []
+        skipped_halted: list[str] = []
+        manifest_entries: dict[str, dict[str, object]] = {}
+        krx_blocked = False
+
+        try:
+            for sym in symbols:
+                if sym in halted_symbols:
+                    logger.info("Skipping explicit halted symbol %s", sym)
+                    skipped_halted.append(sym)
+                    continue
+                path = cache_dir / f"{sym}{ext}"
+                load_path = _resolve_load_path(path, sym, alt_ext)
+                existing, start_date = _load_existing_and_start(
+                    load_path,
+                    default_start=default_start,
+                    overlap_days=overlap_days,
                 )
-            except KrxBlockedError:
-                raise
-            except Exception as exc:
-                logger.warning("Failed to refresh %s: %s", sym, type(exc).__name__)
-                fail_syms.append(sym)
-                continue
+                if start_date > target_end and path.exists():
+                    if existing is not None:
+                        manifest_entries[sym] = {
+                            "rows": len(existing),
+                            "last_date": str(pd.Timestamp(existing.index.max()).date()),
+                            "sha256": _sha256_file(path),
+                            "source": "cached",
+                        }
+                        ok_count += 1
+                    continue
 
-            if incoming.empty:
-                _record_empty_db_result(sym, existing, skipped_halted, fail_syms)
-                continue
+                actual_calls += 1
+                try:
+                    incoming, used_source, krx_blocked = await _resolve_symbol_bars(
+                        sym,
+                        start_date,
+                        target_end,
+                        source=source,
+                        fallback_to_ohlcv_db=fallback_to_ohlcv_db,
+                        krx_blocked=krx_blocked,
+                        fetch_db=fetch_db,
+                        krx_gate=krx_gate,
+                        pykrx_fetcher=pykrx_fetcher,
+                    )
+                except KrxBlockedError:
+                    raise
+                except Exception as exc:
+                    logger.warning("Failed to refresh %s: %s", sym, type(exc).__name__)
+                    fail_syms.append(sym)
+                    continue
 
-            merged = _merge_ohlcv(existing, incoming)
-            if merged.empty:
-                fail_syms.append(sym)
-                continue
-            _write_frame_atomic(merged, path)
-            ok_count += 1
-            source_counts[used_source] = source_counts.get(used_source, 0) + 1
-            if used_source == "ohlcv-db" and source == "pykrx":
-                fallback_used_count += 1
-            manifest_entries[sym] = {
-                "rows": len(merged),
-                "last_date": str(pd.Timestamp(merged.index.max()).date()),
-                "sha256": _sha256_file(path),
-                "source": used_source,
-            }
+                if incoming.empty:
+                    _record_empty_db_result(sym, existing, skipped_halted, fail_syms)
+                    continue
+
+                merged = _merge_ohlcv(existing, incoming)
+                if merged.empty:
+                    fail_syms.append(sym)
+                    continue
+                _write_frame_atomic(merged, path)
+                ok_count += 1
+                source_counts[used_source] = source_counts.get(used_source, 0) + 1
+                if used_source == "ohlcv-db" and source == "pykrx":
+                    fallback_used_count += 1
+                manifest_entries[sym] = {
+                    "rows": len(merged),
+                    "last_date": str(pd.Timestamp(merged.index.max()).date()),
+                    "sha256": _sha256_file(path),
+                    "source": used_source,
+                }
+        finally:
+            if conn_holder:
+                with contextlib.suppress(Exception):
+                    conn_holder[0].close()
+
+        manifest: dict[str, object] = {
+            "updated_at_kst": datetime.now(KST).isoformat(),
+            "end_date": target_end.isoformat(),
+            "benchmark": bench_sym,
+            "format": ext,
+            "source": source,
+            "fallback_enabled": fallback_to_ohlcv_db,
+            "fallback_used_count": fallback_used_count,
+            "source_counts": source_counts,
+            "expected_calls": len(symbols),
+            "actual_calls": actual_calls,
+            "ok_count": ok_count,
+            "fail_count": len(fail_syms),
+            "failed_symbols": fail_syms,
+            "skipped_halted": skipped_halted,
+            "symbols": manifest_entries,
+        }
+        _write_manifest(manifest_path, manifest)
+        logger.info(
+            "갱신 완료: actual_calls=%d, ok=%d/%d, fail=%d, fallback_used=%d, manifest=%s",
+            actual_calls,
+            ok_count,
+            len(symbols),
+            len(fail_syms),
+            fallback_used_count,
+            manifest_path,
+        )
+        return len(fail_syms) == 0
     finally:
-        if conn_holder:
-            with contextlib.suppress(Exception):
-                conn_holder[0].close()
-
-    manifest: dict[str, object] = {
-        "updated_at_kst": datetime.now(KST).isoformat(),
-        "end_date": target_end.isoformat(),
-        "benchmark": bench_sym,
-        "format": ext,
-        "source": source,
-        "fallback_enabled": fallback_to_ohlcv_db,
-        "fallback_used_count": fallback_used_count,
-        "source_counts": source_counts,
-        "expected_calls": len(symbols),
-        "actual_calls": actual_calls,
-        "ok_count": ok_count,
-        "fail_count": len(fail_syms),
-        "failed_symbols": fail_syms,
-        "skipped_halted": skipped_halted,
-        "symbols": manifest_entries,
-    }
-    _write_manifest(manifest_path, manifest)
-    logger.info(
-        "갱신 완료: actual_calls=%d, ok=%d/%d, fail=%d, fallback_used=%d, manifest=%s",
-        actual_calls,
-        ok_count,
-        len(symbols),
-        len(fail_syms),
-        fallback_used_count,
-        manifest_path,
-    )
-    return len(fail_syms) == 0
+        _release_refresh_lock(resolved_lock, lock_owner)
 
 
 def build_parser() -> argparse.ArgumentParser:

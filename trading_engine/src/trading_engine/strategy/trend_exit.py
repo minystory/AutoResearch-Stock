@@ -229,31 +229,24 @@ class TrendTrailingExitPolicy(ExitPolicy):
             )
         return ExitDecision(should_exit=False, reason="holding_loss_zone")
 
-    def _eval_initial_profit_hold(
-        self, context: StrategyContext, pnl_pct: float
-    ) -> ExitDecision:
-        """P0-11: 초기 수익권(stale_profit_min_pnl < pnl < profit_activate_pct) 전용 보호·유예."""
+    def _eval_initial_profit_hold(self, context: StrategyContext) -> ExitDecision:
+        """P0-11: 초기 수익권(stale_profit_min_pnl < pnl < profit_activate_pct) 전용 유예.
+
+        evaluate()가 pnl_pct > stale_profit_min_pnl 조건으로만 이 메서드를 호출하므로
+        Zone 1(<= stale_profit_min_pnl)과 수학적으로 완전 비중첩이며,
+        loader가 stale_profit_floor <= stale_profit_min_pnl 불변식을 보장하므로
+        stale_profit_floor 필드는 스키마 호환용으로만 유지한다.
+        """
         if (
             self._p.stale_time_stop_bars is not None
             and context.bars_since_entry >= self._p.stale_time_stop_bars
+            and self._p.stale_profit_hold_bars is not None
+            and context.bars_since_entry >= self._p.stale_profit_hold_bars
         ):
-            # 호환 필드: loader가 floor <= min_pnl 불변식을 검증하므로 현재 구간에서는 방어적 유지
-            if pnl_pct <= self._p.stale_profit_floor:
-                return ExitDecision(
-                    should_exit=True,
-                    reason=(
-                        f"stale_profit_floor: pnl={pnl_pct:.2%}, "
-                        f"bars={context.bars_since_entry}"
-                    ),
-                )
-            if (
-                self._p.stale_profit_hold_bars is not None
-                and context.bars_since_entry >= self._p.stale_profit_hold_bars
-            ):
-                return ExitDecision(
-                    should_exit=True,
-                    reason=f"stale_profit_time_stop: bars={context.bars_since_entry}",
-                )
+            return ExitDecision(
+                should_exit=True,
+                reason=f"stale_profit_time_stop: bars={context.bars_since_entry}",
+            )
         return ExitDecision(should_exit=False, reason="holding_initial_profit")
 
     def _eval_trend_profit_exit(
@@ -387,5 +380,5 @@ class TrendTrailingExitPolicy(ExitPolicy):
         if st.trail_level is not None:
             return self._eval_trend_profit_exit(context, f, st)
         if pnl_pct is not None and pnl_pct > self._p.stale_profit_min_pnl:
-            return self._eval_initial_profit_hold(context, pnl_pct)
+            return self._eval_initial_profit_hold(context)
         return self._eval_loss_exit(context, f, pnl_pct)

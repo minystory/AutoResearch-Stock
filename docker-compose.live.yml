@@ -1,6 +1,6 @@
 # AutoResearchStock — 실전/페이퍼 V2 일일 자동매매 워커 Compose (Phase L3/L3.5)
 # 기본 docker-compose.yml은 수정하지 않고 분리 운용하며, 기본값은 PAPER_ONLY(fail-closed).
-# 일봉 갱신: 호스트 기본(16:20 KST 수동/스케줄러) + 컨테이너 폴백(16:25~16:35 KST 자동).
+# 일봉 갱신: 호스트 기본(16:20 KST 수동/스케줄러) + 컨테이너 폴백(16:28~16:35 KST 자동).
 # 호스트가 당일 갱신을 완료한 경우 컨테이너 폴백은 freshness_check로 즉시 스킵(0 호출)된다.
 # 주의(MINOR-3): 호스트(.venv, pandas 3.x)와 컨테이너(pandas 2.3.x) 간 .pkl 역직렬화 불일치 방지를 위해
 #               ohlcv_cache는 .parquet 포맷(pyarrow 동일 버전)으로 운용한다.
@@ -68,7 +68,7 @@ services:
         "--halted-symbols",
         "020560",
         "--refresh-delay-minutes",
-        "5",
+        "${LIVE_REFRESH_DELAY_MINUTES:-8}",
       ]
 
 networks:

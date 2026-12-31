@@ -20,6 +20,7 @@ from trading_engine.execution.cost_model import (
     calculate_fee,
     calculate_slippage_price,
     calculate_tax,
+    krx_lower_limit_price,
     krx_tick_size,
 )
 from trading_engine.execution.execution_models import ExecutionBar, OrderIntent
@@ -383,3 +384,50 @@ def test_execution_fill_id_is_deterministic() -> None:
     assert st1 == ExecutionStatus.FILLED and st2 == ExecutionStatus.FILLED
     assert fill1 is not None and fill2 is not None
     assert fill1.fill_id == fill2.fill_id == "fill-det-001"
+
+
+def test_block_limit_down_uses_exact_krx_lower_limit_for_low_price_stocks() -> None:
+    """저가주(-29.6%~-29.8% 호가 절사) 점하한가를 전일 종가 기준 실제 KRX 하한가로 차단한다."""
+    # 2022년 1,010원: 호가 5원 -> 폭 floor(303/5)*5 = 300 -> 하한가 710원 (-29.70%)
+    assert krx_lower_limit_price(Decimal("1010"), year=2022) == Decimal("710")
+    # 2024년 2,010원: 호가 5원 -> 폭 floor(603/5)*5 = 600 -> 하한가 1,410원 (-29.85%)
+    assert krx_lower_limit_price(Decimal("2010"), year=2024) == Decimal("1410")
+    # 2024년 1,500원: 호가 1원 -> 폭 450 -> 하한가 1,050원 (-30.00%)
+    assert krx_lower_limit_price(Decimal("1500"), year=2024) == Decimal("1050")
+
+    sim = ExecutionSimulator(block_limit_down_sell=True)
+    bar_locked_2022 = ExecutionBar(
+        symbol="000001",
+        timestamp=datetime(2022, 6, 15, 9, 0, tzinfo=UTC),
+        open=Decimal("710"),
+        high=Decimal("710"),
+        low=Decimal("710"),
+        close=Decimal("710"),
+        volume=Decimal("1000"),
+    )
+    st_ld, fill_ld, reason_ld = sim.execute(
+        OrderIntent(order_id="ld-low-1", symbol="000001", side=Side.SELL, quantity=Decimal("10")),
+        bar_locked_2022,
+        prev_close=Decimal("1010"),
+    )
+    assert st_ld == ExecutionStatus.REJECTED
+    assert fill_ld is None
+    assert (reason_ld or "").startswith(LIMIT_DOWN_REJECTION_PREFIX)
+
+    # 하한가보다 1호가 위(1,415원, 2024년 기준 2,010원)는 정상 체결 허용
+    bar_above_2024 = ExecutionBar(
+        symbol="000002",
+        timestamp=datetime(2024, 6, 15, 9, 0, tzinfo=UTC),
+        open=Decimal("1415"),
+        high=Decimal("1415"),
+        low=Decimal("1415"),
+        close=Decimal("1415"),
+        volume=Decimal("1000"),
+    )
+    st_ok, fill_ok, _ = sim.execute(
+        OrderIntent(order_id="ld-low-2", symbol="000002", side=Side.SELL, quantity=Decimal("10")),
+        bar_above_2024,
+        prev_close=Decimal("2010"),
+    )
+    assert st_ok == ExecutionStatus.FILLED
+    assert fill_ok is not None

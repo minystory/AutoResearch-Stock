@@ -34,7 +34,10 @@ from trading_engine.backtest.engine import BacktestConfig, BacktestEngine, Trade
 from trading_engine.backtest.rebalance import (  # noqa: E402
     rebalance_config_from_definition,
 )
-from trading_engine.evaluation.analyzer import PerformanceAnalyzer  # noqa: E402
+from trading_engine.evaluation.analyzer import (  # noqa: E402
+    PerformanceAnalyzer,
+    summarize_trades_health,
+)
 from trading_engine.execution.cost_model import build_research_cost_model  # noqa: E402
 from trading_engine.execution.execution_models import ExecutionBar  # noqa: E402
 from trading_engine.execution.execution_simulator import ExecutionSimulator  # noqa: E402
@@ -258,12 +261,10 @@ def _compute_metrics(
     years = max(0.1, (timeline[-1] - timeline[0]).days / 365.25)
     cagr = ((equity_curve[-1] / equity_curve[0]) ** (1.0 / years) - 1.0) * 100.0
 
-    # 손익 집중도: 총 실현수익이 양수일 때 상위 1종목 기여 비율
-    total_net_pnl = sum(pnl_by_sym.values())
-    top_sym, top_pnl = (
-        max(pnl_by_sym.items(), key=lambda kv: kv[1]) if pnl_by_sym else ("", 0.0)
-    )
-    top_share_pct = (top_pnl / total_net_pnl * 100.0) if total_net_pnl > 0 else 0.0
+    # 라운드트립 기준 원화 PF·승률 및 플러스 종목 집중도 경고 (P1-B)
+    health = summarize_trades_health(trades)
+    krw_pf_raw = float(health["krw_profit_factor"])
+    krw_pf = round(krw_pf_raw, 2) if math.isfinite(krw_pf_raw) else 0.0
 
     pf_val = (
         round(rep.profit_factor, 2)
@@ -276,12 +277,16 @@ def _compute_metrics(
         "max_drawdown_pct": round(mdd, 2),
         "sharpe_ratio": round(sharpe, 2),
         "trades": len(trades),
+        "roundtrip_count": int(health["roundtrip_count"]),
         "win_rate_pct": round(rep.win_rate_pct, 1) if has_trades else 0.0,
+        "roundtrip_win_rate_pct": float(health["roundtrip_win_rate_pct"]),
         "profit_factor": pf_val,
+        "krw_profit_factor": krw_pf,
         "expectancy_pct": round(rep.expectancy * 100.0, 2) if has_trades else 0.0,
         "avg_hold_bars": round(sum(holding_bars) / len(holding_bars), 1) if holding_bars else 0.0,
-        "top_symbol": top_sym,
-        "top_symbol_pnl_share_pct": round(top_share_pct, 1),
+        "top_symbol": str(health["top_symbol"]),
+        "top_symbol_pnl_share_pct": float(health["top_symbol_pnl_share_pct"]),
+        "top_symbol_concentration_warn": bool(health["top_symbol_concentration_warn"]),
     }
 
 

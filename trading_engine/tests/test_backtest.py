@@ -343,3 +343,57 @@ def test_backtest_gap_stop_and_delist_fire_on_sell_filled_and_roundtrip() -> Non
     assert len(closed_del) == 1
     expected_del_rt = sum(t.net_pnl for t in res_del.trades)
     assert closed_del[0].roundtrip_net_pnl == expected_del_rt
+
+
+def test_trade_preserves_fee_tax_and_slippage_fields_with_partial_tp1() -> None:
+    """TP1 분할 매도 시 ExecutionSimulator→PortfolioManager→Trade 비용 필드가 정확히 배분·보존된다."""
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    from trading_engine.execution.cost_model import CostModel
+    from trading_engine.execution.execution_models import ExecutionBar
+
+    t0 = NOW
+    t1 = NOW + timedelta(days=1)
+    t2 = NOW + timedelta(days=2)
+    t3 = NOW + timedelta(days=3)
+    buy = SimpleNamespace(action=SimpleNamespace(value="BUY"))
+    tp1 = SimpleNamespace(action=SimpleNamespace(value="SELL"), reason="tp1_partial", sell_ratio=0.5)
+    exit_all = SimpleNamespace(action=SimpleNamespace(value="SELL"), reason="dual_exit", sell_ratio=1.0)
+    cm = CostModel(
+        fee_rate=Decimal("0.00015"),
+        tax_rate=Decimal("0.0020"),
+        slippage_rate=Decimal("0.0020"),
+    )
+    cap = Decimal("10000000")
+    eng = BacktestEngine(
+        config=BacktestConfig(initial_capital=cap, start_date=t0, end_date=t3, symbols=["A"]),
+        portfolio=PortfolioManager(cap),
+        execution=ExecutionSimulator(cost_model=cm),
+    )
+
+    def _sig(_sym: str, ts: datetime) -> object | None:
+        if ts == t0:
+            return buy
+        if ts == t1:
+            return tp1
+        if ts == t2:
+            return exit_all
+        return None
+
+    res = eng.run(
+        timeline=[t0, t1, t2, t3],
+        get_bar=lambda sym, ts: ExecutionBar(
+            sym, ts, Decimal("10000"), Decimal("10100"), Decimal("9900"),
+            Decimal("10000"), Decimal("100000"),
+        ),
+        get_signal=_sig,
+    )
+    assert len(res.trades) == 2
+    for tr in res.trades:
+        assert tr.buy_fee > Decimal("0")
+        assert tr.buy_slippage > Decimal("0")
+        assert tr.fee > tr.buy_fee
+        assert tr.slippage > tr.buy_slippage
+        assert tr.tax > Decimal("0")
+    assert res.trades[1].roundtrip_net_pnl == sum(t.net_pnl for t in res.trades)

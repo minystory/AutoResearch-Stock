@@ -55,6 +55,7 @@ Notifier = Callable[[str], bool]
 QuoteFetcher = Callable[[str], Awaitable[Quote]]
 OrderableCashFetcher = Callable[[str, int], Awaitable[int]]
 WaitFn = Callable[[], Awaitable[None]]
+Breadth60Provider = Callable[[date, pd.DatetimeIndex], pd.Series | None]
 
 _CLOSE_TIME = time(15, 45)
 _OPEN_TIME = time(9, 0)
@@ -243,6 +244,7 @@ class LiveDailyRunner:
         metadata: Mapping[str, InstrumentMetadata] | None = None,
         fundamentals: Mapping[str, FundamentalSnapshot] | None = None,
         wait_fn: WaitFn | None = None,
+        breadth_60_provider: Breadth60Provider | None = None,
     ) -> None:
         self._def = definition
         self._adapter = adapter
@@ -260,6 +262,7 @@ class LiveDailyRunner:
         self._metadata = metadata
         self._fundamentals = fundamentals
         self._wait_fn = wait_fn
+        self._breadth_60_provider = breadth_60_provider
 
     def _notify(self, message: str) -> None:
         if self._notifier is None:
@@ -612,6 +615,42 @@ class LiveDailyRunner:
             )
         )
 
+    def _resolve_breadth60(
+        self,
+        bars: dict[str, pd.DataFrame],
+        bench_index: pd.DatetimeIndex,
+        as_of: date,
+    ) -> pd.Series | None:
+        if not self._cfg.enable_breadth60:
+            return None
+        if self._breadth_60_provider is not None:
+            try:
+                provided = self._breadth_60_provider(as_of, bench_index)
+            except Exception as exc:
+                logger.warning(
+                    "Full-market breadth_60 provider failed (%s); falling back to local cache",
+                    type(exc).__name__,
+                )
+                provided = None
+            target_ts = pd.Timestamp(as_of).normalize()
+            if (
+                provided is not None
+                and not provided.dropna().empty
+                and target_ts in provided.index
+                and pd.notna(provided.loc[target_ts])
+            ):
+                return provided
+            if provided is not None:
+                logger.warning(
+                    "Full-market breadth_60 missing %s; falling back to local cache",
+                    as_of,
+                )
+        return _compute_causal_breadth60(
+            bars,
+            bench_index,
+            exclude_symbols={self._cfg.benchmark_symbol},
+        )
+
     def _resolve_close_regime(
         self,
         bars: dict[str, pd.DataFrame],
@@ -619,14 +658,10 @@ class LiveDailyRunner:
         as_of: date,
     ) -> tuple[MarketState, float, float, bool]:
         bench_idx = bench.set_index("timestamp")
-        breadth_60 = (
-            _compute_causal_breadth60(
-                bars,
-                pd.DatetimeIndex(bench_idx.index),
-                exclude_symbols={self._cfg.benchmark_symbol},
-            )
-            if self._cfg.enable_breadth60
-            else None
+        breadth_60 = self._resolve_breadth60(
+            bars,
+            pd.DatetimeIndex(bench_idx.index),
+            as_of,
         )
         reg_snap = self._adapter.evaluate_regime_snapshot(
             bench_idx,

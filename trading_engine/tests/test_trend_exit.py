@@ -428,3 +428,56 @@ def test_trend_exit_ignores_nan_and_inf_current_price() -> None:
         )
         assert dec.should_exit is False
         assert dec.reason == "invalid_nonpositive_price"
+
+
+@pytest.mark.parametrize(
+    ("pnl_pct", "bars", "expected_exit", "expected_prefix"),
+    [
+        # Zone 1 (pnl_pct <= stale_profit_min_pnl=0.008): 15일차 즉시 정체 손절
+        (0.0029, 15, True, "stale_loss_time_stop"),
+        (0.0030, 15, True, "stale_loss_time_stop"),
+        (0.0050, 15, True, "stale_loss_time_stop"),
+        (0.0079, 15, True, "stale_loss_time_stop"),
+        (0.0080, 15, True, "stale_loss_time_stop"),
+        # Zone 2 초기 수익권 (0.008 < pnl_pct < 0.05): 15일차 유예, 25일차 정체 회수
+        (0.0081, 15, False, "holding_initial_profit"),
+        (0.0081, 25, True, "stale_profit_time_stop"),
+        (0.0200, 15, False, "holding_initial_profit"),
+        (0.0200, 25, True, "stale_profit_time_stop"),
+    ],
+)
+def test_zone1_zone2_boundary_mutually_exclusive_at_15_and_25_bars(
+    pnl_pct: float,
+    bars: int,
+    expected_exit: bool,
+    expected_prefix: str,
+) -> None:
+    """Zone 1(<= +0.8%)과 Zone 2(> +0.8%)가 15/25일 경계에서 완전 비중첩으로 분기한다."""
+    t0 = datetime(2023, 5, 2)
+    policy = TrendTrailingExitPolicy(
+        TrendExitParameters(
+            stale_time_stop_bars=15,
+            stale_profit_hold_bars=25,
+            stale_profit_min_pnl=0.008,
+            stale_profit_floor=0.003,
+            profit_activate_pct=0.05,
+            profit_lock_pct=0.02,
+            use_dist_day_stop=False,
+        )
+    )
+    entry_px = 10_000.0
+    cur_px = round(entry_px * (1.0 + pnl_pct), 4)
+    dec = policy.evaluate(
+        StrategyContext(
+            timestamp=t0 + timedelta(days=bars),
+            symbol="005930",
+            position_held=True,
+            bars_since_entry=bars,
+            entry_price=entry_px,
+            current_price=cur_px,
+            entry_timestamp=t0,
+            features={"entry_atr_pct": 0.03, "atr_pct": 0.03},
+        )
+    )
+    assert dec.should_exit is expected_exit
+    assert dec.reason.startswith(expected_prefix)
