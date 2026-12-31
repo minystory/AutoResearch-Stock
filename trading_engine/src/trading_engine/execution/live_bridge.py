@@ -47,6 +47,7 @@ class LiveOrderStatus(Enum):
     FILLED = "FILLED"
     CANCELLED = "CANCELLED"
     REJECTED = "REJECTED"
+    UNKNOWN = "UNKNOWN"
     NOT_FOUND = "NOT_FOUND"
     SKIPPED_ZERO_QTY = "SKIPPED_ZERO_QTY"
 
@@ -140,6 +141,7 @@ def _normalize_status(raw_status: object) -> LiveOrderStatus:
         "CANCELLED": LiveOrderStatus.CANCELLED,
         "CANCELED": LiveOrderStatus.CANCELLED,
         "REJECTED": LiveOrderStatus.REJECTED,
+        "UNKNOWN": LiveOrderStatus.UNKNOWN,
     }
     return mapping.get(text, LiveOrderStatus.REJECTED)
 
@@ -223,7 +225,7 @@ def build_fill(  # noqa: PLR0913
 class LiveExecutionBridge:
     """`OrderIntent`를 지정가 브로커 주문으로 변환·전송·역매핑하는 브리지."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         broker: LiveBrokerProtocol,
         *,
@@ -231,6 +233,8 @@ class LiveExecutionBridge:
         tick_rounder: TickRounder | None = None,
         etf_symbols: AbstractSet[str] | Sequence[str] = frozenset(),
         etf_tick_rounder: TickRounder | None = None,
+        commission_rate: Decimal = Decimal("0"),
+        sell_tax_rate: Decimal = Decimal("0"),
     ) -> None:
         if slippage_cap_pct < Decimal("0"):
             raise ValueError(f"slippage_cap_pct must be non-negative: {slippage_cap_pct}")
@@ -239,6 +243,18 @@ class LiveExecutionBridge:
         self._tick_rounder = tick_rounder
         self._etf_symbols: frozenset[str] = frozenset(etf_symbols)
         self._etf_tick_rounder = etf_tick_rounder
+        self._commission_rate = commission_rate
+        self._sell_tax_rate = sell_tax_rate
+
+    def _estimate_costs(self, side: Side, qty: int, price: Decimal) -> tuple[Decimal, Decimal]:
+        gross = price * Decimal(qty)
+        fee = (gross * self._commission_rate).quantize(Decimal("1"), rounding=ROUND_DOWN)
+        tax = (
+            (gross * self._sell_tax_rate).quantize(Decimal("1"), rounding=ROUND_DOWN)
+            if side == Side.SELL
+            else Decimal("0")
+        )
+        return fee, tax
 
     def is_etf_symbol(self, symbol: str) -> bool:
         """종목이 ETF 5원 호가 적용 대상인지 반환한다."""
@@ -336,25 +352,33 @@ class LiveExecutionBridge:
         status = _normalize_status(result.status)
         fill: Fill | None = None
         if status == LiveOrderStatus.FILLED:
+            fill_px = Decimal(result.price if result.price is not None else limit_price)
+            fee, tax = self._estimate_costs(intent.side, result.quantity, fill_px)
             fill = build_fill(
                 fill_id=f"{result.order_id}-fill",
                 order_id=intent.order_id,
                 symbol=intent.symbol,
                 side=intent.side,
                 filled_qty=result.quantity,
-                fill_price=Decimal(result.price if result.price is not None else limit_price),
+                fill_price=fill_px,
                 timestamp=ts,
+                fee=fee,
+                tax=tax,
             )
         elif status == LiveOrderStatus.PARTIAL:
             immediate_filled = int(getattr(result, "filled_quantity", 0) or 0)
+            fill_px = Decimal(result.price if result.price is not None else limit_price)
+            fee, tax = self._estimate_costs(intent.side, immediate_filled, fill_px)
             fill = build_fill(
                 fill_id=f"{result.order_id}-{immediate_filled}",
                 order_id=intent.order_id,
                 symbol=intent.symbol,
                 side=intent.side,
                 filled_qty=immediate_filled,
-                fill_price=Decimal(result.price if result.price is not None else limit_price),
+                fill_price=fill_px,
                 timestamp=ts,
+                fee=fee,
+                tax=tax,
             )
 
         return LiveOrderOutcome(
@@ -387,7 +411,12 @@ class LiveExecutionBridge:
             if order.order_id != broker_order_id:
                 continue
             status = _normalize_status(order.status)
-            price = Decimal(order.price) if order.price is not None else fallback_price
+            avg_px = getattr(order, "avg_fill_price", None)
+            if isinstance(avg_px, (int, float)) and avg_px > 0:
+                price = Decimal(int(avg_px))
+            else:
+                price = Decimal(order.price) if order.price is not None else fallback_price
+            fee, tax = self._estimate_costs(side, order.filled_quantity, price)
             fill = build_fill(
                 fill_id=f"{broker_order_id}-{order.filled_quantity}",
                 order_id=intent_order_id,
@@ -396,6 +425,8 @@ class LiveExecutionBridge:
                 filled_qty=order.filled_quantity,
                 fill_price=price,
                 timestamp=ts,
+                fee=fee,
+                tax=tax,
             )
             return status, fill
         return LiveOrderStatus.NOT_FOUND, None

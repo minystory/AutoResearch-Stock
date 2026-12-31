@@ -177,6 +177,18 @@ class OrderStore:
                     value TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS realized_trades (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    order_id TEXT NOT NULL DEFAULT '',
+                    code TEXT NOT NULL,
+                    quantity INTEGER NOT NULL,
+                    sell_price INTEGER NOT NULL,
+                    avg_entry_price INTEGER NOT NULL,
+                    fee INTEGER NOT NULL DEFAULT 0,
+                    tax INTEGER NOT NULL DEFAULT 0,
+                    realized_pnl INTEGER NOT NULL,
+                    filled_at TEXT NOT NULL
+                );
                 """
             )
             order_cols = {
@@ -710,8 +722,80 @@ class OrderStore:
                 ),
             )
 
-    def record_sell_fill(self, code: str, *, filled_qty: int) -> PositionMeta | None:
-        """매도 체결 증분을 차감하고 전량 청산 시 position_meta 행을 삭제한다."""
+    def update_order_meta(self, order_id: str, updates: Mapping[str, object]) -> None:
+        """주문 메타데이터(JSON)에 지정된 키를 병합 갱신한다."""
+        now = datetime.now(UTC)
+        with self._connection(immediate=True) as conn:
+            row = conn.execute(
+                "SELECT meta_json FROM orders WHERE order_id = ?",
+                (order_id,),
+            ).fetchone()
+            if row is None:
+                return
+            try:
+                parsed = json.loads(str(row["meta_json"] or "{}"))
+            except ValueError:
+                parsed = {}
+            meta_dict: dict[str, object] = parsed if isinstance(parsed, dict) else {}
+            meta_dict.update(updates)
+            conn.execute(
+                "UPDATE orders SET meta_json = ?, updated_at = ? WHERE order_id = ?",
+                (json.dumps(meta_dict, ensure_ascii=False), now.isoformat(), order_id),
+            )
+
+    def verify_or_bind_account_fingerprint(self, fingerprint: str) -> None:
+        """저장소와 계좌 지문(해시)을 대조해 불일치 시 fail-closed 차단한다."""
+        if not fingerprint:
+            raise ValueError("account fingerprint must not be empty")
+        now = datetime.now(UTC).isoformat()
+        with self._connection(immediate=True) as conn:
+            row = conn.execute(
+                "SELECT value FROM runtime_state WHERE key = 'account_fingerprint'"
+            ).fetchone()
+            if row is not None:
+                stored_fp = str(row["value"])
+                if stored_fp != fingerprint:
+                    raise RuntimeError(
+                        "ACCOUNT_FINGERPRINT_MISMATCH: state store belongs to a different "
+                        f"account ({stored_fp[:8]} != {fingerprint[:8]}). Refusing to start."
+                    )
+                return
+            # 기존 DB에 지문이 없는데 이미 상태가 존재하면 교차 계좌 오염 방지를 위해 차단한다.
+            has_legacy_state = False
+            for tbl in ("orders", "position_meta", "v2_pending_decisions"):
+                cnt = conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
+                if int(cnt) > 0:
+                    has_legacy_state = True
+                    break
+            if not has_legacy_state:
+                cap_row = conn.execute(
+                    "SELECT 1 FROM runtime_state "
+                    "WHERE key IN "
+                    "('initial_capital', 'daily_start_capital', 'daemon_last_close_date') "
+                    "LIMIT 1"
+                ).fetchone()
+                has_legacy_state = cap_row is not None
+            if has_legacy_state:
+                raise RuntimeError(
+                    "ACCOUNT_FINGERPRINT_MISSING: existing unbound state store detected. "
+                    "Use a clean account-scoped state directory."
+                )
+            conn.execute(
+                "INSERT INTO runtime_state (key, value, updated_at) VALUES (?, ?, ?)",
+                ("account_fingerprint", fingerprint, now),
+            )
+
+    def record_sell_fill(  # noqa: PLR0913
+        self,
+        code: str,
+        *,
+        filled_qty: int,
+        fill_price: int | None = None,
+        order_id: str = "",
+        fee: int = 0,
+        tax: int = 0,
+    ) -> PositionMeta | None:
+        """매도 체결 증분을 차감하고, 체결가가 주어지면 실현손익을 원장에 기록한다."""
         if filled_qty <= 0:
             return self.get_position_meta(code)
         now = datetime.now(UTC).isoformat()
@@ -724,6 +808,18 @@ class OrderStore:
             ).fetchone()
             if row is None:
                 return None
+            old_avg = int(row["avg_price"])
+            if fill_price is not None and fill_price > 0 and old_avg > 0:
+                realized_pnl = (fill_price - old_avg) * filled_qty - fee - tax
+                conn.execute(
+                    """
+                    INSERT INTO realized_trades
+                        (order_id, code, quantity, sell_price, avg_entry_price,
+                         fee, tax, realized_pnl, filled_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (order_id, code, filled_qty, fill_price, old_avg, fee, tax, realized_pnl, now),
+                )
             remaining = max(0, int(row["quantity"]) - filled_qty)
             if remaining == 0:
                 conn.execute("DELETE FROM position_meta WHERE code = ?", (code,))
@@ -736,7 +832,7 @@ class OrderStore:
                 code=code,
                 entry_date=date.fromisoformat(str(row["entry_date"])),
                 sector=str(row["sector"]),
-                avg_price=int(row["avg_price"]),
+                avg_price=old_avg,
                 quantity=remaining,
                 peak_close=float(row["peak_close"] or 0.0),
                 tp1_taken=bool(row["tp1_taken"]),
@@ -750,6 +846,14 @@ class OrderStore:
                     else None
                 ),
             )
+
+    def get_total_realized_pnl(self) -> int:
+        """누적 매도 실현손익 합계(원)를 반환한다."""
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(SUM(realized_pnl), 0) AS total FROM realized_trades"
+            ).fetchone()
+            return int(row["total"]) if row is not None else 0
 
     def list_position_metas(self) -> list[PositionMeta]:
         """영속 저장된 전체 포지션 메타데이터를 반환한다."""

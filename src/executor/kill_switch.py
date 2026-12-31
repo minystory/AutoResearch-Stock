@@ -45,8 +45,10 @@ class KillSwitch:
         *,
         env_var: str = "KILL_SWITCH",
         notifier: Notifier | None = None,
+        extra_flag_paths: tuple[Path, ...] = (),
     ) -> None:
         self._flag_path = flag_path if flag_path is not None else Path(".halt_trading")
+        self._extra_flag_paths = extra_flag_paths
         self._env_var = env_var
         self._notifier = notifier
 
@@ -59,13 +61,14 @@ class KillSwitch:
         raw_env = os.getenv(self._env_var, "").strip().lower()
         if raw_env in _TRUTHY_VALUES:
             return True, f"env:{self._env_var}={raw_env}"
-        if self._flag_path.exists():
-            try:
-                content = self._flag_path.read_text(encoding="utf-8").strip()
-            except OSError:
-                return True, f"file:{self._flag_path.name}"
-            detail = f"file:{self._flag_path.name}"
-            return True, f"{detail} ({content})" if content else detail
+        for path in (self._flag_path, *self._extra_flag_paths):
+            if path.exists():
+                try:
+                    content = path.read_text(encoding="utf-8").strip()
+                except OSError:
+                    return True, f"file:{path.name}"
+                detail = f"file:{path.name}"
+                return True, f"{detail} ({content})" if content else detail
         return False, ""
 
     def trigger(self, reason: str) -> None:

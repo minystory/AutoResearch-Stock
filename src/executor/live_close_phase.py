@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from datetime import UTC, date, datetime, time
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -51,6 +51,7 @@ logger = logging.getLogger("autoresearchstock.executor.live_runner")
 __all__ = ["_CLOSE_TIME", "ClosePhaseMixin"]
 
 _CLOSE_TIME = time(15, 45)
+_KST = timezone(timedelta(hours=9))
 
 
 class ClosePhaseMixin:
@@ -429,8 +430,9 @@ class ClosePhaseMixin:
             benchmark_symbol=self._cfg.benchmark_symbol,
         )
         if not bench_fresh:
+            self._store.clear_v2_decisions()
             msg = (
-                f"[CLOSE {as_of}] 일봉 stale 감지 — 큐 미갱신(fail-closed): "
+                f"[CLOSE {as_of}] 일봉 stale 감지 — 기존 큐 폐기(fail-closed): "
                 f"{','.join(bench_stale)}"
             )
             logger.warning(msg)
@@ -447,6 +449,7 @@ class ClosePhaseMixin:
         await self._adapter.sync_open_orders(as_of=as_of)
         snapshot = await self._fetch_broker_snapshot(as_of)
         if snapshot is None:
+            self._store.clear_v2_decisions()
             return ClosePhaseReport(
                 as_of=as_of,
                 status="HALTED_SYNC_ERROR",
@@ -480,7 +483,8 @@ class ClosePhaseMixin:
             benchmark_symbol=self._cfg.benchmark_symbol,
         )
         if not is_fresh:
-            msg = f"[CLOSE {as_of}] 일봉 stale 감지 — 큐 미갱신(fail-closed): {','.join(stale)}"
+            self._store.clear_v2_decisions()
+            msg = f"[CLOSE {as_of}] 일봉 stale 감지 — 기존 큐 폐기(fail-closed): {','.join(stale)}"
             logger.warning(msg)
             self._notify(msg)
             return ClosePhaseReport(
@@ -497,7 +501,7 @@ class ClosePhaseMixin:
             bars, bench, as_of
         )
         allow_new_buy = recon.allow_new_buy and (not self._breaker.triggered) and reg_allow_entry
-        ts = datetime.combine(as_of, _CLOSE_TIME, tzinfo=UTC)
+        ts = datetime.combine(as_of, _CLOSE_TIME, tzinfo=_KST)
         decisions = self._build_close_decisions(
             ts=ts,
             bars=bars,

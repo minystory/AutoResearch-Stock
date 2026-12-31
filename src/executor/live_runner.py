@@ -83,10 +83,13 @@ class LiveRunnerConfig:
     benchmark_symbol: str = "102110"
     enable_fast_reclaim: bool = True
     enable_breadth60: bool = True
-    max_stale_decision_days: int = 7
+    # 직전 KRX 거래일 기준 허용 큐 경과일(주말·연휴=1거래일 허용, 마감 실패 반복=폐기).
+    max_stale_decision_days: int = 1
     poll_attempts: int = 3
     enable_stop_reprice: bool = True
     force_non_trading_day: bool = False
+    # Tier 3 TOTAL_LOSS_LIMIT 판정 시 미실현 평가손익 포함 여부(기본 False=실현손익만).
+    total_loss_includes_unrealized: bool = False
 
 
 class LiveDailyRunner(ClosePhaseMixin, OpenPhaseMixin):
@@ -200,11 +203,17 @@ class LiveDailyRunner(ClosePhaseMixin, OpenPhaseMixin):
             self._store.set_runtime_state("daily_start_date", day.isoformat())
             self._store.set_runtime_state("daily_start_capital", str(daily_start_cap))
 
+        if self._cfg.total_loss_includes_unrealized:
+            total_realized_loss = min(0, total_value_krw - initial_capital)
+        else:
+            total_realized_loss = min(0, self._store.get_total_realized_pnl())
+
         account = AccountState(
             date=day,
             capital=daily_start_cap,
             daily_pnl=total_value_krw - daily_start_cap,
-            total_realized_loss=min(0, total_value_krw - initial_capital),
+            total_realized_loss=total_realized_loss,
+            total_capital=initial_capital,
         )
         reason = self._breaker.check(account, BrokerHealth())
         if reason != HaltingReason.NONE:
@@ -228,20 +237,33 @@ class LiveDailyRunner(ClosePhaseMixin, OpenPhaseMixin):
     ) -> tuple[list[AdapterDecision], list[AdapterDecision]]:
         sells: list[AdapterDecision] = []
         buys: list[AdapterDecision] = []
+        dropped = 0
         for stored in self._store.list_v2_decisions():
-            age_days = (trade_date - stored.as_of).days
-            if age_days < 0 or age_days > self._cfg.max_stale_decision_days:
+            if stored.as_of >= trade_date:
+                is_stale = True
+                trading_days = -1
+            else:
+                trading_days = _count_krx_trading_days_between(stored.as_of, trade_date)
+                is_stale = trading_days > self._cfg.max_stale_decision_days
+            if is_stale:
                 logger.warning(
-                    "Dropping stale/future queued decision: %s %s (as_of=%s)",
+                    "Dropping stale/future queued decision: %s %s (as_of=%s, trading_days=%d)",
                     stored.symbol,
                     stored.side.value,
                     stored.as_of,
+                    trading_days,
                 )
                 self._store.remove_v2_decision(stored.symbol, stored.side)
+                dropped += 1
                 continue
             dec = _stored_to_decision(stored)
             if dec.action == SignalAction.SELL:
                 sells.append(dec)
             elif dec.action == SignalAction.BUY:
                 buys.append(dec)
+        if dropped > 0:
+            self._notify(
+                f"[OPEN {trade_date}] 만료/미래 대기 결정 {dropped}건 폐기 "
+                f"(허용={self._cfg.max_stale_decision_days}거래일)"
+            )
         return sells, buys

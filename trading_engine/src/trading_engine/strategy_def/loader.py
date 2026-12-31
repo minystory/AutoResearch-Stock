@@ -53,6 +53,7 @@ from trading_engine.strategy_def.loader_validation import (
     _MIN_HISTORY_BARS,
     _VALID_CCI_PERIODS,
     _VALID_EXIT_CHANNELS,
+    LEGACY_FROZEN_STRATEGY_IDS,
     _validate_breakout_and_rebalance,
     _validate_cci_tuning,
     _validate_execution,
@@ -63,6 +64,7 @@ from trading_engine.strategy_def.loader_validation import (
     _validate_tp1_and_trail,
     _validate_universe,
     _validate_universe_v2_guards,
+    validate_live_execution_guards,
     validate_strategy_definition,
 )
 from trading_engine.strategy_def.schemas import (
@@ -84,6 +86,7 @@ if TYPE_CHECKING:
     from trading_engine.risk.risk_models import RiskConfig
 
 __all__ = [
+    "LEGACY_FROZEN_STRATEGY_IDS",
     "_BREAKOUT_KEYS",
     "_CCI_TUNING_KEYS",
     "_EXECUTION_KEYS",
@@ -152,6 +155,7 @@ __all__ = [
     "strategy_definition_fingerprint",
     "strategy_definition_from_dict",
     "strategy_definition_to_dict",
+    "validate_live_execution_guards",
     "validate_strategy_definition",
 ]
 

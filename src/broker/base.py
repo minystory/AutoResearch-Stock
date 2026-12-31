@@ -23,6 +23,7 @@ class OrderStatusKind(StrEnum):
     PARTIAL = "PARTIAL"
     CANCELLED = "CANCELLED"
     REJECTED = "REJECTED"
+    UNKNOWN = "UNKNOWN"
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +78,9 @@ class Order:
     # KIS 한국거래소전송주문조직번호 from the order-cash response output.
     # Needed as KRX_FWDG_ORD_ORGNO when cancelling via order-rvsecncl.
     krx_fwdg_ord_orgno: str = ""
+    # 실체결 평균단가 및 누적 체결금액(미제공 시 None / 0).
+    avg_fill_price: int | None = None
+    filled_amount: int = 0
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>AutoResearchStock A to Z 파이프라인</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; background:#FFFFFF; color:#111111; font-family:"Malgun Gothic","Noto Sans KR",sans-serif; }
+  .wrap { width:1180px; margin:0 auto; padding:40px 0 60px; }
+  h1 { font-size:30px; font-weight:700; margin:0 0 10px; letter-spacing:-0.02em; }
+  .lead { font-size:15px; color:#575B5F; margin:0 0 6px; line-height:1.55; }
+  .meta { font-size:12.5px; color:#575B5F; margin:0 0 28px; }
+  h2 { font-size:20px; font-weight:700; margin:42px 0 6px; padding-top:22px; border-top:1px solid #D8DCE0; letter-spacing:-0.01em; }
+  h2:first-of-type { border-top:none; padding-top:0; }
+  .cap { font-size:13px; color:#575B5F; margin:0 0 14px; line-height:1.55; }
+  figure { margin:0 0 8px; }
+  figure img { width:100%; height:auto; display:block; }
+  figure svg { width:100%; height:auto; display:block; }
+  .fig01 .node { fill:#FFFFFF; stroke:#D8DCE0; stroke-width:1.2; }
+  .fig01 .node-accent { fill:#FFFFFF; stroke:#2456C8; stroke-width:1.6; }
+  .fig01 .t { font-size:15.5px; font-weight:700; fill:#111111; }
+  .fig01 .s { font-size:12px; fill:#575B5F; }
+  .fig01 .lane { font-size:13px; font-weight:700; fill:#2456C8; }
+  .fig01 .arrow { stroke:#111111; stroke-width:1.6; fill:none; }
+  .fig01 .note { font-size:12.5px; fill:#575B5F; }
+  .fig02 .col { fill:#FFFFFF; stroke:#D8DCE0; stroke-width:1.2; }
+  .fig02 .col-a { fill:#FFFFFF; stroke:#2456C8; stroke-width:1.6; }
+  .fig02 .t { font-size:17px; font-weight:700; fill:#111111; }
+  .fig02 .s { font-size:12.5px; fill:#575B5F; }
+  .fig02 .n { font-size:13px; fill:#111111; font-variant-numeric:tabular-nums; }
+  .fig02 .arrow { stroke:#111111; stroke-width:1.6; fill:none; }
+  .fig02 .fail { font-size:12.5px; font-weight:700; fill:#B42318; }
+  .fig02 .note { font-size:12.5px; fill:#575B5F; }
+  .fig03 .box { fill:#FFFFFF; stroke:#D8DCE0; stroke-width:1.2; }
+  .fig03 .box-a { fill:#FFFFFF; stroke:#2456C8; stroke-width:1.6; }
+  .fig03 .t { font-size:16px; font-weight:700; fill:#111111; }
+  .fig03 .tm { font-size:15px; font-weight:700; fill:#2456C8; font-variant-numeric:tabular-nums; }
+  .fig03 .s { font-size:12.5px; fill:#575B5F; }
+  .fig03 .n { font-size:12.5px; fill:#111111; }
+  .fig03 .line { stroke:#D8DCE0; stroke-width:2; }
+  .fig03 .dot { fill:#2456C8; }
+  .fig03 .arrow { stroke:#111111; stroke-width:1.6; fill:none; }
+  .fig03 .note { font-size:12.5px; fill:#575B5F; }
+  .src { font-size:12px; color:#575B5F; font-style:italic; margin:0 0 6px; }
+  table { width:100%; border-collapse:collapse; font-size:12.8px; line-height:1.5; font-variant-numeric:tabular-nums; }
+  th { text-align:left; font-size:12.5px; color:#111111; border-top:2px solid #111111; border-bottom:1px solid #D8DCE0; padding:9px 10px 8px 0; vertical-align:top; }
+  td { border-bottom:1px solid #D8DCE0; padding:10px 10px 10px 0; vertical-align:top; }
+  td.stage { width:128px; }
+  td.arch { width:330px; color:#333333; }
+  td.rule { color:#333333; }
+  .L { font-size:20px; font-weight:700; color:#2456C8; }
+  .nm { font-weight:700; font-size:13.5px; }
+  code { font-family:Consolas,"Malgun Gothic",monospace; font-size:11.8px; background:#F5F5F7; padding:0 3px; }
+  .note { font-size:13px; color:#575B5F; line-height:1.6; }
+  .foot { margin-top:36px; padding-top:16px; border-top:1px solid #D8DCE0; font-size:12px; color:#575B5F; line-height:1.6; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>AutoResearchStock A to Z 파이프라인</h1>
+  <p class="lead">운영자 승인에서 시작해 데이터 수집, 가설 검증, 전략 실행, 모의 운영, 기록과 품질 게이트까지 전 구간을 26단계로 나눈 것이다. 핵심 원칙은 셋이다. 판단은 D일 종가 확정 정보로 하고 체결은 D+1 시가로 한다. 진입은 전략별 신호로 판정하되 신규 가설(H-026+)은 ADR-039에 따라 CCI9 진입 신호가 필수다. 다만 CCI9는 등록 요건일 뿐 통과를 보장하지 않으며(Step0에서 탈락할 수 있다), 어떤 진입 지표도 청산에는 쓰지 않고(P0-10) 손실 청산과 수익 청산을 분리한다(P0-11). 동결 레거시 cci_tuned 계열만 청산 예외다. 실패하면 봉인 유지 또는 거래 차단으로 닫힌다.</p>
+  <p class="meta">기준: HEAD 42c964b · DEVLOG 2026-12-31 (모듈화 Stage 1~3 반영) · 근거 파일은 각 단계에 표기 · 상태 동기화: 실험 원장 53행(n_trials=53), OOS(2024+) 봉인 유지, 운영 PAPER_ONLY</p>
+
+  <h2>A to Z 단계별 상세</h2>
+  <p class="cap">각 단계는 아키텍처(핵심 파일·클래스), 기능(입력에서 출력까지), 규칙과 실패 동작을 한 행에 담았다.</p>
+
+  <table>
+    <tr><th>단계</th><th>아키텍처</th><th>기능</th><th>규칙 · 실패 동작</th></tr>
+
+    <tr>
+      <td class="stage"><span class="L">A</span> <span class="nm">승인 · P0 규칙</span></td>
+      <td class="arch"><code>AGENT_GUIDELINES.md</code> §P0, ADR-037 · 038 · 039, <code>.opencode/rules.md</code> 보호 경로</td>
+      <td>운영자 승인 후 수집·수정 범위 확정. GitNexus 영향도 분석이 모든 수정 앞에 선다.</td>
+      <td class="rule">P0-3 시크릿 커밋 금지, P0-A 키값 출력·임의 교체 금지(마스킹 <code>******</code>), P0-8 심볼 수정 전 impact 필수. 보호 경로·원장 무단 수정 금지.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">B</span> <span class="nm">수집 게이트</span></td>
+      <td class="arch"><code>src/collector/dart_quota.py</code> DailyCallLedger, <code>src/dart/store.py</code> consume_quota, <code>src/collector/kis_gate.py</code> KisCallGate, <code>src/dart/rate_limit.py</code> AsyncRateLimiter</td>
+      <td>외부 API 호출이 카운터와 속도 제한을 통과한 뒤에만 실제 요청을 보낸다.</td>
+      <td class="rule">DART 일 18,000회(공식 20,000 대비 안전마진), 실제 HTTP 시도마다 카운트, HTTP 429·status=020 무재시도 즉시 중단. KIS는 0.35초 간격+지터, 일 20,000회, 스로틀 5초·차단 300초 쿨다운.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">C</span> <span class="nm">OHLCV · DART 적재</span></td>
+      <td class="arch"><code>scripts/refresh_ohlcv_cache.py</code>, KRX 게이트, Lease Lock, <code>data/state/ohlcv_refresh_manifest.json</code></td>
+      <td>KRX 조회와 OHLCV_DB 폴백으로 증분 갱신. 종목별 행 수·마지막 날짜·SHA-256을 manifest에 남긴다.</td>
+      <td class="rule">확정봉만 사용(OHLCV_DB fetched_at 15:35 KST 이후). flush+fsync 후 replace 원자 교체, 동시 실행 방지 Lease Lock TTL 900초. IS 동결 export 덮어쓰기 금지, 병합 후 IS 스냅샷 동일성 코드 단언.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">D</span> <span class="nm">PIT · as-filed 패널</span></td>
+      <td class="arch"><code>src/dart/xbrl.py</code> parse_xbrl_zip, <code>src/dart/store.py</code> DartStore(filing 정정 체인, pit_metric, asfiled_metric), <code>scripts/collect_dart_pit.py</code></td>
+      <td>XBRL ZIP에서 원공시(as-filed) 지표 복원. restated 값과 구분해 as-of 시점으로 조회하는 PIT 패널을 만든다.</td>
+      <td class="rule">available_date가 조회 시점 이하인 자료만 사용, 공시 접수일 rcept_dt 기준. 연결(CFS)·별도(OFS), 당기 컨텍스트 구분. 멱등 upsert 저장.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">E</span> <span class="nm">피처 계산</span></td>
+      <td class="arch"><code>trading_engine/features/engine.py</code> FeatureEngine, WARMUP_BARS=120</td>
+      <td>OHLCV DataFrame에서 기술 피처(CCI 포함 20종 이상)를 만든다. Feature[t]는 t까지의 정보만 쓴다.</td>
+      <td class="rule">prev_high/low, rvol 등은 shift(1) 롤링으로 과거만 참조. NaN을 0으로 대체하지 않으며 NaN 피처가 있으면 거래하지 않는다. CCI는 여기서는 계산만 하고 진입에서만 쓴다.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">F</span> <span class="nm">가설 생성</span></td>
+      <td class="arch"><code>docs/research/hypothesis-generation-rule-20261220.md</code>(ADR-039), hypothesis-registry.md</td>
+      <td>아이디어 단계에서 CCI9 기반 진입 신호와 추가 요소의 결합 후보를 만든다.</td>
+      <td class="rule">신규 가설은 CCI9 진입 + 추가 요소(필터·오버레이·유니버스·breadth 등) 필수, ID는 H-026부터. H-001~H-025와 미등록 Step0 실패 트랙은 제외 목록으로 고정, 재명명·파라미터 변경 금지.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">G</span> <span class="nm">Step0 진단</span></td>
+      <td class="arch"><code>src/research/step0_diagnostics.py</code>, <code>docs/research/step0-g0-standard.md</code></td>
+      <td>수익률 게이트가 아니라 신호 건수·중복·고정 호라이즌 진단. 진입가는 다음 거래일 시가(i+1 open), 종료는 i+1+N 종가.</td>
+      <td class="rule">0-trial이라 원장에 기록하지 않고 IS 구간을 봉인한다. 전체 결합(AND) 신호 카운트만 유효하며 부분집합 상한으로 GO 판정 금지.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">H</span> <span class="nm">사전 등록</span></td>
+      <td class="arch"><code>docs/research/hypothesis-prereg-template.md</code>, strategy_definition_fingerprint(정렬 JSON SHA-256)</td>
+      <td>통과한 후보를 동결 명세로 등록하고 registry에 등재한다.</td>
+      <td class="rule">코드·설정 fingerprint 동결 후 Stage 1 IS(2016-04-01~2023-12-31) 1-Run만 허용. 사후 수정 금지.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">I</span> <span class="nm">G0 감사</span></td>
+      <td class="arch"><code>src/research/g0_checks.py</code></td>
+      <td>Stage 1 진입 전 인과·상태 무결성 검사. 절단 재실행해도 앞부분이 비트 단위로 같은지 본다.</td>
+      <td class="rule">prefix_invariance_ok가 룩어헤드를 자동 탐지한다. cash≥0·상태 무결성·상호배타·비용 이중계산 금지·재진입 간격·수수료 합계를 검사하고, 실패 시 원장 미기록으로 즉시 중단한다.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">J</span> <span class="nm">Stage 1 (IS)</span></td>
+      <td class="arch"><code>src/research/validation_v2.py</code> evaluate_strategy_v2_gate, evaluate_block_wfo</td>
+      <td>IS 백테스트 결과를 측정 실패와 전략 실패로 나눠 판정한다.</td>
+      <td class="rule">Sharpe≥0.50, |MDD|≤25%, placebo 우위, 2배 비용에도 순수익&gt;0, 파라미터 jitter 전건 양수, 블록 WFO 양성비율≥0.50, 잔여 알파 t≥2.0(5년 이상 기준). 하나라도 실패하면 기각한다.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">K</span> <span class="nm">Stage 2 (OOS)</span></td>
+      <td class="arch"><code>validation_v2.py</code> deflated_sharpe_ratio, <code>docs/research/oos-policy-20261205.md</code></td>
+      <td>Stage 1 통과와 사람 승인 후에만 홀드아웃(2024-01-01+)을 1회 평가한다.</td>
+      <td class="rule">DSR≥0.95, 블록 WFO≥5/8(0.625), not_tested=[] 조건을 모두 만족해야 한다. 블록은 126일+5일 purge 비중첩, 밖에서 재적합하지 않는다. Stage 1 실패 시 OOS는 미열람으로 봉인 유지되며 사후 튜닝 금지.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">L</span> <span class="nm">전략 정의 SSOT</span></td>
+      <td class="arch"><code>trading_engine/strategy_def/</code> loader.py, loader_parsing.py, loader_validation.py, schemas.py</td>
+      <td>선언형 JSON을 검증해 StrategyDefinition과 RiskConfig를 만든다. 백테스트와 라이브가 같은 정의를 읽는다.</td>
+      <td class="rule">unknown key·잘못된 enum은 fail-closed로 거부한다. 실거래 파라미터의 단일 정본이며, 모듈화 Stage 2a에서 파싱·검증이 facade 재노출과 함께 분리됐다.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">M</span> <span class="nm">레짐 판정</span></td>
+      <td class="arch"><code>src/regime/core_regime.py</code> CoreRegimeEngine v2</td>
+      <td>벤치마크(102110) 일봉만으로 시장 국면, 총노출 상한, 신규 진입 허용 여부를 낸다. 추세축(MA200·120일 모멘텀)과 변동성축(HV20/HV60), 선택 축으로 breadth_60을 쓴다.</td>
+      <td class="rule">우선순위는 UNKNOWN → CRISIS(일간 -5%) → BEAR → STRESS(HV비율≥1.30이고 HV20≥18%) → NORMAL_TREND/RANGE. 예열 200봉 미만이면 UNKNOWN으로 노출 0, 진입 차단.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">N</span> <span class="nm">유니버스 · 후보</span></td>
+      <td class="arch"><code>strategy/universe_selector.py</code>, <code>candidate_ranker.py</code>, <code>candidate.py</code>, 라이브 <code>src/executor/ohlcv_breadth.py</code></td>
+      <td>전 종목 피처에서 거래 가능 후보를 선별하고 랭킹한다. 라이브 breadth_60은 OHLCV_DB 전 보통주 확정봉 집계다.</td>
+      <td class="rule">거래정지·예열 부족·유동성 미달 종목을 제외한다. breadth 공급 실패나 당일 누락 시 로컬 인과 폴백으로 대체하고, 공급자 연결은 비밀번호가 있을 때만 연다.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">O</span> <span class="nm">진입 전략</span></td>
+      <td class="arch"><code>strategy/engine.py</code>, <code>entry_policy.py</code>, <code>cci9_pullback.py</code>, <code>signal/entry_signal.py</code>, <code>resolver.py</code></td>
+      <td>StrategyContext(피처·포지션·레짐)에서 BUY 신호를 만든다. 체결이 아니라 신호 생성까지가 이 단계다.</td>
+      <td class="rule">우선순위는 Exit &gt; Entry &gt; HOLD. 신규 가설(H-026+)은 ADR-039에 따라 CCI9 진입 신호가 필수이며 진입 전용이다(예: A2 상향 돌파 -100에서 위로, 확인 -50). 다만 CCI9는 모든 전략의 진입 축이 아니다: V2 전략 코어에는 breakout 등 다른 진입 전략도 있고, CCI9 기반 후보도 Step0에서 탈락할 수 있다. 판정은 D일 종가로 하고 집행은 D+1 시가다.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">P</span> <span class="nm">청산 2분리</span></td>
+      <td class="arch"><code>strategy/exit_policy.py</code>, <code>trend_exit.py</code> TrendTrailingExitPolicy (P0-10, P0-11)</td>
+      <td>보유 포지션에 대해 손실 방어와 수익 회수를 독립 규칙으로 판정해 SELL·부분 익절·유지를 낸다.</td>
+      <td class="rule">청산 단계에서는 CCI를 포함해 진입 지표를 절대 쓰지 않는다. 가격·ATR·거래량·Donchian 기반 기계적 청산만 사용하고, 손실 청산 규칙이 수익권 포지션을 침범해 조기 청산하지 않는다. 동결 레거시 cci_tuned 파일만 예외다.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">Q</span> <span class="nm">리스크 · 사이징</span></td>
+      <td class="arch"><code>risk/risk_manager.py</code>, <code>position_sizer.py</code>, <code>risk_calculations.py</code></td>
+      <td>주문 요청에 현금·포지션·시장 정보를 대조해 승인 수량을 확정한다.</td>
+      <td class="rule">9단계 한도를 min()으로 축소한다(현금, 포지션 수, 주문 한도, 총투자, 슬롯, ADTV 참여율, 섹터, DD 스로틀·차단). 매도는 한도를 우회하고, 승인 전에 예수금을 예약한다. ADTV 결측은 fail-closed 옵션을 둔다.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">R</span> <span class="nm">포트폴리오 상태</span></td>
+      <td class="arch"><code>portfolio/portfolio_manager.py</code> apply_buy, apply_sell, snapshot, mark_to_market, verify_invariants</td>
+      <td>Fill을 받을 때만 현금·포지션·PnL 상태를 변경하고 스냅샷을 제공한다.</td>
+      <td class="rule">신호나 주문 예약으로는 상태를 바꾸지 않는다. 금액은 Decimal로 다루고 중복 Fill·현금 부족·과매도는 예외로 막는다. cash≥0 등 불변식을 검증한다.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">S</span> <span class="nm">체결 · 비용</span></td>
+      <td class="arch"><code>execution/execution_simulator.py</code>, <code>execution/cost_model.py</code>, <code>src/broker/krx_tick.py</code>(SSOT 위임)</td>
+      <td>주문 의도와 실행 봉을 체결 결과(FILLED/REJECTED, Fill, 사유)로 바꾼다. 비용은 수수료·매도세·슬리피지와 KRX 호가단위를 적용한다.</td>
+      <td class="rule">Signal(D 종가) → Fill(D+1 시가)이 원칙이며 동일 봉 체결은 금지다. 시가 상한가(≥29.9%)·갭 초과·하한가 잠긴 매도·0거래량은 거부한다. 기본값은 수수료 0.015%, 슬리피지 0.05%이나 설정별 차이가 있어 실행 시 명시가 필요하다.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">T</span> <span class="nm">실행 분기</span></td>
+      <td class="arch">백테스트 <code>backtest/engine.py</code> BacktestEngine.run ↔ 라이브 <code>src/executor/v2_strategy_adapter.py</code> V2StrategyAdapter</td>
+      <td>같은 전략 코어를 두 경로로 돌린다. 백테스트는 timeline과 콜백으로 trades·equity_curve를 내고, 라이브 어댑터는 피처·잔고에서 AdapterDecision을 낸다.</td>
+      <td class="rule">백테스트 루프 9단계 순서: 이전 pending 주문 체결 → MTM → 레짐 위기 → Exit 스케줄 → Entry+Risk → 주문 예약. 당일 예약은 다음 반복에서 시가로 체결된다. 레거시 <code>src/backtest</code>는 별도 동결 엔진으로 V2 SSOT와 통합하지 않는다.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">U</span> <span class="nm">라이브 러너</span></td>
+      <td class="arch"><code>src/executor/live_runner.py</code>, <code>live_open_phase.py</code>, <code>live_close_phase.py</code>, <code>scripts/run_live_trading.py</code> 데몬</td>
+      <td>마감 페이즈(16:35 실행, 결정 15:45)는 평가만 하고 큐에 적재한다. 개장 페이즈(09:00)는 큐를 매도 우선으로 집행한다. 장중에는 채결 동기화만 한다.</td>
+      <td class="rule">데몬 틱 우선순위는 개장 → OHLCV 갱신 → 마감 → 장중 동기화이며 동시 실행하지 않는다. 개장은 당일 1회(실패 시 300초 후 재시도), 장중 동기화는 900초 간격, 큐 결정이 7일을 넘으면 폐기한다. 휴장일은 건너뛴다.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">V</span> <span class="nm">주문 생명주기</span></td>
+      <td class="arch"><code>src/executor/order_lifecycle.py</code>, <code>open_quote_guard.py</code> submit_decision, sync_open_orders</td>
+      <td>결정을 사전 게이트, WAL 기록, 브로커 제출, 체결 동기화, 손절 재호가까지 이어진다.</td>
+      <td class="rule">브로커 전송 전에 WAL에 PENDING을 기록한다. 멱등 중복과 기존 order_id 재사용을 차단하되 TP1 부분매도·갭손절·위기청산 매도는 면제한다. 매수는 Kill·Breaker 게이트를 받지만 매도는 면제된다. 시가 가드는 상한가·갭 과열 매수를 차단하고 체결 증분만 장부에 반영한다.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">W</span> <span class="nm">안전장치</span></td>
+      <td class="arch"><code>executor/circuit_breaker.py</code>, <code>kill_switch.py</code>, <code>reconciler.py</code>, <code>idempotency.py</code></td>
+      <td>손실·동기화 실패·장부 불일치를 감지해 신규 매수를 차단하거나 미체결을 취소한다.</td>
+      <td class="rule">CircuitBreaker 3단계: 누적 손실 5%, 동기 실패 3회, 일일 -5%/-2%/-0.5% 티어. Tier3 해제는 운영자 승인 필수이고 상태 파일이 손상되면 Tier3로 닫힌다. KillSwitch는 PENDING·PARTIAL만 취소한다. Reconciler는 불일치 1건이라도 있으면 신규 매수를 차단한다.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">X</span> <span class="nm">브로커 · KIS VTS</span></td>
+      <td class="arch"><code>src/broker/base.py</code>, <code>kis/factory.py</code>, <code>kis/broker.py</code>, <code>kis/client.py</code>, <code>paper/broker.py</code></td>
+      <td>주문 의도를 실제(모의) 계좌 주문으로 바꾸고 잔고·포지션·호가·당일 주문을 조회한다.</td>
+      <td class="rule">지정가를 강제하며 시장가는 거부한다. 모든 호출은 KisCallGate를 경유하고 토큰은 23시간 캐시한다. 취소는 당일 주문 동기화 후 PENDING·PARTIAL에 잔량이 있을 때만 한다. 라이브 모의투자는 인메모리 PaperBroker가 아니라 KIS VTS 계좌를 경유한다.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">Y</span> <span class="nm">영속 · 관측</span></td>
+      <td class="arch"><code>executor/order_store.py</code>(타입·행 매퍼 분리), <code>notifier.py</code>, scheduler.py, <code>docker-compose.live.yml</code></td>
+      <td>주문 진행과 장부를 영속하고 알림을 보내며 데몬 컨테이너로 상시 운영한다.</td>
+      <td class="rule">OrderStore는 종결 상태를 불변으로 두고 체결 진행만 반영한다. 텔레그램 알림은 단방향이며 자격정보가 없거나 실패해도 거래를 중단하지 않는다. 컨테이너 기본값은 paper 계좌이고 코드 볼륨은 읽기 전용, 상태·캐시만 쓰기 가능이다. 레거시 ExecutionScheduler는 현재 라이브 CLI 경로에서 쓰지 않는다.</td>
+    </tr>
+
+    <tr>
+      <td class="stage"><span class="L">Z</span> <span class="nm">기록 · 품질 · 피드백</span></td>
+      <td class="arch"><code>docs/research/experiment_ledger.jsonl</code>, <code>DEVLOG.md</code>, <code>pyproject.toml</code>(ruff·mypy strict·pytest), GitNexus detect_changes</td>
+      <td>실험 횟수와 결과를 원장에 누적하고, 코드 변경은 린트·타입·테스트 게이트와 변경 기록을 거친다. 결과는 새 가설(F)로 되돌아간다.</td>
+      <td class="rule">원장은 재실행을 포함해 보수적으로 누적하며 현재 n_trials=53이다. 이 값은 DSR의 다중 검정 기준으로 쓰인다. 품질 기준은 ruff(줄 길이 100)·mypy strict 0 errors·pytest(최근 엔진 360 passed, 루트 대상 131 passed)이며, 모듈화 Stage 1~3은 행위 보존 verbatim 분리로 보호 경로와 원장을 0줄 변경했다.</td>
+    </tr>
+  </table>
+
+  <p class="note">경계 정리: <code>src/backtest</code>는 동결된 레거시 엔진(Exit를 당일 종가로 체결하는 예외가 명시됨)이고 <code>trading_engine</code>이 V2 SSOT다. 두 엔진은 의도적으로 통합하지 않는다. 비용 기본값도 엔진마다 달라(레거시 슬리피지 0.2%, V2 기본 0.05%) 실행 시 설정 명시가 필요하다.</p>
+
+  <h2>전체 워크플로우 도형</h2>
+  <p class="cap">준비·수집(A~E)에서 검증·게이트(F~K), 실행 코어(L~Q), 분기·상태·안전(R~W), 브로커·기록·피드백(X~Z)으로 이어진다. 백테스트와 라이브는 같은 전략 코어(SSOT)를 공유한다.</p>
+  <figure><div class="fig01"><svg viewBox="0 0 1200 880" role="img" aria-label="AutoResearchStock 전체 워크플로우">
+    <defs>
+      <marker id="ar" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L8,4.5 L0,9 z" fill="#111111"/></marker>
+    </defs>
+
+    <!-- Row 1 : A-E -->
+    <text class="lane" x="0" y="18">준비 · 수집</text>
+    <rect class="node-accent" x="0"   y="30" width="205" height="90" rx="4"/>
+    <text class="t" x="16" y="58">A 승인 · P0 규칙</text>
+    <text class="s" x="16" y="80">운영자 명시 승인</text>
+    <text class="s" x="16" y="97">ADR-037 · 038 · 039</text>
+    <text class="s" x="16" y="114">보호 경로 수정 금지</text>
+
+    <rect class="node" x="248" y="30" width="205" height="90" rx="4"/>
+    <text class="t" x="264" y="58">B 수집 게이트</text>
+    <text class="s" x="264" y="80">DART 일 18,000회</text>
+    <text class="s" x="264" y="97">KIS 일 20,000회</text>
+    <text class="s" x="264" y="114">429 · 020 재시도 금지</text>
+
+    <rect class="node" x="496" y="30" width="205" height="90" rx="4"/>
+    <text class="t" x="512" y="58">C OHLCV · DART 적재</text>
+    <text class="s" x="512" y="80">원자 저장 후 교체</text>
+    <text class="s" x="512" y="97">SHA-256 manifest</text>
+    <text class="s" x="512" y="114">IS 동결분 덮어쓰기 금지</text>
+
+    <rect class="node" x="744" y="30" width="205" height="90" rx="4"/>
+    <text class="t" x="760" y="58">D PIT · as-filed 패널</text>
+    <text class="s" x="760" y="80">available_date ≤ as_of</text>
+    <text class="s" x="760" y="97">공시 접수일 rcept_dt</text>
+    <text class="s" x="760" y="114">XBRL 원공시값 복원</text>
+
+    <rect class="node" x="992" y="30" width="208" height="90" rx="4"/>
+    <text class="t" x="1008" y="58">E 피처 계산</text>
+    <text class="s" x="1008" y="80">Warmup 120봉 · shift(1)</text>
+    <text class="s" x="1008" y="97">진입 지표는 청산 미사용</text>
+    <text class="s" x="1008" y="114">NaN 피처면 거래 안 함</text>
+
+    <line class="arrow" x1="207" y1="75" x2="244" y2="75" marker-end="url(#ar)"/>
+    <line class="arrow" x1="455" y1="75" x2="492" y2="75" marker-end="url(#ar)"/>
+    <line class="arrow" x1="703" y1="75" x2="740" y2="75" marker-end="url(#ar)"/>
+    <line class="arrow" x1="951" y1="75" x2="988" y2="75" marker-end="url(#ar)"/>
+    <line class="arrow" x1="1096" y1="122" x2="1096" y2="150" marker-end="url(#ar)"/>
+
+    <!-- Row 2 : F-K (R-to-L) -->
+    <text class="lane" x="0" y="174">검증 · 게이트</text>
+    <rect class="node" x="992" y="186" width="208" height="90" rx="4"/>
+    <text class="t" x="1008" y="214">F 가설 생성</text>
+    <text class="s" x="1008" y="236">CCI9 진입 + 추가 요소</text>
+    <text class="s" x="1008" y="253">신규 ID H-026부터</text>
+    <text class="s" x="1008" y="270">H-001~H-025 제외</text>
+
+    <rect class="node" x="796" y="186" width="180" height="90" rx="4"/>
+    <text class="t" x="812" y="214">G Step0 진단</text>
+    <text class="s" x="812" y="236">0-trial · IS 봉인</text>
+    <text class="s" x="812" y="253">수익률 미노출</text>
+    <text class="s" x="812" y="270">신호 건수 · 회전비용</text>
+
+    <rect class="node" x="600" y="186" width="180" height="90" rx="4"/>
+    <text class="t" x="616" y="214">H 사전 등록</text>
+    <text class="s" x="616" y="236">config fingerprint</text>
+    <text class="s" x="616" y="253">registry 등재</text>
+    <text class="s" x="616" y="270">코드 · 설정 동결</text>
+
+    <rect class="node" x="404" y="186" width="180" height="90" rx="4"/>
+    <text class="t" x="420" y="214">I G0 감사</text>
+    <text class="s" x="420" y="236">prefix invariance</text>
+    <text class="s" x="420" y="253">현금 · 비용 · 재진입</text>
+    <text class="s" x="420" y="270">실패 시 즉시 중단</text>
+
+    <rect class="node" x="208" y="186" width="180" height="90" rx="4"/>
+    <text class="t" x="224" y="214">J Stage 1 (IS)</text>
+    <text class="s" x="224" y="236">Sharpe · MDD · placebo</text>
+    <text class="s" x="224" y="253">2배 비용 · jitter</text>
+    <text class="s" x="224" y="270">하나라도 실패면 기각</text>
+
+    <rect class="node-accent" x="0" y="186" width="192" height="90" rx="4"/>
+    <text class="t" x="16" y="214">K Stage 2 (OOS)</text>
+    <text class="s" x="16" y="236">승인 후 1회 봉인 해제</text>
+    <text class="s" x="16" y="253">DSR ≥ 0.95 · WFO ≥ 5/8</text>
+    <text class="s" x="16" y="270">사후 튜닝 금지</text>
+
+    <line class="arrow" x1="990" y1="231" x2="980" y2="231" marker-end="url(#ar)"/>
+    <line class="arrow" x1="794" y1="231" x2="784" y2="231" marker-end="url(#ar)"/>
+    <line class="arrow" x1="598" y1="231" x2="588" y2="231" marker-end="url(#ar)"/>
+    <line class="arrow" x1="402" y1="231" x2="392" y2="231" marker-end="url(#ar)"/>
+    <line class="arrow" x1="206" y1="231" x2="196" y2="231" marker-end="url(#ar)"/>
+    <line class="arrow" x1="96" y1="278" x2="96" y2="306" marker-end="url(#ar)"/>
+
+    <!-- Row 3 : L-Q -->
+    <text class="lane" x="0" y="330">실행 코어 · 공통 엔진</text>
+    <rect class="node" x="0" y="342" width="185" height="90" rx="4"/>
+    <text class="t" x="14" y="370">L 전략 정의 SSOT</text>
+    <text class="s" x="14" y="392">선언형 JSON 검증</text>
+    <text class="s" x="14" y="409">unknown key 거부</text>
+    <text class="s" x="14" y="426">RiskConfig 생성</text>
+
+    <rect class="node" x="203" y="342" width="185" height="90" rx="4"/>
+    <text class="t" x="217" y="370">M 레짐 판정</text>
+    <text class="s" x="217" y="392">MA200 추세 축</text>
+    <text class="s" x="217" y="409">변동성 · breadth_60</text>
+    <text class="s" x="217" y="426">신규 진입 허용 판정</text>
+
+    <rect class="node" x="406" y="342" width="185" height="90" rx="4"/>
+    <text class="t" x="420" y="370">N 유니버스 · 후보</text>
+    <text class="s" x="420" y="392">거래가능 · 유동성 선별</text>
+    <text class="s" x="420" y="409">후보 랭킹</text>
+    <text class="s" x="420" y="426">락아웃 · 예열 확인</text>
+
+    <rect class="node" x="609" y="342" width="185" height="90" rx="4"/>
+    <text class="t" x="623" y="370">O 진입 전략</text>
+    <text class="s" x="623" y="392">신규 가설은 CCI9 진입</text>
+    <text class="s" x="623" y="409">Exit &gt; Entry &gt; HOLD</text>
+    <text class="s" x="623" y="426">D 종가 판정</text>
+
+    <rect class="node" x="812" y="342" width="185" height="90" rx="4"/>
+    <text class="t" x="826" y="370">P 청산 2분리</text>
+    <text class="s" x="826" y="392">손실 청산: ATR 손절</text>
+    <text class="s" x="826" y="409">수익 청산: 트레일링</text>
+    <text class="s" x="826" y="426">CCI 청산 사용 금지</text>
+
+    <rect class="node" x="1015" y="342" width="185" height="90" rx="4"/>
+    <text class="t" x="1029" y="370">Q 리스크 · 사이징</text>
+    <text class="s" x="1029" y="392">9단계 한도 min 축소</text>
+    <text class="s" x="1029" y="409">ADTV 참여율 · 섹터</text>
+    <text class="s" x="1029" y="426">예수금 예약 후 승인</text>
+
+    <line class="arrow" x1="187" y1="387" x2="199" y2="387" marker-end="url(#ar)"/>
+    <line class="arrow" x1="390" y1="387" x2="402" y2="387" marker-end="url(#ar)"/>
+    <line class="arrow" x1="593" y1="387" x2="605" y2="387" marker-end="url(#ar)"/>
+    <line class="arrow" x1="796" y1="387" x2="808" y2="387" marker-end="url(#ar)"/>
+    <line class="arrow" x1="999" y1="387" x2="1011" y2="387" marker-end="url(#ar)"/>
+    <line class="arrow" x1="1107" y1="434" x2="1107" y2="462" marker-end="url(#ar)"/>
+
+    <!-- Row 4 : R-W (R-to-L) -->
+    <text class="lane" x="0" y="486">분기 · 상태 · 안전</text>
+    <rect class="node" x="1015" y="498" width="185" height="90" rx="4"/>
+    <text class="t" x="1029" y="526">R 포트폴리오</text>
+    <text class="s" x="1029" y="548">Fill 시만 상태 변경</text>
+    <text class="s" x="1029" y="565">현금 · 포지션 · PnL</text>
+    <text class="s" x="1029" y="582">cash ≥ 0 불변식</text>
+
+    <rect class="node" x="812" y="498" width="185" height="90" rx="4"/>
+    <text class="t" x="826" y="526">S 체결 · 비용</text>
+    <text class="s" x="826" y="548">D → D+1 open 체결</text>
+    <text class="s" x="826" y="565">비용 모델 · KRX 호가</text>
+    <text class="s" x="826" y="582">동일 봉 체결 금지</text>
+
+    <rect class="node" x="609" y="498" width="185" height="90" rx="4"/>
+    <text class="t" x="623" y="526">T 실행 분기</text>
+    <text class="s" x="623" y="548">백테스트 9단계 루프</text>
+    <text class="s" x="623" y="565">또는 라이브 어댑터</text>
+    <text class="s" x="623" y="582">같은 전략 코어 공유</text>
+
+    <rect class="node" x="406" y="498" width="185" height="90" rx="4"/>
+    <text class="t" x="420" y="526">U 라이브 러너</text>
+    <text class="s" x="420" y="548">마감 결정 → 큐 적재</text>
+    <text class="s" x="420" y="565">개장 매도 우선 집행</text>
+    <text class="s" x="420" y="582">장중 900초 동기화</text>
+
+    <rect class="node" x="203" y="498" width="185" height="90" rx="4"/>
+    <text class="t" x="217" y="526">V 주문 생명주기</text>
+    <text class="s" x="217" y="548">WAL PENDING 선기록</text>
+    <text class="s" x="217" y="565">멱등 검사 · 체결 반영</text>
+    <text class="s" x="217" y="582">손절 재호가 조건 검사</text>
+
+    <rect class="node" x="0" y="498" width="185" height="90" rx="4"/>
+    <text class="t" x="14" y="526">W 안전장치</text>
+    <text class="s" x="14" y="548">KillSwitch · Breaker</text>
+    <text class="s" x="14" y="565">Reconciler 대사</text>
+    <text class="s" x="14" y="582">불일치 시 매수 차단</text>
+
+    <line class="arrow" x1="1013" y1="543" x2="1001" y2="543" marker-end="url(#ar)"/>
+    <line class="arrow" x1="810" y1="543" x2="798" y2="543" marker-end="url(#ar)"/>
+    <line class="arrow" x1="607" y1="543" x2="595" y2="543" marker-end="url(#ar)"/>
+    <line class="arrow" x1="404" y1="543" x2="392" y2="543" marker-end="url(#ar)"/>
+    <line class="arrow" x1="201" y1="543" x2="189" y2="543" marker-end="url(#ar)"/>
+    <line class="arrow" x1="92" y1="590" x2="92" y2="618" marker-end="url(#ar)"/>
+
+    <!-- Row 5 : X-Z -->
+    <text class="lane" x="0" y="642">브로커 · 기록 · 피드백</text>
+    <rect class="node-accent" x="0" y="654" width="380" height="90" rx="4"/>
+    <text class="t" x="16" y="682">X 브로커 · KIS VTS</text>
+    <text class="s" x="16" y="704">지정가 강제 · 시장가 금지</text>
+    <text class="s" x="16" y="721">모의 계좌 경유 · PAPER_ONLY</text>
+    <text class="s" x="16" y="738">실전은 이중 게이트로 차단</text>
+
+    <rect class="node" x="410" y="654" width="380" height="90" rx="4"/>
+    <text class="t" x="426" y="682">Y 영속 · 관측</text>
+    <text class="s" x="426" y="704">OrderStore 장부 영속 · WAL</text>
+    <text class="s" x="426" y="721">텔레그램 알림 · 데몬 스케줄</text>
+    <text class="s" x="426" y="738">상태 파일 · 컨테이너 운영</text>
+
+    <rect class="node" x="820" y="654" width="380" height="90" rx="4"/>
+    <text class="t" x="836" y="682">Z 기록 · 품질 · 피드백</text>
+    <text class="s" x="836" y="704">실험 원장 n_trials · DEVLOG</text>
+    <text class="s" x="836" y="721">ruff · mypy · pytest 게이트</text>
+    <text class="s" x="836" y="738">결과는 새 가설(F)로 되돌아감</text>
+
+    <line class="arrow" x1="382" y1="699" x2="406" y2="699" marker-end="url(#ar)"/>
+    <line class="arrow" x1="792" y1="699" x2="816" y2="699" marker-end="url(#ar)"/>
+
+    <text class="note" x="0" y="788">백테스트와 라이브는 같은 전략 코어(SSOT)를 쓰되, 검증 통과 전에는 OOS를 열지 않고 운영은 모의투자(PAPER_ONLY)로 제한한다.</text>
+    <text class="note" x="0" y="810">실패 동작: 원장·봉인 유지, 신규 매수 차단, 상태 불일치 시 거래 중단. 성공한 단계만 다음 단계로 넘어간다.</text>
+    <text class="note" x="0" y="832">레거시 경계: src/backtest는 동결된 별도 엔진이며, V2 SSOT(trading_engine)와 통합하지 않는다.</text>
+  </svg></div></figure>
+  <p class="src">Sources: AGENT_GUIDELINES.md §P0; docs/research/data-collection-rule-20261220.md; docs/research/core-engine-architecture-spec-20261218.md; DEVLOG.md 2026-12-31</p>
+
+  <h2>검증 게이트 상세</h2>
+  <p class="cap">Step0부터 Stage 2까지 다섯 관문을 순서대로 통과해야 OOS를 한 번 열 수 있다. Stage 1 실패면 OOS는 미열람으로 봉인 유지된다.</p>
+  <figure><div class="fig02"><svg viewBox="0 0 1200 520" role="img" aria-label="검증 게이트 흐름">
+    <defs>
+      <marker id="ar" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L8,4.5 L0,9 z" fill="#111111"/></marker>
+      <marker id="ard" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L8,4.5 L0,9 z" fill="#B42318"/></marker>
+    </defs>
+
+    <!-- Step0 -->
+    <rect class="col" x="0" y="20" width="216" height="300" rx="4"/>
+    <text class="t" x="16" y="52">Step0 진단</text>
+    <text class="s" x="16" y="74">0-trial · IS 봉인</text>
+    <text class="n" x="16" y="104">전체 결합 신호만 유효</text>
+    <text class="n" x="16" y="126">부분집합 상한으로 GO 금지</text>
+    <text class="n" x="16" y="148">고정 호라이즌 수익 진단</text>
+    <text class="n" x="16" y="170">회전 비용 추정</text>
+    <text class="n" x="16" y="192">진입가 = 다음일 시가</text>
+    <text class="s" x="16" y="224">원장 기록 없음</text>
+    <text class="s" x="16" y="244">수익률 게이트 아님</text>
+
+    <!-- G0 -->
+    <rect class="col" x="246" y="20" width="216" height="300" rx="4"/>
+    <text class="t" x="262" y="52">G0 사전 감사</text>
+    <text class="s" x="262" y="74">Stage 1 진입 전</text>
+    <text class="n" x="262" y="104">prefix invariance</text>
+    <text class="s" x="262" y="126">절단 재실행 앞부분 일치</text>
+    <text class="n" x="262" y="148">cash ≥ 0 · 상태 무결성</text>
+    <text class="n" x="262" y="170">비용 이중계산 금지</text>
+    <text class="n" x="262" y="192">상호배타 · 재진입 간격</text>
+    <text class="s" x="262" y="224">실패 시 원장 미기록</text>
+    <text class="s" x="262" y="244">즉시 중단</text>
+
+    <!-- Stage1 -->
+    <rect class="col-a" x="492" y="20" width="216" height="300" rx="4"/>
+    <text class="t" x="508" y="52">Stage 1 · IS</text>
+    <text class="s" x="508" y="74">2016-04-01 ~ 2023-12-31</text>
+    <text class="n" x="508" y="104">Sharpe ≥ 0.50</text>
+    <text class="n" x="508" y="126">|MDD| ≤ 25%</text>
+    <text class="n" x="508" y="148">placebo 우위 통과</text>
+    <text class="n" x="508" y="170">2배 비용 순수익 &gt; 0</text>
+    <text class="n" x="508" y="192">파라미터 jitter 전건 양수</text>
+    <text class="n" x="508" y="214">블록 WFO 양성비율 ≥ 0.50</text>
+    <text class="n" x="508" y="236">잔여 알파 t ≥ 2.0 (5년+)</text>
+    <text class="s" x="508" y="268">하나라도 실패면 기각</text>
+
+    <!-- Stage2 -->
+    <rect class="col-a" x="738" y="20" width="216" height="300" rx="4"/>
+    <text class="t" x="754" y="52">Stage 2 · OOS</text>
+    <text class="s" x="754" y="74">사람 승인 후 1회</text>
+    <text class="n" x="754" y="104">DSR ≥ 0.95</text>
+    <text class="n" x="754" y="126">블록 WFO ≥ 5/8 (0.625)</text>
+    <text class="n" x="754" y="148">not_tested = []</text>
+    <text class="n" x="754" y="170">홀드아웃 2024-01-01+</text>
+    <text class="n" x="754" y="192">126일 블록 + 5일 purge</text>
+    <text class="s" x="754" y="224">fingerprint 동결 후 실행</text>
+    <text class="s" x="754" y="244">사후 튜닝 금지</text>
+
+    <!-- Outcome -->
+    <rect class="col" x="984" y="20" width="216" height="300" rx="4"/>
+    <text class="t" x="1000" y="52">판정 이후</text>
+    <text class="s" x="1000" y="74">원장에 누적 기록</text>
+    <text class="n" x="1000" y="104">experiment_ledger.jsonl</text>
+    <text class="n" x="1000" y="126">n_trials = 53 (현재)</text>
+    <text class="n" x="1000" y="148">재실행 포함 보수적 누적</text>
+    <text class="n" x="1000" y="170">PASS여도 PAPER_ONLY</text>
+    <text class="s" x="1000" y="202">DSR은 n_trials가 클수록</text>
+    <text class="s" x="1000" y="222">요구 Sharpe가 높아진다</text>
+    <text class="s" x="1000" y="252">기각된 가설 재등록 금지</text>
+
+    <line class="arrow" x1="218" y1="170" x2="242" y2="170" marker-end="url(#ar)"/>
+    <line class="arrow" x1="464" y1="170" x2="488" y2="170" marker-end="url(#ar)"/>
+    <line class="arrow" x1="710" y1="170" x2="734" y2="170" marker-end="url(#ar)"/>
+    <line class="arrow" x1="956" y1="170" x2="980" y2="170" marker-end="url(#ar)"/>
+
+    <!-- fail exits -->
+    <line x1="108" y1="322" x2="108" y2="356" stroke="#B42318" stroke-width="1.4" fill="none" marker-end="url(#ard)"/>
+    <line x1="354" y1="322" x2="354" y2="356" stroke="#B42318" stroke-width="1.4" fill="none" marker-end="url(#ard)"/>
+    <line x1="600" y1="322" x2="600" y2="356" stroke="#B42318" stroke-width="1.4" fill="none" marker-end="url(#ard)"/>
+    <line x1="846" y1="322" x2="846" y2="356" stroke="#B42318" stroke-width="1.4" fill="none" marker-end="url(#ard)"/>
+
+    <text class="fail" x="40"  y="380">후보 탈락</text>
+    <text class="fail" x="286" y="380">후보 탈락</text>
+    <text class="fail" x="520" y="380">기각 · OOS 봉인 유지</text>
+    <text class="fail" x="770" y="380">FAIL 수용 · paper-only</text>
+
+    <text class="note" x="0" y="424">핵심: OOS는 반복해서 열 수 없다. 대신 원장에 시행 횟수를 누적해 DSR이 다중 검정을 자동으로 할인한다.</text>
+    <text class="note" x="0" y="446">엔진 자체는 구간을 강제하지 않는다. 봉인은 연구 실행층의 fail-closed 검사(마지막 봉이 IS 종료 후면 중단)가 강제한다.</text>
+  </svg></div></figure>
+  <p class="src">Sources: docs/research/step0-g0-standard.md; docs/research/oos-policy-20261205.md; src/research/validation_v2.py; src/research/g0_checks.py</p>
+
+  <h2>라이브 1일 운영 타임라인</h2>
+  <p class="cap">마감 페이즈는 주문을 내지 않고 결정만 큐에 쌓는다. 개장 페이즈가 매도 우선으로 큐를 집행한다. 장중에는 체결 동기화만 한다.</p>
+  <figure><div class="fig03"><svg viewBox="0 0 1200 590" role="img" aria-label="라이브 1일 타임라인">
+    <defs>
+      <marker id="ar" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L8,4.5 L0,9 z" fill="#111111"/></marker>
+    </defs>
+
+    <!-- timeline axis -->
+    <line class="line" x1="30" y1="86" x2="1170" y2="86"/>
+    <circle class="dot" cx="110" cy="86" r="6"/>
+    <circle class="dot" cx="430" cy="86" r="6"/>
+    <circle class="dot" cx="760" cy="86" r="6"/>
+    <circle class="dot" cx="1060" cy="86" r="6"/>
+
+    <text class="tm" x="60"  y="66">09:00 ~ 09:10</text>
+    <text class="tm" x="340" y="66">09:10 ~ 15:45</text>
+    <text class="tm" x="670" y="66">16:20 ~ +8분</text>
+    <text class="tm" x="970" y="66">16:35 ~ 16:50</text>
+
+    <!-- 09:00 open -->
+    <rect class="box-a" x="10" y="110" width="250" height="250" rx="4"/>
+    <text class="t" x="26" y="140">개장 페이즈</text>
+    <text class="s" x="26" y="162">당일 1회 · 실패 시 300초 후 재시도</text>
+    <text class="n" x="26" y="192">1. KillSwitch · 잔고 확인</text>
+    <text class="n" x="26" y="214">2. 미체결 동기화 · 대사</text>
+    <text class="n" x="26" y="236">3. 갭 비상손절 생성</text>
+    <text class="n" x="26" y="258">4. 매도 우선 제출</text>
+    <text class="n" x="26" y="280">5. 매수 제출 (시가 가드)</text>
+    <text class="n" x="26" y="302">6. 사후 대사 · 알림</text>
+    <text class="s" x="26" y="332">시가 없으면 매수 차단</text>
+    <text class="s" x="26" y="352">상한가 · 갭 과열이면 차단</text>
+
+    <!-- intraday -->
+    <rect class="box" x="320" y="110" width="250" height="250" rx="4"/>
+    <text class="t" x="336" y="140">장중 동기화</text>
+    <text class="s" x="336" y="162">900초 간격 · 데몬 틱 우선순위</text>
+    <text class="n" x="336" y="192">1. 당일 주문 조회</text>
+    <text class="n" x="336" y="214">2. 체결 증분만 장부 반영</text>
+    <text class="n" x="336" y="236">3. 종결 주문 상태 불변</text>
+    <text class="n" x="336" y="258">4. 손절 재호가 조건 검사</text>
+    <text class="s" x="336" y="288">변경이 있을 때만 알림</text>
+    <text class="s" x="336" y="308">주문 제출 없음</text>
+    <text class="s" x="336" y="330">우선순위: 개장 &gt; 갱신 &gt; 마감 &gt; 장중</text>
+
+    <!-- refresh -->
+    <rect class="box" x="630" y="110" width="250" height="250" rx="4"/>
+    <text class="t" x="646" y="140">OHLCV 캐시 갱신</text>
+    <text class="s" x="646" y="162">확정봉만 · 원자 교체</text>
+    <text class="n" x="646" y="192">1. KRX 게이트 경유 조회</text>
+    <text class="n" x="646" y="214">2. 15:35 이후 확정봉만</text>
+    <text class="n" x="646" y="236">3. Lease Lock 900초</text>
+    <text class="n" x="646" y="258">4. fsync 후 replace</text>
+    <text class="n" x="646" y="280">5. SHA-256 manifest 기록</text>
+    <text class="s" x="646" y="310">벤치마크 102110 포함</text>
+    <text class="s" x="646" y="330">동시 실행 시 SKIPPED_LOCKED</text>
+
+    <!-- close -->
+    <rect class="box-a" x="940" y="110" width="250" height="250" rx="4"/>
+    <text class="t" x="956" y="140">마감 페이즈</text>
+    <text class="s" x="956" y="162">16:35 실행 · 결정시각 15:45</text>
+    <text class="n" x="956" y="192">1. 벤치마크 신선도 선검사</text>
+    <text class="n" x="956" y="214">2. 잔고 · 브레이커 · 대사</text>
+    <text class="n" x="956" y="236">3. 전 종목 신선도 게이트</text>
+    <text class="n" x="956" y="258">4. breadth_60 · 레짐 판정</text>
+    <text class="n" x="956" y="280">5. 배치 평가 → 큐 적재</text>
+    <text class="n" x="956" y="302">6. 알림</text>
+    <text class="s" x="956" y="332">주문 제출 없음 (큐만 쌓음)</text>
+    <text class="s" x="956" y="352">신선도 실패 시 KIS 호출 0회</text>
+
+    <line class="arrow" x1="264" y1="235" x2="314" y2="235" marker-end="url(#ar)"/>
+    <line class="arrow" x1="574" y1="235" x2="624" y2="235" marker-end="url(#ar)"/>
+    <line class="arrow" x1="884" y1="235" x2="934" y2="235" marker-end="url(#ar)"/>
+
+    <!-- loop back -->
+    <path class="arrow" d="M1065,362 L1065,420 L135,420 L135,368" marker-end="url(#ar)"/>
+    <text class="note" x="430" y="446">다음 거래일 개장 페이즈가 큐를 집행한다. 큐가 7일을 넘으면 폐기한다.</text>
+
+    <!-- safety strip -->
+    <text class="t" x="0" y="492" style="font-size:15px">주문 전 3중 게이트</text>
+    <text class="s" x="0" y="516">페이즈 게이트(KillSwitch · CircuitBreaker · Reconciler) → 제출 게이트(WAL PENDING 선기록 · 멱등 검사)</text>
+    <text class="s" x="0" y="538">→ 브로커(지정가 강제 · KIS 호출 간격). 실계좌 전환은 --allow-real + 화이트리스트를 모두 통과해야 하며,</text>
+    <text class="s" x="0" y="560">기본값은 빈 화이트리스트라 PAPER_ONLY로 닫혀 있다(fail-closed).</text>
+  </svg></div></figure>
+  <p class="src">Sources: scripts/run_live_trading.py; src/executor/live_open_phase.py; src/executor/live_close_phase.py; docker-compose.live.yml</p>
+
+  <h2>도형 · 표 대조</h2>
+  <p class="cap">아래 도형 3종의 단계 문자와 위 표의 단계 문자는 1:1로 대응한다. 도형은 텍스트 SVG로 내장했고, 표는 기계 검증으로 행 수를 셌다.</p>
+  <p class="note">A~E 준비·수집, F~K 검증·게이트, L~Q 실행 코어, R~W 분기·상태·안전, X~Z 브로커·기록·피드백. CCI 표기는 전 구간에서 같은 범위로 통일했다: 신규 가설 등록 요건으로서의 CCI9 진입 신호이며, 청산에서는 동결 레거시 cci_tuned 계열을 제외하고 사용하지 않는다. 원장 수치는 본문·도형·메타 모두 53행(n_trials=53)으로 통일했다. 도형은 base64 래스터가 아니라 텍스트 SVG로 내장해 라벨·분기·차단 경로를 문서 원문에서 바로 검증할 수 있다.</p>
+
+  <div class="foot">
+    근거 문서: AGENT_GUIDELINES.md, docs/research/data-collection-rule-20261220.md, docs/research/hypothesis-generation-rule-20261220.md, docs/research/oos-policy-20261205.md, docs/research/step0-g0-standard.md, docs/research/core-engine-architecture-spec-20261218.md, DEVLOG.md(2026-12-31).<br>
+    작성 기준 커밋 42c964b. 이 자료는 코드가 아니라 문서 시각자료이며 전략 파라미터를 바꾸지 않는다.
+  </div>
+</div>
+</body>
+</html>

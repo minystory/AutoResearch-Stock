@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from collections.abc import Set as AbstractSet
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import cast
 
@@ -34,6 +34,7 @@ from src.executor.order_store import OrderStore, StoredOrder, StoredOrderState
 from src.executor.stop_retry import cancel_and_reprice_sell
 
 logger = logging.getLogger("autoresearchstock.executor.v2_adapter")
+_KST = timezone(timedelta(hours=9))
 
 __all__ = [
     "OrderLifecycleMixin",
@@ -120,6 +121,8 @@ class OrderLifecycleMixin:
         filled_qty: int,
         fill_price: int,
         fill_date: date | None = None,
+        fee: int = 0,
+        tax: int = 0,
     ) -> None:
         stored = self._store.get_order(order_id)
         prev_filled = stored.filled_quantity if stored is not None else 0
@@ -152,7 +155,14 @@ class OrderLifecycleMixin:
                     entry_atr_pct=decision.entry_atr_pct,
                 )
             else:
-                self._store.record_sell_fill(decision.symbol, filled_qty=delta_qty)
+                self._store.record_sell_fill(
+                    decision.symbol,
+                    filled_qty=delta_qty,
+                    fill_price=fill_price,
+                    order_id=order_id,
+                    fee=fee,
+                    tax=tax,
+                )
 
         if side == Side.SELL and target_filled > 0:
             if decision.is_tp1_partial:
@@ -211,6 +221,16 @@ class OrderLifecycleMixin:
             entry_atr_pct=atr_val,
         )
 
+    @staticmethod
+    def _extract_broker_fill_price(b_ord: object, fallback_price: int) -> int:
+        avg_px = getattr(b_ord, "avg_fill_price", None)
+        if isinstance(avg_px, (int, float)) and not isinstance(avg_px, bool) and avg_px > 0:
+            return int(avg_px)
+        raw_px = getattr(b_ord, "price", None)
+        if isinstance(raw_px, (int, float)) and not isinstance(raw_px, bool) and raw_px > 0:
+            return int(raw_px)
+        return fallback_price
+
     async def sync_open_orders(self, *, as_of: date) -> int:
         """미결 주문(PENDING/SUBMITTED/PARTIAL)을 브로커 체결 내역과 사후 동기화한다."""
         open_orders = self._store.list_open_orders()
@@ -237,44 +257,80 @@ class OrderLifecycleMixin:
             "CANCELED": LiveOrderStatus.CANCELLED,
             "REJECTED": LiveOrderStatus.REJECTED,
         }
+        known_ids = {o.order_id for o in open_orders}
         for stored in open_orders:
             b_ord = broker_orders.get(stored.order_id)
+            effective_order_id = stored.order_id
+            # 타임아웃으로 odno 미바인딩(ambiguous) 주문은 유일 후보((code, side, qty))로만 복구
+            if b_ord is None and stored.meta.get("ambiguous"):
+                candidates = [
+                    (oid, bo)
+                    for oid, bo in broker_orders.items()
+                    if oid not in known_ids
+                    and str(getattr(bo, "code", "")) == stored.code
+                    and str(getattr(getattr(bo, "side", None), "value", getattr(bo, "side", "")))
+                    == stored.side.value
+                    and int(getattr(bo, "quantity", 0) or 0) == stored.quantity
+                    and self._store.get_order(oid) is None
+                ]
+                if len(candidates) == 1:
+                    matched_oid, b_ord = candidates[0]
+                    self._store.bind_broker_order(
+                        stored.order_id,
+                        broker_order_id=matched_oid,
+                        price=stored.price,
+                        state=StoredOrderState.SUBMITTED,
+                    )
+                    self._store.update_order_meta(matched_oid, {"ambiguous": False})
+                    known_ids.add(matched_oid)
+                    effective_order_id = matched_oid
+                    updated += 1
+                    logger.warning(
+                        "Recovered ambiguous order %s -> broker %s",
+                        stored.order_id,
+                        matched_oid,
+                    )
             if b_ord is not None:
                 b_status_obj = getattr(b_ord, "status", None)
                 raw_st = getattr(b_status_obj, "value", b_status_obj)
                 live_st = status_map.get(str(raw_st).upper(), LiveOrderStatus.PENDING)
                 filled_qty = int(getattr(b_ord, "filled_quantity", 0) or 0)
-                raw_px = getattr(b_ord, "price", None)
-                fill_px = int(raw_px) if raw_px is not None else (stored.price or 0)
+                fill_px = self._extract_broker_fill_price(b_ord, stored.price or 0)
                 dec = self._decision_from_stored_order(stored, as_of)
                 side = Side.BUY if stored.side == BrokerOrderSide.BUY else Side.SELL
                 prev_state = stored.state
                 prev_filled = stored.filled_quantity
                 self._apply_order_progress(
                     dec,
-                    order_id=stored.order_id,
+                    order_id=effective_order_id,
                     side=side,
                     status=live_st,
                     filled_qty=filled_qty,
                     fill_price=fill_px,
                     fill_date=as_of,
                 )
-                after = self._store.get_order(stored.order_id)
+                after = self._store.get_order(effective_order_id)
                 if after is not None and (
                     after.state != prev_state or after.filled_quantity != prev_filled
                 ):
                     updated += 1
-            elif stored.updated_at.date() < as_of:
-                term_state = (
-                    StoredOrderState.FAILED
-                    if stored.state == StoredOrderState.PENDING
-                    else StoredOrderState.CANCELLED
+            else:
+                updated_kst_date = (
+                    stored.updated_at.astimezone(_KST).date()
+                    if stored.updated_at.tzinfo is not None
+                    else stored.updated_at.date()
                 )
-                self._store.transition_order(stored.order_id, term_state)
-                updated += 1
+                if updated_kst_date < as_of:
+                    term_state = (
+                        StoredOrderState.FAILED
+                        if stored.state == StoredOrderState.PENDING
+                        else StoredOrderState.CANCELLED
+                    )
+                    self._store.transition_order(stored.order_id, term_state)
+                    updated += 1
         return updated
 
-    async def submit_decision(  # noqa: PLR0913
+    async def submit_decision(  # noqa: PLR0911, PLR0913
         self,
         decision: AdapterDecision,
         *,
@@ -321,6 +377,12 @@ class OrderLifecycleMixin:
         if outcome.status == LiveOrderStatus.SKIPPED_ZERO_QTY:
             self._store.transition_order(intent.order_id, StoredOrderState.CANCELLED)
             return outcome
+        if outcome.status == LiveOrderStatus.UNKNOWN:
+            # 전송 후 타임아웃/네트워크 오류: PENDING을 유지하고 중복 제출을 차단한다.
+            self._store.update_order_meta(intent.order_id, {"ambiguous": True})
+            if idem_key is not None and self._idempotency is not None:
+                self._idempotency.record(idem_key, intent.order_id)
+            return outcome
         if outcome.status == LiveOrderStatus.REJECTED:
             self._store.bind_broker_order(
                 intent.order_id,
@@ -364,6 +426,8 @@ class OrderLifecycleMixin:
                 filled_qty=filled_qty,
                 fill_price=fill_px,
                 fill_date=fill_date,
+                fee=int(outcome.fill.fee) if outcome.fill is not None else 0,
+                tax=int(outcome.fill.tax) if outcome.fill is not None else 0,
             )
 
         if sync_fill and outcome.status in (LiveOrderStatus.PENDING, LiveOrderStatus.PARTIAL):
@@ -381,8 +445,8 @@ class OrderLifecycleMixin:
             )
         return outcome
 
-    async def _lookup_broker_filled_qty(self, order_ids: AbstractSet[str]) -> dict[str, int]:
-        out: dict[str, int] = {}
+    async def _lookup_broker_orders(self, order_ids: AbstractSet[str]) -> dict[str, object]:
+        out: dict[str, object] = {}
         get_orders_fn = getattr(self._broker, "get_today_orders", None)
         if not callable(get_orders_fn):
             return out
@@ -390,9 +454,9 @@ class OrderLifecycleMixin:
             for b_ord in await get_orders_fn():
                 oid = str(getattr(b_ord, "order_id", ""))
                 if oid in order_ids:
-                    out[oid] = int(getattr(b_ord, "filled_quantity", 0) or 0)
+                    out[oid] = b_ord
         except Exception:
-            logger.exception("Failed to refresh broker filled quantities after reprice")
+            logger.exception("Failed to refresh broker orders after reprice")
         return out
 
     async def _finalize_stop_reprice(  # noqa: PLR0913
@@ -423,7 +487,13 @@ class OrderLifecycleMixin:
         )
         next_price = retry_res.last_price
         all_ids = set(retry_res.order_ids) | {cur_order_id, retry_res.final_order_id}
-        real_fills = await self._lookup_broker_filled_qty(all_ids)
+        broker_map = await self._lookup_broker_orders(all_ids)
+        real_fills = {
+            oid: int(getattr(bo, "filled_quantity", 0) or 0) for oid, bo in broker_map.items()
+        }
+        real_prices = {
+            oid: self._extract_broker_fill_price(bo, next_price) for oid, bo in broker_map.items()
+        }
         old_filled = max(cur_filled, real_fills.get(cur_order_id, cur_filled))
 
         cancelled_ids = list(retry_res.cancelled_order_ids)
@@ -432,6 +502,7 @@ class OrderLifecycleMixin:
             cid_filled = (
                 old_filled if cid == cur_order_id else real_fills.get(cid, 0)
             )
+            cid_price = real_prices.get(cid, cur_price if cid == cur_order_id else next_price)
             cumulative_cancelled_filled += cid_filled
             if self._store.get_order(cid) is None:
                 cid_qty = max(1, submitted_qty - (cumulative_cancelled_filled - cid_filled))
@@ -440,7 +511,7 @@ class OrderLifecycleMixin:
                     code=decision.symbol,
                     side=BrokerOrderSide.SELL,
                     quantity=cid_qty,
-                    price=next_price,
+                    price=cid_price,
                     state=StoredOrderState.SUBMITTED,
                     meta=self._decision_meta(decision),
                 )
@@ -450,7 +521,7 @@ class OrderLifecycleMixin:
                 side=side,
                 status=LiveOrderStatus.CANCELLED,
                 filled_qty=cid_filled,
-                fill_price=next_price,
+                fill_price=cid_price,
                 fill_date=fill_date,
             )
 
@@ -462,7 +533,7 @@ class OrderLifecycleMixin:
                     side=side,
                     status=LiveOrderStatus.CANCELLED,
                     filled_qty=old_filled,
-                    fill_price=next_price,
+                    fill_price=real_prices.get(cur_order_id, cur_price),
                     fill_date=fill_date,
                 )
             return retry_res.final_order_id, LiveOrderStatus.CANCELLED, next_price
@@ -475,13 +546,14 @@ class OrderLifecycleMixin:
         if retry_res.final_order_id != cur_order_id:
             new_order_id = retry_res.final_order_id
             reprice_qty = max(1, submitted_qty - cumulative_cancelled_filled)
+            new_price = real_prices.get(new_order_id, next_price)
             if self._store.get_order(new_order_id) is None:
                 self._store.create_order(
                     order_id=new_order_id,
                     code=decision.symbol,
                     side=BrokerOrderSide.SELL,
                     quantity=reprice_qty,
-                    price=next_price,
+                    price=new_price,
                     state=StoredOrderState.SUBMITTED,
                     meta=self._decision_meta(decision),
                 )
@@ -493,17 +565,17 @@ class OrderLifecycleMixin:
             elif new_filled > 0:
                 final_st, final_qty = LiveOrderStatus.PARTIAL, new_filled
             else:
-                return new_order_id, LiveOrderStatus.PENDING, next_price
+                return new_order_id, LiveOrderStatus.PENDING, new_price
             self._apply_order_progress(
                 decision,
                 order_id=new_order_id,
                 side=side,
                 status=final_st,
                 filled_qty=final_qty,
-                fill_price=next_price,
+                fill_price=new_price,
                 fill_date=fill_date,
             )
-            return new_order_id, final_st, next_price
+            return new_order_id, final_st, new_price
 
         if term_st is not None or retry_res.filled:
             final_st = term_st if term_st is not None else LiveOrderStatus.FILLED
@@ -514,7 +586,7 @@ class OrderLifecycleMixin:
                 side=side,
                 status=final_st,
                 filled_qty=final_qty,
-                fill_price=next_price,
+                fill_price=real_prices.get(cur_order_id, cur_price),
                 fill_date=fill_date,
             )
             return cur_order_id, final_st, next_price
@@ -573,6 +645,8 @@ class OrderLifecycleMixin:
                 filled_qty=cur_filled,
                 fill_price=cur_price,
                 fill_date=fill_date,
+                fee=int(fill.fee) if fill is not None else 0,
+                tax=int(fill.tax) if fill is not None else 0,
             )
             if st in (
                 LiveOrderStatus.FILLED,

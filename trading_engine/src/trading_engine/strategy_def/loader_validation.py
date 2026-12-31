@@ -10,6 +10,7 @@ from trading_engine.strategy_def.schemas import (
 )
 
 __all__ = [
+    "LEGACY_FROZEN_STRATEGY_IDS",
     "_HIGH_252_WARMUP_BARS",
     "_MA120_WARMUP_BARS",
     "_MAX_REBALANCE_COST_BUFFER",
@@ -28,8 +29,17 @@ __all__ = [
     "_validate_tp1_and_trail",
     "_validate_universe",
     "_validate_universe_v2_guards",
+    "validate_live_execution_guards",
     "validate_strategy_definition",
 ]
+
+# P0-10 동결 레거시 예외 전략 ID(실전 기동 차단 대상, 연구 비교 보존용).
+LEGACY_FROZEN_STRATEGY_IDS: frozenset[str] = frozenset(
+    {
+        "cci_tuned_fr_b60_defensive",
+        "cci_tuned_fr_b60_tp1_trail",
+    }
+)
 
 _MIN_HISTORY_BARS = 20
 
@@ -196,7 +206,35 @@ def _validate_exit_profit(ex: TrendExitDefinition) -> None:
         raise ValueError("exit.tp1_trigger_pct는 (0, 1) 범위여야 합니다.")
 
 
-def validate_strategy_definition(defn: StrategyDefinition) -> None:
+def validate_live_execution_guards(defn: StrategyDefinition) -> None:
+    """실전/페이퍼 기동 시 실행 가드 및 비-CCI 기계적 청산(P0-10) 활성화를 강제한다."""
+    if defn.strategy_id in LEGACY_FROZEN_STRATEGY_IDS:
+        raise ValueError(
+            f"동결 레거시 전략({defn.strategy_id})은 실전/페이퍼 라이브 기동이 금지됩니다."
+        )
+    e = defn.execution
+    missing: list[str] = []
+    if not e.block_limit_down_sell:
+        missing.append("execution.block_limit_down_sell=true")
+    if not e.block_zero_volume:
+        missing.append("execution.block_zero_volume=true")
+    if not e.round_to_krx_tick:
+        missing.append("execution.round_to_krx_tick=true")
+    if defn.strategy_kind not in ("breakout", "quality_uptrend_rebalance") and (
+        not defn.exit.use_trend_exit
+    ):
+        missing.append("exit.use_trend_exit=true")
+    if missing:
+        raise ValueError(
+            f"전략({defn.strategy_id})의 실전 안전 가드가 비활성 상태입니다: {', '.join(missing)}"
+        )
+
+
+def validate_strategy_definition(
+    defn: StrategyDefinition,
+    *,
+    strict_live_guards: bool = False,
+) -> None:
     """교차 제약 조건을 검증하고 위반 시 ValueError를 발생시킨다."""
     _validate_universe(defn)
     if defn.ranking.max_candidates is not None and defn.ranking.max_candidates < 1:
@@ -206,6 +244,8 @@ def validate_strategy_definition(defn: StrategyDefinition) -> None:
     _validate_breakout_and_rebalance(defn)
     _validate_execution(defn)
     _validate_exit(defn)
+    if strict_live_guards:
+        validate_live_execution_guards(defn)
 
 
 def _validate_cci_tuning(defn: StrategyDefinition) -> None:

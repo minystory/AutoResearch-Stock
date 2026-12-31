@@ -44,6 +44,7 @@ class AccountState:
     daily_pnl: int            # realized P&L today (negative = loss)
     total_realized_loss: int  # cumulative realized P&L (negative = loss)
     unrealized_pnl: int = 0   # intraday unrealized P&L (negative = loss)
+    total_capital: int | None = None  # 누적 손실 한도 분모(미지정 시 capital 사용)
 
     @property
     def total_daily_pnl(self) -> int:
@@ -165,9 +166,10 @@ class CircuitBreaker:
             HaltingReason if any trigger fires, HaltingReason.NONE if safe.
         """
         # 심각도 순서(Tier 3 → 동기화 실패 → 일일 손실)로 판정해 강등을 방지한다.
-        # 1. 누적 실현손실 > 5% of capital (Tier 3)
-        max_loss = account.capital * self.total_loss_limit_pct
-        if account.total_realized_loss <= -max_loss:
+        # 1. 누적 실현손실 > 5% of total_capital (Tier 3)
+        total_base = account.total_capital if account.total_capital is not None else account.capital
+        max_loss = total_base * self.total_loss_limit_pct
+        if total_base > 0 and account.total_realized_loss <= -max_loss:
             return HaltingReason.TOTAL_LOSS_LIMIT
 
         # 2. Balance sync failure streak

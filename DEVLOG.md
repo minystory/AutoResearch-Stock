@@ -2,6 +2,67 @@
 
 ---
 
+## [2026-12-31] 작업자: AI Agent — A to Z 보고서 재구성: A~Z 표를 최상단 배치 + 도형 3종 base64 제거·텍스트 SVG 인라인 내장
+
+### 변경 파일
+- `docs/consulting/visuals/report.html` — 48KB 단일 파일. 리드·메타 직후에 A~Z 26단계 표를 먼저 배치하고, 도형 3종은 도형 HTML에서 추출한 SVG를 인라인 내장(약 997KB→48KB). 표·도형 라벨 모두 HTML 원문 텍스트로 검증 가능
+- `docs/consulting/visuals/_report_template.html` — SVG 자리표시자·fig CSS 반영분을 빌드 소스로 유지
+
+### 변경 내용
+- 반복 지적된 "표 누락"은 대용량 base64 블롭이 리뷰 추출을 끊는 문제로 판단해, 표를 문서 맨 앞으로 이동하고 base64를 제거해 해소
+- 메타 문구 정비: `실험 원장 53행(n_trials=53)`으로 확정 표기(잠정 표현 제거), CCI9 범위·P0-10/P0-11·PAPER_ONLY·OOS 봉인 유지 명시
+
+### 검증 방법
+- 기계 검증: 48,699 bytes, 단계 행 26, 문자 A~Z 순서 일치, base64 0건, 인라인 SVG 3건, 표가 도형보다 앞, `</html>` 종료, `정비 시점` 문구 0건
+- Chrome headless 1280×5200 렌더링 육안 확인: 표 26행 정상 표시 후 도형 3종 정상 표시, 잘림 없음
+
+---
+
+## [2026-12-31] 작업자: AI Agent — A to Z 보고서 단일 HTML 파일화 (도형 3종 base64 내장 복귀, 이미지 깨짐 해소)
+
+### 변경 파일
+- `docs/consulting/visuals/report.html` — 도형 3종을 다시 base64로 내장해 단일 파일 하나로 완성(본문·A~Z 표·도형 전부 포함). 상대경로 참조는 파일을 따로 열면 이미지가 깨져 단일 파일 요구에 맞춰 교체. 편집 소스 `_report_template.html`은 상대경로 참조 유지
+
+### 검증 방법
+- `report.html`만 단독 폴더에 복사해 브라우저 렌더링 확인: 첫 도형 정상 표시, 본문 26행·정상 종료 유지
+
+---
+
+## [2026-12-31] 작업자: AI Agent — A to Z 시각자료 리뷰 지적 정비 (base64 내장 제거·원장 수치 동기화·CCI 범위 명시)
+
+### 변경 파일
+- `docs/consulting/visuals/report.html` — 도형 3종을 base64 내장에서 상대경로 PNG 참조로 교체(995KB→24KB). 리뷰 추출 과정에서 본문이 잘려 보이는 문제 해소
+- `docs/consulting/visuals/_report_template.html` — 리드 문구 CCI 범위 구분(신규 가설 H-026+ 등록 요건 vs 전체 전략 진입 축 아님, Step0 탈락 가능, P0-10 청산 미사용, 동결 레거시 cci_tuned 예외), 메타에 원장 53행·OOS 봉인·PAPER_ONLY 동기화 명시, 말미에 도형·표 대조 절 추가
+- `docs/consulting/visuals/01_workflow_overview.html`·`.png` — E·O 노드 CCI 문구를 본문과 통일하고 재렌더링
+
+### 검증 (지적 사항별)
+- 잘림 주장 검증: 정비 전 파일은 26행 존재·정상 종료·`n_trials=39` 없음·마크다운 잔재 0건을 기계 확인. 잘림은 989KB 단일 파일 리뷰 추출의 중간 생략이 원인으로 판단해 참조 방식으로 교체
+- 원장 실측: `experiment_ledger.jsonl` 53행, 최종 행 `n_trials=53` 확인. 본문·도형·메타 전부 53으로 일치
+- 기계 검증(정비 후): 단계 행 26·문자 A~Z 순서 일치, base64 0건, PNG 3건 참조·존재, `n_trials=39` 없음, `####`·`---` 잔재 0건, `</html>` 종료 확인. 도형 01·보고서 상단 재렌더링 육안 확인
+
+---
+
+## [2026-12-31] 작업자: AI Agent — A to Z 파이프라인 HTML 시각자료 제작 (전체 워크플로우·검증 게이트·라이브 타임라인 도형 + 26단계 상세 보고서)
+
+### 변경 파일
+- `docs/consulting/visuals/01_workflow_overview.html`·`.png` — 전체 워크플로우 도형 차트(A 승인부터 Z 기록·피드백까지 26단계 snake 흐름)
+- `docs/consulting/visuals/02_validation_gates.html`·`.png` — Step0→G0→Stage 1→Stage 2→원장 게이트 상세와 실패 출구
+- `docs/consulting/visuals/03_live_daily_timeline.html`·`.png` — 라이브 1일 타임라인(개장 집행·장중 동기화·캐시 갱신·마감 결정)과 주문 전 3중 게이트
+- `docs/consulting/visuals/report.html` — 도형 3종(base64 내장)과 A~Z 단계별 아키텍처·기능·규칙 표를 담은 자립형 보고서. 소스 템플릿 `_report_template.html`, 요약 `report.md` 동반
+
+### 변경 내용
+- research-visuals 스킬 규칙대로 외부 URL 없는 인라인 CSS/SVG HTML을 작성하고 Chrome headless 2배율로 PNG 렌더링 후 전수 육안 검증
+- 근거: `AGENT_GUIDELINES.md` §P0, 데이터 수집·가설 생성 규칙(ADR-038·039), OOS 정책, Step0/G0 표준, 코어 엔진 명세, 라이브 실행 코드(`run_live_trading.py`·`live_open/close_phase.py` 등) 및 DEVLOG 모듈화 Stage 1~3(HEAD `42c964b`)
+
+### 변경하지 않은 항목
+- 전략 로직·파라미터·코드 전부 무변경. 보호 경로·`experiment_ledger.jsonl` 0줄 변경, `OOS(2024+)` 성과 미열람, `PAPER_ONLY` 유지
+
+### 검증 방법
+- PNG 3종 육안 확인(표기·화살표 방향·숫자·잘림), 01 도형 A~Z 26단계 정합 수정 후 재렌더링, 03 하단 문장 줄바꿈 수정 후 재렌더링
+- `report.html` 기계 검증: 토큰 잔존 0건, base64 이미지 3건, 단계 문자 26행 확인
+
+---
+
 ## [2026-12-31] 작업자: AI Agent — Stage 1·2 리뷰 MINOR 6건 수정 (KRX 폴백 범위·__all__·공개 매퍼·facade import·DEVLOG 줄 수)
 
 ### 변경 파일

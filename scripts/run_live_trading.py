@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -24,7 +25,10 @@ if str(_TE_SRC) not in sys.path:
     sys.path.insert(0, str(_TE_SRC))
 
 from trading_engine.execution.live_bridge import LiveExecutionBridge  # noqa: E402
-from trading_engine.strategy_def.loader import load_strategy_definition  # noqa: E402
+from trading_engine.strategy_def.loader import (  # noqa: E402
+    load_strategy_definition,
+    validate_strategy_definition,
+)
 
 from src.broker.kis.factory import create_kis_broker  # noqa: E402
 from src.collector.kis_gate import KisCallGate  # noqa: E402
@@ -55,6 +59,7 @@ _CLOSE_WINDOW = (time(16, 35), time(16, 50))
 _INTRADAY_SYNC_INTERVAL_SECONDS = 900.0
 _REFRESH_RETRY_COOLDOWN_SECONDS = 300.0
 _PHASE_RETRY_COOLDOWN_SECONDS = 300.0
+_DAEMON_ERROR_ALERT_COOLDOWN_SECONDS = 300.0
 _DAEMON_POLL_SECONDS = 30.0
 _PAPER_MIN_INTERVAL = 1.1
 _REAL_MIN_INTERVAL = 0.35
@@ -76,6 +81,41 @@ def _resolve_benchmark(args: object) -> str:
     """CLI 인자 객체에서 기준 벤치마크 종목코드를 안전하게 추출한다."""
     raw = getattr(args, "benchmark", _DEFAULT_BENCHMARK_SYMBOL)
     return str(raw).strip() or _DEFAULT_BENCHMARK_SYMBOL
+
+
+def _account_fingerprint(account_type: str, account_number: str) -> str:
+    """계좌 유형·번호 조합의 비가역 해시(16자)를 반환한다(P0-A 원문 비노출)."""
+    norm_type = account_type.strip().lower() or "paper"
+    cleaned_acct = account_number.replace("-", "").strip()
+    digest = hashlib.sha256(f"{norm_type}:{cleaned_acct}".encode()).hexdigest()
+    return digest[:16]
+
+
+def _resolve_account_state_dir(
+    base_state_dir: Path,
+    account_type: str,
+    account_number: str,
+) -> tuple[Path, str]:
+    """계좌 유형·해시별 격리 상태 디렉터리와 계좌 지문을 반환한다."""
+    norm_type = account_type.strip().lower() or "paper"
+    fp = _account_fingerprint(norm_type, account_number)
+    return base_state_dir / f"{norm_type}-{fp[:8]}", fp
+
+
+def _write_heartbeat(heartbeat_path: Path, now_kst: datetime, mode: str) -> None:
+    """헬스체크용 데몬 하트비트 파일을 원자적으로 갱신한다."""
+    try:
+        heartbeat_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = heartbeat_path.with_name(f".{heartbeat_path.name}.{os.getpid()}.tmp")
+        payload = {
+            "ts": now_kst.isoformat(),
+            "mode": mode,
+            "pid": os.getpid(),
+        }
+        tmp.write_text(json.dumps(payload), encoding="utf-8")
+        tmp.replace(heartbeat_path)
+    except OSError:
+        logger.warning("Failed to write daemon heartbeat: %s", heartbeat_path)
 
 
 def _resolve_kis_runtime(
@@ -174,9 +214,14 @@ def _build_runner(
     args: argparse.Namespace,
 ) -> tuple[LiveDailyRunner, Reconciler, OrderStore, TelegramNotifier, object]:
     defn = load_strategy_definition(args.config)
-    state_dir: Path = args.state_dir
-    state_dir.mkdir(parents=True, exist_ok=True)
+    # 실전/페이퍼 기동 시 레거시 비활성 실행가드·CCI 청산 설정을 fail-closed 차단한다.
+    validate_strategy_definition(defn, strict_live_guards=True)
+    base_state_dir: Path = args.state_dir
+    base_state_dir.mkdir(parents=True, exist_ok=True)
     acct_type = os.getenv("KIS_ACCOUNT_TYPE", "paper")
+    acct_num = os.getenv("KIS_ACCOUNT_NUMBER", "")
+    state_dir, acct_fp = _resolve_account_state_dir(base_state_dir, acct_type, acct_num)
+    state_dir.mkdir(parents=True, exist_ok=True)
     gate_path, token_cache_path, min_interval = _resolve_kis_runtime(acct_type, state_dir)
     gate = KisCallGate(state_path=gate_path, min_interval=min_interval)
     broker = create_kis_broker(
@@ -186,7 +231,12 @@ def _build_runner(
     )
     notifier = TelegramNotifier()
     order_store = OrderStore(state_dir / "orders.db")
-    kill_switch = KillSwitch(flag_path=state_dir / ".halt_trading", notifier=notifier)
+    order_store.verify_or_bind_account_fingerprint(acct_fp)
+    kill_switch = KillSwitch(
+        flag_path=state_dir / ".halt_trading",
+        extra_flag_paths=(base_state_dir / ".halt_trading",),
+        notifier=notifier,
+    )
     breaker = CircuitBreaker(state_path=state_dir / "circuit_breaker.json")
     idempotency = IdempotencyGuard(db_path=state_dir / "idempotency.db", fail_closed=True)
     bridge = LiveExecutionBridge.from_definition(broker, defn)
@@ -387,6 +437,32 @@ async def _maybe_refresh_ohlcv(  # noqa: PLR0913
         order_store.set_runtime_state(attempt_key, finished_at.isoformat())
 
 
+def _maybe_alert_missed_window(
+    phase: str,
+    window_end: time,
+    order_store: OrderStore,
+    notifier: Callable[[str], bool],
+    now_kst: datetime,
+) -> None:
+    """거래일 페이즈 시간창 종료 후 미완료 상태면 당일 1회 missed 경보를 발송한다."""
+    today = now_kst.date()
+    if not is_krx_trading_day(today):
+        return
+    cur_t = now_kst.timetz().replace(tzinfo=None)
+    if cur_t < window_end:
+        return
+    today_str = today.isoformat()
+    done_key = f"daemon_last_{phase}_date"
+    missed_key = f"daemon_{phase}_missed_date"
+    if (
+        order_store.get_runtime_state(done_key) != today_str
+        and order_store.get_runtime_state(missed_key) != today_str
+    ):
+        order_store.set_runtime_state(missed_key, today_str)
+        logger.error("Daemon %s phase window missed on %s", phase, today_str)
+        notifier(f"[DAEMON ALERT] {phase} missed {today_str}: 시간창 내 미완료")
+
+
 async def _daemon_tick(  # noqa: PLR0913
     runner: LiveDailyRunner,
     order_store: OrderStore,
@@ -397,8 +473,12 @@ async def _daemon_tick(  # noqa: PLR0913
     refresh_delay_minutes: int = 0,
     freshness_check: Callable[[date], bool] | None = None,
     monotonic_fn: Callable[[], float] | None = None,
+    heartbeat_path: Path | None = None,
 ) -> None:
-    """데몬 단일 틱: 예외 격리·쿨다운 재시도, 성공/휴장 시에만 일자 마커 영속 저장."""
+    """데몬 단일 틱: 하트비트 갱신·예외 격리·쿨다운 재시도·미스 경보."""
+    if heartbeat_path is not None:
+        mode = os.getenv("KIS_ACCOUNT_TYPE", "paper").strip().lower() or "paper"
+        _write_heartbeat(heartbeat_path, now_kst, mode)
     today = now_kst.date()
     today_str = today.isoformat()
     cur_t = now_kst.timetz().replace(tzinfo=None)
@@ -445,6 +525,9 @@ async def _daemon_tick(  # noqa: PLR0913
     elif is_krx_trading_day(today) and _OPEN_WINDOW[1] <= cur_t < _INTRADAY_SYNC_END:
         await _maybe_sync_intraday(runner, order_store, notifier, now_kst)
 
+    _maybe_alert_missed_window("open", _OPEN_WINDOW[1], order_store, notifier, now_kst)
+    _maybe_alert_missed_window("close", _CLOSE_WINDOW[1], order_store, notifier, now_kst)
+
 
 async def _run_daemon(  # noqa: PLR0913
     runner: LiveDailyRunner,
@@ -454,6 +537,7 @@ async def _run_daemon(  # noqa: PLR0913
     refresh_fn: Callable[[date], Awaitable[bool]] | None = None,
     refresh_delay_minutes: int = 0,
     freshness_check: Callable[[date], bool] | None = None,
+    heartbeat_path: Path | None = None,
 ) -> None:
     mode = os.getenv("KIS_ACCOUNT_TYPE", "paper").strip().lower() or "paper"
     ref_state = "on" if refresh_fn is not None else "off"
@@ -467,16 +551,25 @@ async def _run_daemon(  # noqa: PLR0913
         f"[DAEMON START] V2 {mode} 워커 시작 "
         f"(KST 09:00 집행 / 16:35 평가, auto_refresh={ref_state})"
     )
+    last_err_alert_mono = 0.0
     while True:
-        await _daemon_tick(
-            runner,
-            order_store,
-            notifier,
-            datetime.now(KST),
-            refresh_fn=refresh_fn,
-            refresh_delay_minutes=refresh_delay_minutes,
-            freshness_check=freshness_check,
-        )
+        try:
+            await _daemon_tick(
+                runner,
+                order_store,
+                notifier,
+                datetime.now(KST),
+                refresh_fn=refresh_fn,
+                refresh_delay_minutes=refresh_delay_minutes,
+                freshness_check=freshness_check,
+                heartbeat_path=heartbeat_path,
+            )
+        except Exception as exc:
+            logger.exception("Unhandled daemon tick error")
+            now_mono = time_mod.monotonic()
+            if (now_mono - last_err_alert_mono) >= _DAEMON_ERROR_ALERT_COOLDOWN_SECONDS:
+                last_err_alert_mono = now_mono
+                notifier(f"[DAEMON ERROR] tick: {type(exc).__name__}")
         await asyncio.sleep(_DAEMON_POLL_SECONDS)
 
 
@@ -542,6 +635,7 @@ async def _async_main(args: argparse.Namespace) -> int:
                 refresh_fn=refresh_fn,
                 refresh_delay_minutes=refresh_delay,
                 freshness_check=freshness_check,
+                heartbeat_path=args.state_dir / "heartbeat.json",
             )
     finally:
         close_fn = getattr(broker, "close", None)

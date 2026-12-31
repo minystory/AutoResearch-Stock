@@ -26,6 +26,7 @@ def create_kis_broker(
     *,
     gate: KisCallGate | None = None,
     token_cache_path: Path | None = None,
+    preserve_memory_on_empty: bool = False,
 ) -> KISBroker:
     """Create a KISBroker configured from application settings.
 
@@ -68,6 +69,7 @@ def create_kis_broker(
         account_type=account_type,
         gate=gate,
         token_cache_path=token_cache_path,
+        preserve_memory_on_empty=preserve_memory_on_empty,
     )
 
     logger.info(

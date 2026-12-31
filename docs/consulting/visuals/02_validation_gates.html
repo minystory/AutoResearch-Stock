@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>검증 게이트</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; background:#FFFFFF; color:#111111; font-family:"Malgun Gothic","Noto Sans KR",sans-serif; }
+  .wrap { width:1280px; margin:0 auto; padding:34px 40px 28px; }
+  h1 { font-size:26px; font-weight:700; margin:0 0 8px; letter-spacing:-0.02em; }
+  .sub { font-size:14px; color:#575B5F; margin:0 0 20px; }
+  svg { display:block; width:1200px; height:auto; }
+  .col { fill:#FFFFFF; stroke:#D8DCE0; stroke-width:1.2; }
+  .col-a { fill:#FFFFFF; stroke:#2456C8; stroke-width:1.6; }
+  .t { font-size:17px; font-weight:700; fill:#111111; }
+  .s { font-size:12.5px; fill:#575B5F; }
+  .n { font-size:13px; fill:#111111; font-variant-numeric:tabular-nums; }
+  .arrow { stroke:#111111; stroke-width:1.6; fill:none; }
+  .fail { font-size:12.5px; font-weight:700; fill:#B42318; }
+  .note { font-size:12.5px; fill:#575B5F; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>검증은 다섯 관문을 순서대로 통과해야 OOS를 한 번 열 수 있다</h1>
+  <p class="sub">각 관문은 실패 시 이후 단계를 열지 않는다. Stage 1 실패면 OOS 구간은 미열람 상태로 봉인 유지된다.</p>
+
+  <svg viewBox="0 0 1200 520" role="img" aria-label="검증 게이트 흐름">
+    <defs>
+      <marker id="ar" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L8,4.5 L0,9 z" fill="#111111"/></marker>
+      <marker id="ard" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L8,4.5 L0,9 z" fill="#B42318"/></marker>
+    </defs>
+
+    <!-- Step0 -->
+    <rect class="col" x="0" y="20" width="216" height="300" rx="4"/>
+    <text class="t" x="16" y="52">Step0 진단</text>
+    <text class="s" x="16" y="74">0-trial · IS 봉인</text>
+    <text class="n" x="16" y="104">전체 결합 신호만 유효</text>
+    <text class="n" x="16" y="126">부분집합 상한으로 GO 금지</text>
+    <text class="n" x="16" y="148">고정 호라이즌 수익 진단</text>
+    <text class="n" x="16" y="170">회전 비용 추정</text>
+    <text class="n" x="16" y="192">진입가 = 다음일 시가</text>
+    <text class="s" x="16" y="224">원장 기록 없음</text>
+    <text class="s" x="16" y="244">수익률 게이트 아님</text>
+
+    <!-- G0 -->
+    <rect class="col" x="246" y="20" width="216" height="300" rx="4"/>
+    <text class="t" x="262" y="52">G0 사전 감사</text>
+    <text class="s" x="262" y="74">Stage 1 진입 전</text>
+    <text class="n" x="262" y="104">prefix invariance</text>
+    <text class="s" x="262" y="126">절단 재실행 앞부분 일치</text>
+    <text class="n" x="262" y="148">cash ≥ 0 · 상태 무결성</text>
+    <text class="n" x="262" y="170">비용 이중계산 금지</text>
+    <text class="n" x="262" y="192">상호배타 · 재진입 간격</text>
+    <text class="s" x="262" y="224">실패 시 원장 미기록</text>
+    <text class="s" x="262" y="244">즉시 중단</text>
+
+    <!-- Stage1 -->
+    <rect class="col-a" x="492" y="20" width="216" height="300" rx="4"/>
+    <text class="t" x="508" y="52">Stage 1 · IS</text>
+    <text class="s" x="508" y="74">2016-04-01 ~ 2023-12-31</text>
+    <text class="n" x="508" y="104">Sharpe ≥ 0.50</text>
+    <text class="n" x="508" y="126">|MDD| ≤ 25%</text>
+    <text class="n" x="508" y="148">placebo 우위 통과</text>
+    <text class="n" x="508" y="170">2배 비용 순수익 &gt; 0</text>
+    <text class="n" x="508" y="192">파라미터 jitter 전건 양수</text>
+    <text class="n" x="508" y="214">블록 WFO 양성비율 ≥ 0.50</text>
+    <text class="n" x="508" y="236">잔여 알파 t ≥ 2.0 (5년+)</text>
+    <text class="s" x="508" y="268">하나라도 실패면 기각</text>
+
+    <!-- Stage2 -->
+    <rect class="col-a" x="738" y="20" width="216" height="300" rx="4"/>
+    <text class="t" x="754" y="52">Stage 2 · OOS</text>
+    <text class="s" x="754" y="74">사람 승인 후 1회</text>
+    <text class="n" x="754" y="104">DSR ≥ 0.95</text>
+    <text class="n" x="754" y="126">블록 WFO ≥ 5/8 (0.625)</text>
+    <text class="n" x="754" y="148">not_tested = []</text>
+    <text class="n" x="754" y="170">홀드아웃 2024-01-01+</text>
+    <text class="n" x="754" y="192">126일 블록 + 5일 purge</text>
+    <text class="s" x="754" y="224">fingerprint 동결 후 실행</text>
+    <text class="s" x="754" y="244">사후 튜닝 금지</text>
+
+    <!-- Outcome -->
+    <rect class="col" x="984" y="20" width="216" height="300" rx="4"/>
+    <text class="t" x="1000" y="52">판정 이후</text>
+    <text class="s" x="1000" y="74">원장에 누적 기록</text>
+    <text class="n" x="1000" y="104">experiment_ledger.jsonl</text>
+    <text class="n" x="1000" y="126">n_trials = 53 (현재)</text>
+    <text class="n" x="1000" y="148">재실행 포함 보수적 누적</text>
+    <text class="n" x="1000" y="170">PASS여도 PAPER_ONLY</text>
+    <text class="s" x="1000" y="202">DSR은 n_trials가 클수록</text>
+    <text class="s" x="1000" y="222">요구 Sharpe가 높아진다</text>
+    <text class="s" x="1000" y="252">기각된 가설 재등록 금지</text>
+
+    <line class="arrow" x1="218" y1="170" x2="242" y2="170" marker-end="url(#ar)"/>
+    <line class="arrow" x1="464" y1="170" x2="488" y2="170" marker-end="url(#ar)"/>
+    <line class="arrow" x1="710" y1="170" x2="734" y2="170" marker-end="url(#ar)"/>
+    <line class="arrow" x1="956" y1="170" x2="980" y2="170" marker-end="url(#ar)"/>
+
+    <!-- fail exits -->
+    <line x1="108" y1="322" x2="108" y2="356" stroke="#B42318" stroke-width="1.4" fill="none" marker-end="url(#ard)"/>
+    <line x1="354" y1="322" x2="354" y2="356" stroke="#B42318" stroke-width="1.4" fill="none" marker-end="url(#ard)"/>
+    <line x1="600" y1="322" x2="600" y2="356" stroke="#B42318" stroke-width="1.4" fill="none" marker-end="url(#ard)"/>
+    <line x1="846" y1="322" x2="846" y2="356" stroke="#B42318" stroke-width="1.4" fill="none" marker-end="url(#ard)"/>
+
+    <text class="fail" x="40"  y="380">후보 탈락</text>
+    <text class="fail" x="286" y="380">후보 탈락</text>
+    <text class="fail" x="520" y="380">기각 · OOS 봉인 유지</text>
+    <text class="fail" x="770" y="380">FAIL 수용 · paper-only</text>
+
+    <text class="note" x="0" y="424">핵심: OOS는 반복해서 열 수 없다. 대신 원장에 시행 횟수를 누적해 DSR이 다중 검정을 자동으로 할인한다.</text>
+    <text class="note" x="0" y="446">엔진 자체는 구간을 강제하지 않는다. 봉인은 연구 실행층의 fail-closed 검사(마지막 봉이 IS 종료 후면 중단)가 강제한다.</text>
+  </svg>
+</div>
+</body>
+</html>

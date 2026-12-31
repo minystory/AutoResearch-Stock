@@ -8,6 +8,8 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from src.broker.base import (
     Balance,
     Order,
@@ -98,6 +100,17 @@ def _parse_daily_order(item: dict[str, Any]) -> Order:
     filled_qty = int(float(item.get("tot_ccld_qty", 0) or 0))
     price_raw = item.get("ord_unpr")
     price = int(float(price_raw)) if price_raw not in (None, "", "0", 0) else None
+    filled_amt_raw = item.get("tot_ccld_amt")
+    filled_amount = (
+        int(float(filled_amt_raw)) if filled_amt_raw not in (None, "", "0", 0) else 0
+    )
+    avg_px_raw = item.get("avg_prvs")
+    if avg_px_raw not in (None, "", "0", 0):
+        avg_fill_price: int | None = int(float(avg_px_raw))
+    elif filled_qty > 0 and filled_amount > 0:
+        avg_fill_price = filled_amount // filled_qty
+    else:
+        avg_fill_price = None
     orgno = str(item.get("ord_gno_brno") or item.get("krx_fwdg_ord_orgno") or "")
     cncl_yn = str(item.get("cncl_yn") or "").upper()
     cncl_cfrm_qty = int(float(item.get("cncl_cfrm_qty", 0) or 0))
@@ -123,6 +136,8 @@ def _parse_daily_order(item: dict[str, Any]) -> Order:
         status=status,
         created_at=datetime.now(UTC),
         krx_fwdg_ord_orgno=orgno,
+        avg_fill_price=avg_fill_price,
+        filled_amount=filled_amount,
     )
 
 
@@ -158,7 +173,7 @@ class KISBroker:
         result = await broker.place_buy_order("005930", 10, 50000)
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         app_key: str,
         app_secret: str,
@@ -167,6 +182,7 @@ class KISBroker:
         *,
         gate: KisCallGate | None = None,
         token_cache_path: Path | None = None,
+        preserve_memory_on_empty: bool = True,
     ) -> None:
         self._client = KISClient(
             app_key,
@@ -179,6 +195,7 @@ class KISBroker:
         self._type = account_type
         self._orders: list[Order] = []
         self._orders_date: date | None = None
+        self._preserve_memory_on_empty = preserve_memory_on_empty
 
     def _today_kst(self) -> date:
         return datetime.now(KST).date()
@@ -275,6 +292,18 @@ class KISBroker:
             return OrderResult(
                 "", code, OrderSide.BUY, qty, price, OrderStatusKind.REJECTED, str(e)
             )
+        except (httpx.TimeoutException, httpx.HTTPError, OSError) as exc:
+            # 전송 이후 타임아웃/네트워크 오류는 접수 여부 미확인(UNKNOWN)으로 반환한다.
+            logger.exception("Buy order transport error for %s (status UNKNOWN)", code)
+            return OrderResult(
+                "",
+                code,
+                OrderSide.BUY,
+                qty,
+                price,
+                OrderStatusKind.UNKNOWN,
+                f"network_error: {type(exc).__name__}",
+            )
 
     async def place_sell_order(
         self, code: str, qty: int, price: int | None = None
@@ -309,6 +338,18 @@ class KISBroker:
         except KISApiError as e:
             return OrderResult(
                 "", code, OrderSide.SELL, qty, price, OrderStatusKind.REJECTED, str(e)
+            )
+        except (httpx.TimeoutException, httpx.HTTPError, OSError) as exc:
+            # 전송 이후 타임아웃/네트워크 오류는 접수 여부 미확인(UNKNOWN)으로 반환한다.
+            logger.exception("Sell order transport error for %s (status UNKNOWN)", code)
+            return OrderResult(
+                "",
+                code,
+                OrderSide.SELL,
+                qty,
+                price,
+                OrderStatusKind.UNKNOWN,
+                f"network_error: {type(exc).__name__}",
             )
 
     async def cancel_order(self, order_id: str, exch: str = "KRX") -> bool:
@@ -368,8 +409,8 @@ class KISBroker:
         output1 = raw.get("output1", [])
         if isinstance(output1, dict):
             output1 = [output1]
-        # 단위 테스트 목 응답(output1: [])에서 메모리 주문 추적을 유지한다.
-        # 실전 빈 응답 기반 전일 주문 정리는 Phase 2 reconciler에서 처리한다.
+        # 단위 테스트 목 응답(output1: [])에서 메모리 주문 추적을 유지하려면 True를 사용한다.
+        # 실전 경로(create_kis_broker)는 False로 설정해 API 응답을 정본으로 동기화한다.
         if output1:
             known_orgno = {o.order_id: o.krx_fwdg_ord_orgno for o in self._orders}
             synced: list[Order] = []
@@ -386,9 +427,13 @@ class KISBroker:
                         status=parsed.status,
                         created_at=parsed.created_at,
                         krx_fwdg_ord_orgno=known_orgno[parsed.order_id],
+                        avg_fill_price=parsed.avg_fill_price,
+                        filled_amount=parsed.filled_amount,
                     )
                 synced.append(parsed)
             self._orders = synced
+        elif not self._preserve_memory_on_empty:
+            self._orders = []
         return list(self._orders)
 
     async def close(self) -> None:

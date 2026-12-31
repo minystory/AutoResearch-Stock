@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from datetime import UTC, date, datetime, time
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -28,6 +28,7 @@ logger = logging.getLogger("autoresearchstock.executor.live_runner")
 __all__ = ["_OPEN_TIME", "OpenPhaseMixin"]
 
 _OPEN_TIME = time(9, 0)
+_KST = timezone(timedelta(hours=9))
 
 
 class OpenPhaseMixin:
@@ -77,8 +78,9 @@ class OpenPhaseMixin:
         quotes: Mapping[str, Quote],
         queued_sell_symbols: set[str],
         ts: datetime,
-    ) -> int:
+    ) -> tuple[int, bool]:
         submitted = 0
+        had_ambiguous = False
         for dec in sells:
             target = dec
             quote = quotes.get(dec.symbol)
@@ -88,21 +90,44 @@ class OpenPhaseMixin:
                     logger.warning("Open SELL warning for %s: %s", dec.symbol, warn)
                 if adj is not None:
                     target = adj
-            out = await self._adapter.submit_decision(
-                target,
-                ts=ts,
-                sync_fill=True,
-                poll_attempts=self._cfg.poll_attempts,
-                wait_fn=self._wait_fn,
-                enable_stop_reprice=self._cfg.enable_stop_reprice,
-            )
+            try:
+                out = await self._adapter.submit_decision(
+                    target,
+                    ts=ts,
+                    sync_fill=True,
+                    poll_attempts=self._cfg.poll_attempts,
+                    wait_fn=self._wait_fn,
+                    enable_stop_reprice=self._cfg.enable_stop_reprice,
+                )
+            except Exception as exc:
+                had_ambiguous = True
+                logger.exception(
+                    "Open SELL exception for %s; continuing remaining sells", dec.symbol
+                )
+                self._notify(
+                    f"[OPEN {ts.date()}] 매도 예외 {dec.symbol}({type(exc).__name__}) — "
+                    "후속 매도 계속, 신규 매수 보류"
+                )
+                continue
+            if out is not None and out.status == LiveOrderStatus.UNKNOWN:
+                had_ambiguous = True
+                self._notify(
+                    f"[OPEN {ts.date()}] 매도 접수 미확인(UNKNOWN) {dec.symbol} — "
+                    "대사 필요, 신규 매수 보류"
+                )
+                continue
+            if out is not None and out.status == LiveOrderStatus.REJECTED:
+                self._notify(
+                    f"[OPEN {ts.date()}] 매도 거부 {dec.symbol}: {out.message} — 큐 유지"
+                )
+                continue
             if out is not None and out.status != LiveOrderStatus.SKIPPED_ZERO_QTY:
                 submitted += 1
             if dec.symbol in queued_sell_symbols:
                 self._store.remove_v2_decision(dec.symbol, OrderSide.SELL)
-        return submitted
+        return submitted, had_ambiguous
 
-    async def _submit_open_buys(
+    async def _submit_open_buys(  # noqa: PLR0915
         self,
         *,
         buys: list[AdapterDecision],
@@ -114,10 +139,13 @@ class OpenPhaseMixin:
         skipped = 0
         reasons: dict[str, str] = {}
         remaining_cash: int | None = None
+        halt_remaining_buys = False
         for dec in buys:
             ks_active, _ks_r = self._kill_switch.is_active()
-            if ks_active or self._breaker.triggered:
-                reasons[dec.symbol] = "safety_gate_blocked"
+            if halt_remaining_buys or ks_active or self._breaker.triggered:
+                reasons[dec.symbol] = (
+                    "ambiguous_order_halt" if halt_remaining_buys else "safety_gate_blocked"
+                )
                 skipped += 1
                 self._store.remove_v2_decision(dec.symbol, OrderSide.BUY)
                 continue
@@ -143,13 +171,35 @@ class OpenPhaseMixin:
                 self._store.remove_v2_decision(dec.symbol, OrderSide.BUY)
                 continue
             target = adj
-            out: LiveOrderOutcome | None = await self._adapter.submit_decision(
-                target,
-                ts=ts,
-                sync_fill=True,
-                poll_attempts=self._cfg.poll_attempts,
-                wait_fn=self._wait_fn,
-            )
+            try:
+                out: LiveOrderOutcome | None = await self._adapter.submit_decision(
+                    target,
+                    ts=ts,
+                    sync_fill=True,
+                    poll_attempts=self._cfg.poll_attempts,
+                    wait_fn=self._wait_fn,
+                )
+            except Exception as exc:
+                halt_remaining_buys = True
+                reasons[dec.symbol] = f"buy_exception:{type(exc).__name__}"
+                skipped += 1
+                logger.exception("Open BUY exception for %s; halting remaining buys", dec.symbol)
+                self._notify(
+                    f"[OPEN {ts.date()}] 매수 예외 {dec.symbol}({type(exc).__name__}) — "
+                    "잔여 신규 매수 중단"
+                )
+                self._store.remove_v2_decision(dec.symbol, OrderSide.BUY)
+                continue
+            if out is not None and out.status == LiveOrderStatus.UNKNOWN:
+                halt_remaining_buys = True
+                reasons[dec.symbol] = out.message or "buy_unknown"
+                skipped += 1
+                self._notify(
+                    f"[OPEN {ts.date()}] 매수 접수 미확인(UNKNOWN) {dec.symbol} — "
+                    "잔여 신규 매수 중단, 대사 필요"
+                )
+                self._store.remove_v2_decision(dec.symbol, OrderSide.BUY)
+                continue
             if out is not None and out.status not in (
                 LiveOrderStatus.REJECTED,
                 LiveOrderStatus.SKIPPED_ZERO_QTY,
@@ -231,8 +281,8 @@ class OpenPhaseMixin:
                 self._store.remove_v2_decision(sym, OrderSide.SELL)
         kept_queued_sells = [d for d in queued_sells if d.symbol not in em_sell_syms]
         queued_sell_syms = {d.symbol for d in kept_queued_sells}
-        ts = datetime.combine(trade_date, _OPEN_TIME, tzinfo=UTC)
-        submitted_sells = await self._submit_open_sells(
+        ts = datetime.combine(trade_date, _OPEN_TIME, tzinfo=_KST)
+        submitted_sells, sell_had_ambiguous = await self._submit_open_sells(
             sells=em_sells + kept_queued_sells,
             quotes=quotes,
             queued_sell_symbols=queued_sell_syms,
@@ -240,7 +290,12 @@ class OpenPhaseMixin:
         )
 
         ks_after, _ks_r = self._kill_switch.is_active()
-        allow_buy = recon.allow_new_buy and (not self._breaker.triggered) and (not ks_after)
+        allow_buy = (
+            recon.allow_new_buy
+            and (not self._breaker.triggered)
+            and (not ks_after)
+            and (not sell_had_ambiguous)
+        )
         if allow_buy:
             submitted_buys, skipped_buys, skipped_reasons = await self._submit_open_buys(
                 buys=queued_buys,
