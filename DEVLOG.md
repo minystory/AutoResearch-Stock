@@ -2,14 +2,32 @@
 
 ---
 
+## [2026-12-31] 작업자: AI Agent — Stage 1·2 리뷰 MINOR 6건 수정 (KRX 폴백 범위·__all__·공개 매퍼·facade import·DEVLOG 줄 수)
+
+### 변경 파일
+- `src/broker/krx_tick.py` — 폴백을 `except ModuleNotFoundError`로 축소 + 폴백 진입 시 `logger.warning` (기존 `ImportError` 일괄 폴백은 `cost_model` 내부 오류까지 삼킴). `__all__` 추가
+- `src/executor/order_store.py`·`order_store_rows.py` — 코어가 `_row_to_*` 별칭 대신 공개 `row_to_*` 직접 import·호출로 변경 (별칭은 하위 호환 유지). 양 모듈 `__all__` 추가
+- `src/executor/adapter_types.py` — `__all__`에 `_OPEN_LIMIT_UP_THRESHOLD` 추가; `order_store_types.py`·`live_runner_helpers.py`·`live_close_phase.py`·`live_open_phase.py`에 `__all__` 추가
+- `src/executor/live_runner_helpers.py`·`live_close_phase.py`·`live_open_phase.py`·`live_runner.py` — `adapter_types` 정본 타입을 facade 경유가 아닌 직접 import로 변경 (`V2StrategyAdapter`만 코어 모듈에서 import)
+- `trading_engine/backtest/engine_helpers.py` — 동일 클래스 이중 import를 단일 import + `RiskPortfolioSnapshot = PortfolioSnapshot` 별칭 할당으로 정리, 공개 별칭 포함 `__all__` 추가; `engine_handlers.py` `__all__` 추가
+- 본 문서 — Stage 1·2 항목 줄 수를 실측값으로 정정
+
+### 변경 내용
+- 전부 import 구조·선언 정리이며 전략 로직·파라미터·체결 규칙·보호 경로 무변경 (§13). `AGENTS.md` GitNexus 통계는 `gitnexus analyze` 재생성으로 갱신(26,032→26,320 symbols, 40,866→41,250 relationships, 300 flows)
+
+### 검증 방법
+- 엔진 `360 passed`, 루트 대상 4파일 `131 passed` (수정 전 기준선과 동일), 변경 `.py` 11개 `ruff check`·`mypy` clean. KRX 폴백 직접 확인(위임 해제 시 폴백표 동일 결과)
+
+---
+
 ## [2026-12-31] 작업자: AI Agent — 엔진 단계별 모듈화 Stage 1·2: 대형 모듈 5종 분리 (어댑터 3축·loader·order_store·백테스트 엔진·live_runner)
 
 ### 변경 파일
-- **Stage 1** `src/executor/v2_strategy_adapter.py` 1,598줄 → 635줄 + 신규 `adapter_types.py`(134)·`open_quote_guard.py`(181)·`rebalance_adapter.py`(183)·`order_lifecycle.py`(583): 타입/헬퍼, 시가호가 가드, 리밸런싱, 주문수명 믹스인으로 분리. `logger` 재노출 포함 전 공개 이름 호환 유지
-- **Stage 2a** `strategy_def/loader.py` 1,099줄 → 381줄 + 신규 `loader_parsing.py`(654)·`loader_validation.py`(265): 파싱/검증 분리, facade에 상수 23종·스키마 타입·public `__all__`까지 재노출
-- **Stage 2b** `src/executor/order_store.py` 861줄 → 771줄 + 신규 `order_store_types.py`(69)·`order_store_rows.py`(71): 타입·행 매퍼 분리, `__all__` 재노출. `OrderStore` 본문·DDL 무변경
-- **Stage 2c** `backtest/engine.py` 943줄 → 443줄 + 신규 `engine_handlers.py`(423)·`engine_helpers.py`(99)·`engine_types.py`(42): 핸들러 믹스인 + 데이터클래스 리프 모듈. `run()`·`__init__` 무변경
-- **Stage 2d** `src/executor/live_runner.py` 965줄 → 224줄 + 신규 `live_close_phase.py`(505)·`live_open_phase.py`(248)·`live_runner_helpers.py`(122)·`live_runner_types.py`(31): 장마감/장개시 페이즈 믹스인 + 리포트 타입 분리, 큐 로드 메서드는 코어 배치
+- **Stage 1** `src/executor/v2_strategy_adapter.py` 1,598줄 → 669줄 + 신규 `adapter_types.py`(166)·`open_quote_guard.py`(196)·`rebalance_adapter.py`(193)·`order_lifecycle.py`(620): 타입/헬퍼, 시가호가 가드, 리밸런싱, 주문수명 믹스인으로 분리. `logger` 재노출 포함 전 공개 이름 호환 유지
+- **Stage 2a** `strategy_def/loader.py` 1,099줄 → 416줄 + 신규 `loader_parsing.py`(719)·`loader_validation.py`(305): 파싱/검증 분리, facade에 상수 23종·스키마 타입·public `__all__`까지 재노출
+- **Stage 2b** `src/executor/order_store.py` 861줄 → 819줄 + 신규 `order_store_types.py`(99)·`order_store_rows.py`(89): 타입·행 매퍼 분리, `__all__` 재노출. `OrderStore` 본문·DDL 무변경
+- **Stage 2c** `backtest/engine.py` 943줄 → 476줄 + 신규 `engine_handlers.py`(444)·`engine_helpers.py`(117)·`engine_types.py`(52): 핸들러 믹스인 + 데이터클래스 리프 모듈. `run()`·`__init__` 무변경
+- **Stage 2d** `src/executor/live_runner.py` 965줄 → 247줄 + 신규 `live_close_phase.py`(541)·`live_open_phase.py`(273)·`live_runner_helpers.py`(146)·`live_runner_types.py`(40): 장마감/장개시 페이즈 믹스인 + 리포트 타입 분리, 큐 로드 메서드는 코어 배치
 
 ### 변경 내용
 - 전 단계 본문 verbatim 이동(믹스인 상속 + facade 재노출)만 수행. 단계별 독립 리뷰 서브에이전트 병행, 지적(Stage 1 `logger` 누락, Stage 2a 상수 facade 누락, Stage 2b mypy 재노출, Stage 2c 런타임 주입, Stage 2d 지연 import·스텁 혼재) 전수 반영

@@ -16,9 +16,9 @@ from pathlib import Path
 
 from src.broker.base import OrderSide
 from src.executor.order_store_rows import (
-    _row_to_order,
-    _row_to_position_meta,
-    _row_to_v2_decision,
+    row_to_order,
+    row_to_position_meta,
+    row_to_v2_decision,
 )
 from src.executor.order_store_types import (
     InvalidOrderTransitionError,
@@ -291,7 +291,7 @@ class OrderStore:
                 ORDER BY CASE WHEN side = 'SELL' THEN 0 ELSE 1 END, symbol ASC
                 """
             ).fetchall()
-        return [_row_to_v2_decision(r) for r in rows]
+        return [row_to_v2_decision(r) for r in rows]
 
     def remove_v2_decision(self, symbol: str, side: OrderSide) -> None:
         """지정된 (symbol, side) V2 대기 결정을 큐에서 삭제한다."""
@@ -528,7 +528,7 @@ class OrderStore:
             ).fetchone()
         if row is None:
             return None
-        return _row_to_order(row)
+        return row_to_order(row)
 
     def list_open_orders(self) -> list[StoredOrder]:
         """종결되지 않은(PENDING/SUBMITTED/PARTIAL) 주문 목록을 반환한다."""
@@ -541,7 +541,7 @@ class OrderStore:
                 "ORDER BY updated_at",
                 terminal,
             ).fetchall()
-        return [_row_to_order(r) for r in rows]
+        return [row_to_order(r) for r in rows]
 
     # ── 보유 종목 진입일(entry_date) 영속 관리 ────────────────────────
 
@@ -614,7 +614,7 @@ class OrderStore:
             ).fetchone()
         if row is None:
             return None
-        return _row_to_position_meta(row)
+        return row_to_position_meta(row)
 
     def remove_position_meta(self, code: str) -> None:
         """청산된 종목의 포지션 메타데이터를 삭제한다."""
@@ -759,7 +759,7 @@ class OrderStore:
                 "peak_close, tp1_taken, trail_level, entry_atr_pct, supertrend_level "
                 "FROM position_meta ORDER BY code"
             ).fetchall()
-        return [_row_to_position_meta(r) for r in rows]
+        return [row_to_position_meta(r) for r in rows]
 
     # ── 손절/추세붕괴 5거래일 락아웃 영속 관리 (SSOT v2.0) ────────────
 

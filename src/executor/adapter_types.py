@@ -29,6 +29,7 @@ STAGE2_PASSED_WHITELIST: frozenset[str] = frozenset()
 
 __all__ = [
     "STAGE2_PASSED_WHITELIST",
+    "_OPEN_LIMIT_UP_THRESHOLD",
     "AdapterDecision",
     "BatchEvalRequest",
     "MarketDataFeed",

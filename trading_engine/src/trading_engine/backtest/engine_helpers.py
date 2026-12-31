@@ -10,10 +10,17 @@ from statistics import median
 
 from trading_engine.common import Money
 from trading_engine.portfolio.portfolio_snapshot import PortfolioSnapshot
-from trading_engine.portfolio.portfolio_snapshot import (
-    PortfolioSnapshot as RiskPortfolioSnapshot,
-)
 from trading_engine.strategy.market_state import RegimeGate
+
+RiskPortfolioSnapshot = PortfolioSnapshot
+
+__all__ = [
+    "RiskPortfolioSnapshot",
+    "_build_universe_stats",
+    "_resolve_buy_qty",
+    "_resolve_slot_qty",
+    "_to_risk_snapshot",
+]
 
 
 def _resolve_buy_qty(regime: RegimeGate | None) -> Decimal:

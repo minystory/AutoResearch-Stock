@@ -21,6 +21,7 @@ from trading_engine.strategy_def.schemas import StrategyDefinition
 from src.broker.base import Balance, BrokerAdapter, Position, Quote
 from src.broker.kis.broker import KISBroker
 from src.broker.kis.client import KISApiError
+from src.executor.adapter_types import AdapterDecision
 from src.executor.circuit_breaker import (
     AccountState,
     BrokerHealth,
@@ -42,7 +43,7 @@ from src.executor.live_runner_types import ClosePhaseReport, OpenPhaseReport
 from src.executor.market_data_feed import LocalCacheMarketDataFeed
 from src.executor.order_store import OrderStore
 from src.executor.reconciler import Reconciler
-from src.executor.v2_strategy_adapter import AdapterDecision, V2StrategyAdapter
+from src.executor.v2_strategy_adapter import V2StrategyAdapter
 
 logger = logging.getLogger("autoresearchstock.executor.live_runner")
 

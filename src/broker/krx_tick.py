@@ -14,16 +14,24 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 
 from src.broker.base import OrderSide
+
+logger = logging.getLogger("autoresearchstock.broker.krx_tick")
+
+__all__ = ["krx_tick_size", "round_krx_tick"]
 
 _cost_model_krx_tick_size: Callable[..., int] | None = None
 try:
     from trading_engine.execution.cost_model import (
         krx_tick_size as _cost_model_krx_tick_size,
     )
-except ImportError:  # trading_engine 경로 없는 레거시 격리 환경에서는 폴백 호가표 사용
+except ModuleNotFoundError:  # trading_engine 경로 없는 레거시 격리 환경에서는 폴백 호가표 사용
+    logger.warning(
+        "trading_engine.execution.cost_model 없음: 레거시 폴백 호가표 사용 (SSOT 위임 불가)"
+    )
     _cost_model_krx_tick_size = None
 
 # 실전 주문은 KRX 2023-01-25 통합 개편 호가를 정본으로 고정한다.
