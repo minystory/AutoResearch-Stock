@@ -59,9 +59,48 @@ def test_round_krx_tick_conservative_direction(
     assert round_krx_tick(price, side, is_etf=is_etf) == expected
 
 
-def test_krx_tick_rejects_non_positive_price() -> None:
+@pytest.mark.parametrize("price", [0, -1])
+def test_krx_tick_rejects_non_positive_price(price: int) -> None:
     with pytest.raises(ValueError):
-        krx_tick_size(0)
+        krx_tick_size(price)
+
+
+@pytest.mark.parametrize("price", [0, -1])
+@pytest.mark.parametrize("side", [OrderSide.BUY, OrderSide.SELL])
+def test_round_krx_tick_rejects_non_positive_price(price: int, side: OrderSide) -> None:
+    with pytest.raises(ValueError):
+        round_krx_tick(price, side)
+
+
+@pytest.mark.parametrize(
+    ("price", "is_etf"),
+    [
+        (1, False),
+        (1_999, False),
+        (2_000, False),
+        (4_999, False),
+        (5_000, False),
+        (19_999, False),
+        (20_000, False),
+        (49_999, False),
+        (50_000, False),
+        (199_999, False),
+        (200_000, False),
+        (499_999, False),
+        (500_000, False),
+        (500_001, False),
+        (1_500, True),
+        (1_999, True),
+        (2_000, True),
+        (35_120, True),
+    ],
+)
+def test_broker_krx_tick_size_matches_cost_model_ssot(price: int, is_etf: bool) -> None:
+    """브로커 호가단위는 cost_model(2023+) 정본표와 경계 구간 전부에서 일치해야 한다."""
+    cost_model = pytest.importorskip("trading_engine.execution.cost_model")
+    assert krx_tick_size(price, is_etf=is_etf) == cost_model.krx_tick_size(
+        price, year=2023, is_etf=is_etf
+    )
 
 
 @pytest.mark.asyncio
