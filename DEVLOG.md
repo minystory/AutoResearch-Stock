@@ -2,6 +2,57 @@
 
 ---
 
+## [2026-12-31] 작업자: AI Agent — 엔진 단계별 모듈화 Stage 1·2: 대형 모듈 5종 분리 (어댑터 3축·loader·order_store·백테스트 엔진·live_runner)
+
+### 변경 파일
+- **Stage 1** `src/executor/v2_strategy_adapter.py` 1,598줄 → 635줄 + 신규 `adapter_types.py`(134)·`open_quote_guard.py`(181)·`rebalance_adapter.py`(183)·`order_lifecycle.py`(583): 타입/헬퍼, 시가호가 가드, 리밸런싱, 주문수명 믹스인으로 분리. `logger` 재노출 포함 전 공개 이름 호환 유지
+- **Stage 2a** `strategy_def/loader.py` 1,099줄 → 381줄 + 신규 `loader_parsing.py`(654)·`loader_validation.py`(265): 파싱/검증 분리, facade에 상수 23종·스키마 타입·public `__all__`까지 재노출
+- **Stage 2b** `src/executor/order_store.py` 861줄 → 771줄 + 신규 `order_store_types.py`(69)·`order_store_rows.py`(71): 타입·행 매퍼 분리, `__all__` 재노출. `OrderStore` 본문·DDL 무변경
+- **Stage 2c** `backtest/engine.py` 943줄 → 443줄 + 신규 `engine_handlers.py`(423)·`engine_helpers.py`(99)·`engine_types.py`(42): 핸들러 믹스인 + 데이터클래스 리프 모듈. `run()`·`__init__` 무변경
+- **Stage 2d** `src/executor/live_runner.py` 965줄 → 224줄 + 신규 `live_close_phase.py`(505)·`live_open_phase.py`(248)·`live_runner_helpers.py`(122)·`live_runner_types.py`(31): 장마감/장개시 페이즈 믹스인 + 리포트 타입 분리, 큐 로드 메서드는 코어 배치
+
+### 변경 내용
+- 전 단계 본문 verbatim 이동(믹스인 상속 + facade 재노출)만 수행. 단계별 독립 리뷰 서브에이전트 병행, 지적(Stage 1 `logger` 누락, Stage 2a 상수 facade 누락, Stage 2b mypy 재노출, Stage 2c 런타임 주입, Stage 2d 지연 import·스텁 혼재) 전수 반영
+
+### 변경하지 않은 항목
+- 진입/청산 조건·지표·파라미터, 비용 모델 수치, 체결 규칙, 사이징, 청산 우선순위 전부 무변경 (§13). 보호 9개 경로·`experiment_ledger.jsonl` 0줄 변경, `OOS(2024+)` 미열람, `PAPER_ONLY` 유지
+
+### 가설
+- 전략 가설 아님. 순수 구조 분리이며 행위 보존(0-diff)을 판정 기준으로 삼음. 의도적 API 축소 1건: 어댑터 코어에서 부수 import 이름 32종(소비처 0건 확인)은 재노출하지 않음. 이동 타입의 `__module__`·메서드 `__qualname__` 변경은 pickle/문자열 경로 참조 시 유의
+
+### 검증 방법
+- 기준선: 엔진 `360 passed`, 루트 대상 3파일 `103 passed` (변경 전)
+- 변경 후: 엔진 `360 passed`, 루트 대상 4파일(`test_live_phase_l3`·`test_v2_ssot_parity`·`test_phase1_trading_safety`·`test_stop_retry`) `131 passed`, `ruff check` 변경 `.py` 전부 clean, `mypy` 변경 22파일 clean(`MYPYPATH=trading_engine/src`)
+- 각 단계 리뷰에서 AST verbatim 대조(함수 26~37블록·전수 일치) 및 facade identity 확인
+- `gitnexus detect_changes`: `risk_level=critical`, 영향 프로세스 198건으로 산출되나, `round_krx_tick` 등 동명 심볼 기반 과대 매핑이며 변경 파일은 의도한 9개 tracked + 신규 15개로 한정됨. 인덱스 자동 갱신으로 `AGENTS.md` 통계 1줄 변경 포함
+
+---
+
+## [2026-12-31] 작업자: AI Agent — 엔진 단계별 모듈화 Stage 3: KRX 호가단위 단일화(SSOT 위임)
+
+### 변경 파일
+- `src/broker/krx_tick.py` — 자체 호가단위표(`_UNIFIED_TICK_TABLE` 등) 제거, `trading_engine.execution.cost_model.krx_tick_size(year=2023)` 위임으로 교체. `price<=0` `ValueError` 계약과 `round_krx_tick`의 보수적 방향(매수 내림/매도 올림)은 유지
+- `tests/test_phase1_trading_safety.py` — 브로커↔`cost_model` 경계값 패리티 테스트 16건 추가(가격대 경계 + ETF)
+
+### 변경 내용
+- 호가단위표 정본을 `cost_model` 하나로 단일화(연도별 개편표 포함). 브로커 모듈은 실전 주문용 2023+ 통합 호가만 위임
+- 체결가 보정용 `cost_model.round_price_to_krx_tick`(매수 올림/매도 내림)과 주문가 보정 방향이 반대임을 docstring에 명시해 혼용 방지
+
+### 변경하지 않은 항목
+- 비용 모델 수치(수수료·거래세·슬리피지), 체결 규칙, 진입/청산/사이징 파라미터 전부 무변경 (§13 순수 구조 분리)
+- 이원 백테스트 엔진(`src/backtest/` 레거시 동결 vs `trading_engine/backtest/` V2 SSOT)은 통합하지 않고 경계 유지(의도된 분리)
+
+### 가설
+- 전략 가설 아님. 중복 호가표 제거로 SSOT 단일화만 수행하며 행위 보존(0-diff)을 검증 기준으로 삼음
+
+### 검증 방법
+- 기준선: 엔진 `360 passed`, 루트 대상(`test_phase1_trading_safety`+`test_live_phase_l3`+`test_v2_ssot_parity`) `103 passed` (변경 전 측정)
+- 변경 후: `test_phase1_trading_safety`+`test_stop_retry` `47 passed`(패리티 포함, `PYTHONPATH` 유), 경로 없는 표준 실행 시 `29 passed, 18 skipped`(패리티는 `importorskip`), `test_execution` `21 passed`, `ruff`/`mypy` clean
+- 독립 리뷰 반영(MAJOR): 최상위 SSOT import가 `pyproject.toml` `pythonpath`에 `trading_engine/src`가 없는 표준 실행에서 수집 실패를 유발 → SSOT 우선 + 레거시 격리 환경 전용 폴백표로 보완(보호 파일 `pyproject.toml` 무변경). MINOR: 비양수 거부 파라미터라이즈·ETF 경계 케이스 추가
+- 발견 사항: 루트+엔진 테스트 혼합 실행 시 `tests` 패키지명 충돌로 수집 실패하는 기존 문제 확인(변경 무관, 스위트 분리 실행이 표준). GitNexus 인덱스는 재구축으로 `26,032` 심볼 현행화
+
+---
+
 ## [2026-12-30] 작업자: AI Agent — V2 & Phase L3.5 핀포인트 패치 (`P0-A`/`P0-C`/`P1-A`/`P1-B`/`P1-C`) 및 백테스트 리뷰 수정
 
 ### 변경 파일
