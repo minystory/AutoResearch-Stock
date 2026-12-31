@@ -11,25 +11,36 @@ import json
 import logging
 import sqlite3
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
-from enum import StrEnum
 from pathlib import Path
 
 from src.broker.base import OrderSide
+from src.executor.order_store_rows import (
+    _row_to_order,
+    _row_to_position_meta,
+    _row_to_v2_decision,
+)
+from src.executor.order_store_types import (
+    InvalidOrderTransitionError,
+    PositionMeta,
+    StoredOrder,
+    StoredOrderState,
+    StoredSignal,
+    StoredV2Decision,
+)
 
 logger = logging.getLogger("autoresearchstock.executor.order_store")
 
-
-class StoredOrderState(StrEnum):
-    """영속 주문 상태 머신 단계."""
-
-    PENDING = "PENDING"
-    SUBMITTED = "SUBMITTED"
-    PARTIAL = "PARTIAL"
-    FILLED = "FILLED"
-    CANCELLED = "CANCELLED"
-    FAILED = "FAILED"
+# 타입 클래스는 order_store_types가 정본이며, 기존 경로 호환을 위해 재노출한다.
+__all__ = [
+    "InvalidOrderTransitionError",
+    "OrderStore",
+    "PositionMeta",
+    "StoredOrder",
+    "StoredOrderState",
+    "StoredSignal",
+    "StoredV2Decision",
+]
 
 
 _TERMINAL_STATES = frozenset(
@@ -68,73 +79,6 @@ _ALLOWED_TRANSITIONS: dict[StoredOrderState, frozenset[StoredOrderState]] = {
     StoredOrderState.CANCELLED: frozenset(),
     StoredOrderState.FAILED: frozenset(),
 }
-
-
-class InvalidOrderTransitionError(ValueError):
-    """허용되지 않은 주문 상태 전이 요청 시 발생한다."""
-
-
-@dataclass(frozen=True)
-class StoredSignal:
-    """영속 신호 큐 항목."""
-
-    code: str
-    side: OrderSide
-    price: int
-    sector: str
-    stop_loss: int
-    created_at: date
-
-
-@dataclass(frozen=True)
-class StoredOrder:
-    """영속 주문 레코드."""
-
-    order_id: str
-    code: str
-    side: OrderSide
-    quantity: int
-    filled_quantity: int
-    price: int | None
-    state: StoredOrderState
-    updated_at: datetime
-    meta: dict[str, object] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class PositionMeta:
-    """보유 종목 진입일 및 메타데이터 (TP1/트레일링 영속 상태 포함)."""
-
-    code: str
-    entry_date: date
-    sector: str
-    avg_price: int
-    quantity: int
-    peak_close: float = 0.0
-    tp1_taken: bool = False
-    trail_level: float | None = None
-    entry_atr_pct: float | None = None
-    supertrend_level: float | None = None
-
-
-@dataclass(frozen=True)
-class StoredV2Decision:
-    """장마감 평가 후 익일 시가 집행을 위해 영속 저장하는 V2 대기 결정."""
-
-    intent_order_id: str
-    symbol: str
-    as_of: date
-    side: OrderSide
-    quantity: int
-    reference_price: int
-    reason: str
-    market_state: str
-    sell_ratio: float = 1.0
-    is_tp1_partial: bool = False
-    triggers_stop_lockout: bool = False
-    sector: str = ""
-    entry_atr_pct: float | None = None
-    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 class OrderStore:
@@ -873,59 +817,3 @@ class OrderStore:
                 (now, code),
             )
             return cur.rowcount > 0
-
-
-def _row_to_position_meta(row: sqlite3.Row) -> PositionMeta:
-    return PositionMeta(
-        code=str(row["code"]),
-        entry_date=date.fromisoformat(str(row["entry_date"])),
-        sector=str(row["sector"]),
-        avg_price=int(row["avg_price"]),
-        quantity=int(row["quantity"]),
-        peak_close=float(row["peak_close"] or 0.0),
-        tp1_taken=bool(row["tp1_taken"]),
-        trail_level=float(row["trail_level"]) if row["trail_level"] is not None else None,
-        entry_atr_pct=float(row["entry_atr_pct"]) if row["entry_atr_pct"] is not None else None,
-        supertrend_level=(
-            float(row["supertrend_level"]) if row["supertrend_level"] is not None else None
-        ),
-    )
-
-
-def _row_to_order(row: sqlite3.Row) -> StoredOrder:
-    raw_meta = str(row["meta_json"]) if row["meta_json"] is not None else "{}"
-    try:
-        parsed = json.loads(raw_meta)
-    except ValueError:
-        parsed = {}
-    meta_dict: dict[str, object] = parsed if isinstance(parsed, dict) else {}
-    return StoredOrder(
-        order_id=str(row["order_id"]),
-        code=str(row["code"]),
-        side=OrderSide(str(row["side"])),
-        quantity=int(row["quantity"]),
-        filled_quantity=int(row["filled_quantity"]),
-        price=int(row["price"]) if row["price"] is not None else None,
-        state=StoredOrderState(str(row["state"])),
-        updated_at=datetime.fromisoformat(str(row["updated_at"])),
-        meta=meta_dict,
-    )
-
-
-def _row_to_v2_decision(row: sqlite3.Row) -> StoredV2Decision:
-    return StoredV2Decision(
-        intent_order_id=str(row["intent_order_id"]),
-        symbol=str(row["symbol"]),
-        as_of=date.fromisoformat(str(row["as_of"])),
-        side=OrderSide(str(row["side"])),
-        quantity=int(row["quantity"]),
-        reference_price=int(row["reference_price"]),
-        reason=str(row["reason"]),
-        market_state=str(row["market_state"]),
-        sell_ratio=float(row["sell_ratio"]),
-        is_tp1_partial=bool(row["is_tp1_partial"]),
-        triggers_stop_lockout=bool(row["triggers_stop_lockout"]),
-        sector=str(row["sector"]),
-        entry_atr_pct=float(row["entry_atr_pct"]) if row["entry_atr_pct"] is not None else None,
-        created_at=datetime.fromisoformat(str(row["created_at"])),
-    )
