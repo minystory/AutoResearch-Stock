@@ -27,6 +27,7 @@ def create_kis_broker(
     gate: KisCallGate | None = None,
     token_cache_path: Path | None = None,
     preserve_memory_on_empty: bool = False,
+    account_type_override: str | None = None,
 ) -> KISBroker:
     """Create a KISBroker configured from application settings.
 
@@ -54,7 +55,11 @@ def create_kis_broker(
     if not settings.kis_account_number:
         raise ValueError("KIS_ACCOUNT_NUMBER is not configured in .env")
 
-    account_type = settings.kis_account_type
+    account_type = (
+        account_type_override.strip().lower()
+        if account_type_override is not None and account_type_override.strip()
+        else settings.kis_account_type
+    )
 
     if account_type == "real" and require_confirm:
         raise KISRealTradingBlockedError(

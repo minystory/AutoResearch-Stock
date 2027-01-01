@@ -207,6 +207,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="실계좌 실행 명시적 승인 플래그 (STAGE2_PASSED_WHITELIST 통과 필수)",
     )
+    parser.add_argument(
+        "--fast-reclaim",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="CoreRegimeEngine 조기 회복(MA60 Fast Reclaim) 사용 여부 (기본 True, V2 패리티 유지)",
+    )
     return parser
 
 
@@ -218,16 +224,29 @@ def _build_runner(
     validate_strategy_definition(defn, strict_live_guards=True)
     base_state_dir: Path = args.state_dir
     base_state_dir.mkdir(parents=True, exist_ok=True)
-    acct_type = os.getenv("KIS_ACCOUNT_TYPE", "paper")
+    acct_type = os.getenv("KIS_ACCOUNT_TYPE", "paper").strip().lower() or "paper"
     acct_num = os.getenv("KIS_ACCOUNT_NUMBER", "")
     state_dir, acct_fp = _resolve_account_state_dir(base_state_dir, acct_type, acct_num)
     state_dir.mkdir(parents=True, exist_ok=True)
+    legacy_flat_db = base_state_dir / "orders.db"
+    if (
+        base_state_dir != state_dir
+        and legacy_flat_db.exists()
+        and not (state_dir / "orders.db").exists()
+    ):
+        logger.warning(
+            "Legacy flat state DB detected (%s); starting clean in account-scoped dir (%s). "
+            "Verify/close existing positions or migrate manually.",
+            legacy_flat_db,
+            state_dir,
+        )
     gate_path, token_cache_path, min_interval = _resolve_kis_runtime(acct_type, state_dir)
     gate = KisCallGate(state_path=gate_path, min_interval=min_interval)
     broker = create_kis_broker(
         require_confirm=not args.allow_real,
         gate=gate,
         token_cache_path=token_cache_path,
+        account_type_override=acct_type,
     )
     notifier = TelegramNotifier()
     order_store = OrderStore(state_dir / "orders.db")
@@ -287,7 +306,10 @@ def _build_runner(
         kill_switch=kill_switch,
         breaker=breaker,
         notifier=notifier,
-        config=LiveRunnerConfig(benchmark_symbol=benchmark_sym),
+        config=LiveRunnerConfig(
+            benchmark_symbol=benchmark_sym,
+            enable_fast_reclaim=bool(getattr(args, "fast_reclaim", True)),
+        ),
         wait_fn=_wait_fn,
         breadth_60_provider=breadth_provider,
     )
@@ -400,6 +422,25 @@ async def _maybe_run_phase(  # noqa: PLR0913
     finally:
         finished_at = now_kst + timedelta(seconds=max(0.0, mono() - started))
         order_store.set_runtime_state(attempt_key, finished_at.isoformat())
+
+
+async def _verify_refresh_outcome(
+    refresh_fn: Callable[[date], Awaitable[bool]],
+    freshness_check: Callable[[date], bool],
+    day: date,
+) -> bool:
+    """SKIPPED_LOCKED 등으로 True가 반환돼도 실제 캐시가 신선하지 않으면 False로 처리."""
+    ok = await refresh_fn(day)
+    if not ok:
+        return False
+    if not freshness_check(day):
+        logger.warning(
+            "OHLCV refresh returned True on %s but cache is still stale "
+            "(possible lock contention); marking incomplete for retry",
+            day.isoformat(),
+        )
+        return False
+    return True
 
 
 async def _maybe_refresh_ohlcv(  # noqa: PLR0913
@@ -541,11 +582,17 @@ async def _run_daemon(  # noqa: PLR0913
 ) -> None:
     mode = os.getenv("KIS_ACCOUNT_TYPE", "paper").strip().lower() or "paper"
     ref_state = "on" if refresh_fn is not None else "off"
+    fast_reclaim_on = bool(
+        getattr(getattr(runner, "_cfg", None), "enable_fast_reclaim", True)
+    )
+    reclaim_state = "on" if fast_reclaim_on else "off"
     logger.info(
-        "Live daemon started (mode=%s, KST 09:00 open / 16:35 close, auto_refresh=%s, delay=%dm)",
+        "Live daemon started (mode=%s, KST 09:00 open / 16:35 close, "
+        "auto_refresh=%s, delay=%dm, fast_reclaim=%s)",
         mode,
         ref_state,
         refresh_delay_minutes,
+        reclaim_state,
     )
     notifier(
         f"[DAEMON START] V2 {mode} 워커 시작 "
@@ -591,15 +638,19 @@ async def _async_main(args: argparse.Namespace) -> int:
         benchmark_sym = _resolve_benchmark(args)
 
         async def _auto_refresh(day: date) -> bool:
-            return await refresh_ohlcv_cache(
-                args.cache_dir,
-                benchmark=benchmark_sym,
-                end_date=day,
-                file_format=args.ohlcv_format,
-                manifest_path=manifest_path,
-                source=args.ohlcv_source,
-                fallback_to_ohlcv_db=args.fallback_ohlcv_db,
-                halted_symbols=halted_syms,
+            return await _verify_refresh_outcome(
+                lambda d: refresh_ohlcv_cache(
+                    args.cache_dir,
+                    benchmark=benchmark_sym,
+                    end_date=d,
+                    file_format=args.ohlcv_format,
+                    manifest_path=manifest_path,
+                    source=args.ohlcv_source,
+                    fallback_to_ohlcv_db=args.fallback_ohlcv_db,
+                    halted_symbols=halted_syms,
+                ),
+                _check_fresh,
+                day,
             )
 
         def _check_fresh(day: date) -> bool:

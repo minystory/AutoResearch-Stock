@@ -2,6 +2,26 @@
 
 ---
 
+## [2027-01-01] 작업자: AI Agent — 전체 파이프라인 리뷰 후속(P1~P6) 패치 및 P4 클린 스타트 컷오버
+
+### 변경 파일
+- `scripts/run_live_trading.py` — P1: `_verify_refresh_outcome()`으로 `SKIPPED_LOCKED`(`True`) 반환 시 실제 캐시 신선도 확인 후에만 완료 마킹, P3: `--fast-reclaim`/`--no-fast-reclaim`(기본 `True`) 추가 및 기동 로그 출력, P4: 평면 `data/state/orders.db` 잔존 비파괴 경고, P6: 정규화 `acct_type`을 `create_kis_broker()`에 전달
+- `src/collector/krx_gate.py`·`src/collector/kis_gate.py` — P2: `_save()` 고유 임시 파일명(`pid`+`uuid`) 및 실패 시 정리, `acquire()`의 `sleep` 후 최신 상태 재조회·차단/상한 재검사, `KrxCallGate.record_block()` `max()` 병합
+- `src/executor/notifier.py` — P5: 기본 타임아웃 `10.0s`→`5.0s`, 자격증명 누락 시 인스턴스당 1회 `WARNING` 로그(값 비노출), `send_async()` 추가
+- `src/broker/kis/factory.py` — P6: `create_kis_broker(..., account_type_override=None)` 지원
+- `tests/test_live_hardening_fixes.py` — P1~P6 회귀 테스트 3건 추가
+
+### 변경 내용
+- 전주기 리뷰 신규 지적(P1~P6) 수정 및 `autoresearchstock-live-worker` 클린 스타트 컷오버(구 평면 파일 5종을 `data/state/_legacy_backup_20270101/`로 아카이브, 이미지 `--build` 재기동)
+- P5 수정으로 실운영 컨테이너의 `Telegram credentials missing (TELEGRAM_BOT_TOKEN/CHAT_ID); alerts suppressed` 상태 즉시 감지 (`.env` 미열람·미수정, 운영자 확인 필요)
+
+### 검증 방법
+- `pytest` 6개 스위트(`test_live_hardening_fixes`·`test_live_phase_l3`·`test_kis_gate`·`test_broker_factory`·`test_core_regime`·`test_v2_ssot_parity`): `110 passed`
+- `ruff check`·`mypy --explicit-package-bases --ignore-missing-imports --follow-imports=silent` (수정 6파일): clean
+- 컨테이너 실기동: `autoresearchstock-live-worker` `healthy`, `heartbeat.json` age `8.2s`(`exit 0`), `paper-*/orders.db` `account_fingerprint` 바인딩 확인
+
+---
+
 ## [2026-12-31] 작업자: AI Agent — A to Z 보고서 재구성: A~Z 표를 최상단 배치 + 도형 3종 base64 제거·텍스트 SVG 인라인 내장
 
 ### 변경 파일

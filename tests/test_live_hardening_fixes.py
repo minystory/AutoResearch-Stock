@@ -501,3 +501,129 @@ async def test_a5_a6_rejected_sell_keeps_queue_and_kst_expiry(tmp_path: Path) ->
     await adapter.sync_open_orders(as_of=date(2023, 5, 3))
     still_open = store.get_order("kst-ord")
     assert still_open is not None and still_open.state == StoredOrderState.SUBMITTED
+
+
+@pytest.mark.asyncio
+async def test_p1_refresh_locked_true_but_stale_does_not_mark_done(tmp_path: Path) -> None:
+    """P1: refresh_fn이 True(예: SKIPPED_LOCKED)를 반환해도 캐시가 stale이면 완료 마킹 금지."""
+    from scripts.run_live_trading import (  # noqa: PLC0415
+        KST,
+        _maybe_refresh_ohlcv,
+        _verify_refresh_outcome,
+    )
+
+    store = OrderStore(tmp_path / "p1.db")
+    notes: list[str] = []
+    now = datetime(2023, 5, 2, 16, 28, tzinfo=KST)
+
+    async def _locked_true(_day: date) -> bool:
+        return True
+
+    async def _verified_refresh(day: date) -> bool:
+        return await _verify_refresh_outcome(_locked_true, lambda _d: False, day)
+
+    await _maybe_refresh_ohlcv(
+        _verified_refresh,
+        store,
+        lambda m: _record_note(notes, m),
+        now,
+        freshness_check=lambda _d: False,
+    )
+    assert store.get_runtime_state("daemon_last_refresh_date") is None
+    assert any("갱신 실패" in n for n in notes)
+
+    # 반대로 실제 캐시가 fresh 해졌다면 True 반환 -> 정상 완료 마킹
+    async def _fresh_refresh(day: date) -> bool:
+        return await _verify_refresh_outcome(_locked_true, lambda _d: True, day)
+
+    await _maybe_refresh_ohlcv(
+        _fresh_refresh,
+        store,
+        lambda m: _record_note(notes, m),
+        now + timedelta(minutes=6),
+        freshness_check=lambda _d: False,
+    )
+    assert store.get_runtime_state("daemon_last_refresh_date") == "2023-05-02"
+
+
+@pytest.mark.asyncio
+async def test_p2_gates_reload_after_sleep_and_preserve_longer_block(tmp_path: Path) -> None:
+    """P2: sleep 중 기록된 쿨다운 덮어쓰기 방지 및 KrxCallGate.record_block 단축 금지."""
+    from src.collector.kis_gate import KisBlockedError, KisCallGate  # noqa: PLC0415
+    from src.collector.krx_gate import KrxBlockedError, KrxCallGate  # noqa: PLC0415
+
+    now = [0.0]
+
+    async def _kis_sleeper(delay: float) -> None:
+        now[0] += delay
+        kis_gate.record_block(seconds=60.0)
+
+    kis_gate = KisCallGate(
+        state_path=tmp_path / "kis_gate.json",
+        min_interval=1.0,
+        jitter=0.0,
+        clock=lambda: now[0],
+        sleeper=_kis_sleeper,
+    )
+    await kis_gate.acquire()
+    with pytest.raises(KisBlockedError):
+        await kis_gate.acquire()
+
+    now_krx = [0.0]
+
+    async def _krx_sleeper(delay: float) -> None:
+        now_krx[0] += delay
+        krx_gate.record_block(seconds=100.0)
+
+    krx_gate = KrxCallGate(
+        state_path=tmp_path / "krx_gate.json",
+        min_interval=1.0,
+        jitter=0.0,
+        clock=lambda: now_krx[0],
+        sleeper=_krx_sleeper,
+    )
+    await krx_gate.acquire()
+    with pytest.raises(KrxBlockedError):
+        await krx_gate.acquire()
+
+    # 긴 차단(100s) 후 짧은 차단(10s) 호출 시 blocked_until 단축 금지
+    krx_gate.record_block(seconds=10.0)
+    saved = json.loads((tmp_path / "krx_gate.json").read_text(encoding="utf-8"))
+    assert saved["blocked_until"] >= 101.0  # noqa: PLR2004
+
+
+@pytest.mark.asyncio
+async def test_p3_p5_p6_fast_reclaim_flag_notifier_warn_and_factory_override(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """P3 CLI 플래그, P5 자격증명 누락 1회 경고·비동기 전송, P6 factory 계좌유형 override."""
+    import logging  # noqa: PLC0415
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from scripts.run_live_trading import build_parser  # noqa: PLC0415
+    from src.broker.kis.factory import KISRealTradingBlockedError, create_kis_broker  # noqa: PLC0415
+    from src.executor.notifier import TelegramNotifier  # noqa: PLC0415
+
+    assert build_parser().parse_args(["--phase", "daemon"]).fast_reclaim is True
+    assert (
+        build_parser().parse_args(["--phase", "daemon", "--no-fast-reclaim"]).fast_reclaim
+        is False
+    )
+
+    notifier = TelegramNotifier(env={})
+    with caplog.at_level(logging.WARNING, logger="autoresearchstock.executor.notifier"):
+        assert notifier("m1") is False
+        assert await notifier.send_async("m2") is False
+    assert sum("credentials missing" in r.message for r in caplog.records) == 1
+
+    fake_settings = SimpleNamespace(
+        kis_app_key="k",
+        kis_app_secret="s",
+        kis_account_number="1234567801",
+        kis_account_type="paper",
+    )
+    with (
+        patch("src.broker.kis.factory.get_settings", return_value=fake_settings),
+        pytest.raises(KISRealTradingBlockedError),
+    ):
+        create_kis_broker(require_confirm=True, account_type_override="real")

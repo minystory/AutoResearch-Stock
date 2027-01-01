@@ -8,11 +8,13 @@ KRX 공개 엔드포인트는 과도한 호출 시 IP를 차단한다. 이 게�
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
 import random
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -107,11 +109,18 @@ class KrxCallGate:
         return state
 
     def _save(self, state: dict[str, Any]) -> None:
-        """상태를 원자적으로 저장한다."""
+        """상태를 고유 임시 파일로 원자적 저장한다(멀티프로세스 충돌 방지)."""
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        temp = self.state_path.with_suffix(".tmp")
-        temp.write_text(json.dumps(state), encoding="utf-8")
-        temp.replace(self.state_path)
+        temp = self.state_path.with_name(
+            f".{self.state_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+        )
+        try:
+            temp.write_text(json.dumps(state), encoding="utf-8")
+            temp.replace(self.state_path)
+        except Exception:
+            with contextlib.suppress(OSError):
+                temp.unlink(missing_ok=True)
+            raise
 
     async def acquire(self) -> None:
         """호출 허가를 얻는다. 차단·상한이면 예외를 던진다."""
@@ -133,17 +142,24 @@ class KrxCallGate:
             if wait > 0:
                 await self._sleeper(wait)
                 now = self._clock()
+                # 대기 중 다른 호출/프로세스가 차단·상한을 기록했을 수 있어 최신 상태를 재조회한다.
+                state = self._load()
+                if state["blocked_until"] > now:
+                    remaining = int(state["blocked_until"] - now)
+                    raise KrxBlockedError(f"KRX blocked; cooldown {remaining}s remaining")
+                if state["calls"] >= self.daily_cap:
+                    raise KrxDailyCapError(f"KRX daily cap reached: {self.daily_cap}")
             state["calls"] += 1
             state["last_call"] = now
             self._save(state)
 
     def record_block(self, seconds: float | None = None) -> None:
-        """차단 신호를 받았을 때 쿨다운을 기록한다."""
+        """차단 신호를 받았을 때 기존 쿨다운을 단축하지 않고 연장 기록한다."""
         if not self.enabled:
             return
         now = self._clock()
         state = self._load()
         cooldown = self.block_cooldown if seconds is None else max(0.0, seconds)
-        state["blocked_until"] = now + cooldown
+        state["blocked_until"] = max(state["blocked_until"], now + cooldown)
         self._save(state)
         logger.error("KRX block detected; cooldown %.0fs", cooldown)

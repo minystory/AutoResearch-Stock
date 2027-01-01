@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from collections.abc import Callable, Mapping
@@ -10,7 +11,7 @@ import httpx
 
 logger = logging.getLogger("autoresearchstock.executor.notifier")
 
-TELEGRAM_API_TIMEOUT_SECONDS = 10.0
+TELEGRAM_API_TIMEOUT_SECONDS = 5.0
 MAX_MESSAGE_LENGTH = 4000
 HTTP_SUCCESS_MIN = 200
 HTTP_SUCCESS_MAX = 300
@@ -36,6 +37,7 @@ class TelegramNotifier:
         self._env = env
         self._timeout = timeout
         self._post_fn = post_fn if post_fn is not None else _default_post
+        self._warned_missing_creds = False
 
     def _credentials(self) -> tuple[str, str] | None:
         source: Mapping[str, str] = os.environ if self._env is None else self._env
@@ -45,6 +47,11 @@ class TelegramNotifier:
             or source.get("TELEGRAM_CHAT_ID", "").strip()
         )
         if not token or not chat_id:
+            if not self._warned_missing_creds:
+                self._warned_missing_creds = True
+                logger.warning(
+                    "Telegram credentials missing (TELEGRAM_BOT_TOKEN/CHAT_ID); alerts suppressed"
+                )
             return None
         return token, chat_id
 
@@ -69,6 +76,10 @@ class TelegramNotifier:
             return True
         logger.warning("Telegram notify failed: HTTP %d", status_code)
         return False
+
+    async def send_async(self, message: str) -> bool:
+        """비동기 컨텍스트에서 이벤트 루프 블로킹 없이 알림을 전송한다."""
+        return await asyncio.to_thread(self.send, message)
 
     def __call__(self, message: str) -> bool:
         return self.send(message)

@@ -8,10 +8,13 @@ KIS는 초당 거래건수 제한(`EGW00201`)과 토큰 발급 1분당 1회
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
+import os
 import random
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -91,11 +94,18 @@ class KisCallGate:
         return state
 
     def _save(self, state: dict[str, Any]) -> None:
-        """상태를 원자적으로 저장한다."""
+        """상태를 고유 임시 파일로 원자적 저장한다(멀티프로세스 충돌 방지)."""
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        temp = self.state_path.with_suffix(".tmp")
-        temp.write_text(json.dumps(state), encoding="utf-8")
-        temp.replace(self.state_path)
+        temp = self.state_path.with_name(
+            f".{self.state_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+        )
+        try:
+            temp.write_text(json.dumps(state), encoding="utf-8")
+            temp.replace(self.state_path)
+        except Exception:
+            with contextlib.suppress(OSError):
+                temp.unlink(missing_ok=True)
+            raise
 
     async def acquire(self) -> None:
         """호출 허가를 얻는다. 쿨다운·상한이면 예외를 던진다."""
@@ -117,6 +127,13 @@ class KisCallGate:
             if wait > 0:
                 await self._sleeper(wait)
                 now = self._clock()
+                # 대기 중 기록된 차단/스로틀 쿨다운 덮어쓰기 방지
+                state = self._load()
+                if state["blocked_until"] > now:
+                    remaining = int(state["blocked_until"] - now)
+                    raise KisBlockedError(f"KIS blocked; cooldown {remaining}s remaining")
+                if state["calls"] >= self.daily_cap:
+                    raise KisDailyCapError(f"KIS daily cap reached: {self.daily_cap}")
             state["calls"] += 1
             state["last_call"] = now
             self._save(state)
